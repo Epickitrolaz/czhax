@@ -191,7 +191,7 @@ make build-all   # Cross-compile arm64, armv7, amd64 + SHA256 checksums
 Bench records for the radios that get plugged into the CardputerZero:
 
 - [docs/wifi/rtl8811au.md](docs/wifi/rtl8811au.md) — TP-Link Archer T2U Nano (RTL8811AU) on the in-tree `rtw88` driver: what actually works (monitor mode and injection both do, on kernel ≥ 6.14), the one real limitation (no channel change while the same PHY is associated), and the hardening that `sudo ./install.sh --wifi` applies.
-- [docs/hydra-rf/README.md](docs/hydra-rf/README.md) — PINGEQUA Hydra RF cap (CC1101 + nRF24L01+): Cap-Bus pinout for the ADV and the Zero, the derived GPIO map, verified identification and RX, and the SPI framing rules the module requires. `scripts/hydra-rf/probe.py` reproduces it.
+- [docs/hydra-rf/README.md](docs/hydra-rf/README.md) — PINGEQUA Hydra RF cap (CC1101 + nRF24L01+): Cap-Bus pinout for the ADV and the Zero, the derived GPIO map, verified identification/RX/TX state machine, and the SPI framing rules the module requires. `scripts/hydra-rf/probe.py` reproduces it.
 - [docs/nexmon/PORT-NOTES.md](docs/nexmon/PORT-NOTES.md) — how the BCM43439 nexmon firmware constants were derived for the onboard Wi-Fi.
 
 ## Third-party code

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Hydra RF (CC1101 + nRF24L01+) probe for the CardputerZero.
 
-Read-only. Identifies both radios, then (optionally) puts the CC1101 into RX and
-reports its state and noise floor. Nothing is ever transmitted: no STX/STX
-strobe is issued and the nRF24 is only read, with PWR_UP left at 0 and CE low.
+Read-only by default: identifies both radios without transmitting. With --rx,
+puts the CC1101 into RX at 433.5 MHz and samples nRF24 RPD at 2412 MHz (still
+receive-only). With --nrf-tx, performs an explicit minimal nRF24 TX test at
+PA_MIN (-18 dBm) on channel 75 (2475 MHz) with antennas attached.
 
 Wiring (docs/hydra-rf/README.md §3.2):
     SPI0  SCLK=GPIO11  MOSI=GPIO10  MISO=GPIO9   (shared, spidev + SPI_NO_CS)
@@ -15,10 +16,11 @@ The single most important detail: every transaction must assert the chip select,
 shift the header plus its bytes, and then *deassert* it. Both radios only finish
 an access when CSn rises.
 
-Requires root, python3-spidev and gpiod (`gpioset`).
+Requires root, python3-spidev, and pinctrl.
 
-    sudo ./probe.py            # identify both radios
-    sudo ./probe.py --rx       # additionally enter RX and read RSSI (no TX)
+    sudo ./probe.py            # identify both radios (no TX)
+    sudo ./probe.py --rx       # also enter RX on both radios (still no TX)
+    sudo ./probe.py --nrf-tx   # transmit two 16 B test frames at PA_MIN ch 75
 """
 
 import argparse
@@ -165,6 +167,93 @@ def identify_nrf24(spi, cs):
     return list(addr) == [0xE7] * 5
 
 
+def nrf24_rx(spi, cs, ce):
+    """Enter RX at 2412 MHz (ch 12) and sample RPD with CE low vs high."""
+    def rd(reg):
+        return xfer(spi, cs, [reg, 0x00])[1]
+
+    def wr(reg, val):
+        return xfer(spi, cs, [0x20 | reg, val])[0]
+
+    wr(0x05, 12)       # RF_CH = 12 (2412 MHz)
+    wr(0x06, 0x0F)     # 2 Mbps, 0 dBm, LNA_HCURR=1
+    wr(0x00, 0x0F)     # PWR_UP=1, CRCO=1, PRIM_RX=1
+    time.sleep(0.005)
+
+    def sample(n=100):
+        hits = 0
+        for _ in range(n):
+            if rd(0x09) & 1:
+                hits += 1
+            time.sleep(0.0005)
+        return hits
+
+    ce.set(False)
+    low_hits = sample()
+    ce.set(True)
+    time.sleep(0.002)
+    high_hits = sample()
+    ce.set(False)
+    wr(0x00, 0x08)     # PWR_UP=0
+    log(f"  nRF24 RX ch12 RPD: CE=0 {low_hits}/100, CE=1 {high_hits}/100")
+    return True
+
+
+def nrf24_tx(spi, cs, ce):
+    """Transmit two minimal 16-byte test frames at PA_MIN (-18 dBm) on ch 75."""
+    def rd(reg):
+        return xfer(spi, cs, [reg, 0x00])[1]
+
+    def wr(reg, val):
+        return xfer(spi, cs, [0x20 | reg, val])[0]
+
+    def run_case(label, en_aa, retr, rf_setup):
+        ce.set(False)
+        wr(0x00, 0x08)                         # power down
+        time.sleep(0.002)
+        xfer(spi, cs, [0xE1])                  # FLUSH_TX
+        wr(0x07, 0x70)                         # clear RX_DR, TX_DS, MAX_RT
+        wr(0x01, en_aa)
+        wr(0x02, 0x3F)                         # EN_RXADDR
+        wr(0x03, 0x03)                         # 5-byte address width
+        wr(0x04, retr)
+        wr(0x05, 75)                           # ch 75 = 2475 MHz
+        wr(0x06, rf_setup)
+        wr(0x00, 0x0E)                         # PWR_UP=1, CRCO=1, PRIM_RX=0 (PTX)
+        time.sleep(0.005)                      # >= 1.5 ms Tpd2stby
+        xfer(spi, cs, [0xA0] + [0xA5] * 16)    # W_TX_PAYLOAD
+        fifo_pre = rd(0x17)
+        ce.set(True)
+        time.sleep(0.005)
+        ce.set(False)
+        time.sleep(0.001)
+        st = rd(0x07)
+        fifo_post = rd(0x17)
+        obs = rd(0x08)
+        log(f"  {label}: FIFO 0x{fifo_pre:02X}->0x{fifo_post:02X} "
+            f"STATUS=0x{st:02X} OBSERVE_TX=0x{obs:02X}")
+        return st, fifo_post, obs
+
+    # 1) No-ACK TX at 1 Mbps, PA_MIN: expect TX_DS (0x20) and TX_EMPTY (0x11)
+    st1, fifo1, _ = run_case("no-ack 1Mbps PA_MIN", 0x00, 0x00, 0x00)
+    ok_noack = (st1 & 0x20) != 0 and (fifo1 & 0x10) != 0
+
+    # 2) Auto-ACK TX at 2 Mbps, PA_MIN (no peer): expect MAX_RT (0x10) + ARC/PLOS
+    st2, _, obs2 = run_case("auto-ack 2Mbps PA_MIN", 0x3F, 0x03, 0x08)
+    ok_ack = (st2 & 0x10) != 0 and obs2 != 0
+
+    # Clean up and restore power-down defaults
+    ce.set(False)
+    wr(0x07, 0x70)
+    xfer(spi, cs, [0xE1])
+    wr(0x01, 0x3F)
+    wr(0x04, 0x03)
+    wr(0x05, 0x02)
+    wr(0x06, 0x0F)
+    wr(0x00, 0x08)
+    return ok_noack and ok_ack
+
+
 def cc1101_rx(spi, cs):
     """Enter RX at 433.5 MHz and report the noise floor. No TX strobe."""
     def wr(addr, val):
@@ -175,7 +264,7 @@ def cc1101_rx(spi, cs):
 
     xfer(spi, cs, [0x30])                  # SRES
     time.sleep(0.01)
-    for addr, val in ((0x0D, 0x04), (0x0E, 0x44), (0x0F, 0xCC)):   # 433.5 MHz
+    for addr, val in ((0x0D, 0x10), (0x0E, 0xAC), (0x0F, 0x4F)):   # 433.5 MHz
         wr(addr, val)
     wr(0x0B, 0x06)                         # FSCTRL1: ~152 kHz IF
     xfer(spi, cs, [0x34])                  # SRX
@@ -199,7 +288,9 @@ def main():
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--rx", action="store_true",
-                    help="enter RX and read the noise floor (still no transmit)")
+                    help="enter RX and read noise floor / RPD (still no transmit)")
+    ap.add_argument("--nrf-tx", action="store_true",
+                    help="transmit two 16 B nRF24 test frames at PA_MIN on ch 75")
     ap.add_argument("--hz", type=int, default=100_000,
                     help="SPI clock for the CC1101 (default 100 kHz)")
     args = ap.parse_args()
@@ -213,6 +304,9 @@ def main():
 
     log("enabling the HAT rail (PYG13_HAT_EN)")
     rail(True)
+    # Release GPIO7 from spi0 CS1 so CC1101 GDO0 is not driven from the host.
+    subprocess.run(["pinctrl", "set", str(GDO0), "ip", "pn"],
+                   check=False, capture_output=True)
 
     ce = Line(NRF24_CE)
     ce.set(False)                          # CE low: nRF24 stays in power-down
@@ -220,6 +314,7 @@ def main():
     nrf = Line(NRF24_CS)
 
     ok = False
+    tx_attempted = False
     spi = open_spi(args.hz)
     try:
         log("reading the CC1101")
@@ -233,7 +328,15 @@ def main():
     my_spi = open_spi(1_000_000)
     try:
         log("reading the nRF24L01+")
-        ok = identify_nrf24(my_spi, nrf) and ok
+        nrf_ok = identify_nrf24(my_spi, nrf)
+        ok = nrf_ok and ok
+        if args.rx and nrf_ok:
+            log("entering nRF24 RX at 2412 MHz (receive only)")
+            nrf24_rx(my_spi, nrf, ce)
+        if args.nrf_tx and nrf_ok:
+            tx_attempted = True
+            log("testing nRF24 TX at PA_MIN (-18 dBm) on ch 75 (2475 MHz)")
+            ok = nrf24_tx(my_spi, nrf, ce) and ok
     finally:
         my_spi.close()
 
@@ -244,9 +347,12 @@ def main():
 
     print()
     if ok:
-        log("both radios respond; no transmission was performed")
+        if tx_attempted:
+            log("both radios respond; nRF24 TX state machine verified (PA_MIN ch 75)")
+        else:
+            log("both radios respond; no transmission was performed")
         return 0
-    log("one or more radios did not identify")
+    log("one or more checks failed")
     return 1
 
 
