@@ -1,0 +1,67 @@
+/*
+ * czhax-hydra-rf.dts — SPI chip selects for the Hydra RF cap (CC1101 + nRF24L01+)
+ * on the M5Stack CardputerZero.
+ *
+ * Build:
+ *   dtc -@ -I dts -O dtb -o czhax-hydra-rf.dtbo czhax-hydra-rf.dts
+ *   sudo cp czhax-hydra-rf.dtbo /boot/firmware/overlays/
+ *   echo 'dtoverlay=czhax-hydra-rf' | sudo tee -a /boot/firmware/config.txt
+ *
+ * Why this is needed
+ * ------------------
+ * The stock cardputerzero-v5-overlay gives spi0 three chip selects:
+ *
+ *     cs-gpios = <&gpio 8 1>, <&gpio 7 1>, <&gpio-spi-cs 0 1>;
+ *
+ * index 0 (GPIO8) is the ST7789V display, index 1 (GPIO7) is /dev/spidev0.1,
+ * index 2 is the m5stack "gpio-forwarder" backed by GPIO22.
+ *
+ * On the Hydra RF cap, GPIO7 is the CC1101's GDO0 — an *output from the module*.
+ * Driving it as a chip select fights the module. The radio chip selects are:
+ *
+ *     CC1101_CS = GPIO14  (Cap-Bus position R6, the ADV's UART_TX pin)
+ *     NRF24_CS  = GPIO22  (Cap-Bus position L3, the ADV's BUSY pin)
+ *
+ * so this overlay re-points index 1 at GPIO14 and index 2 at GPIO22 directly,
+ * and leaves GPIO7 alone.
+ *
+ * Result:
+ *     /dev/spidev0.1 -> CC1101
+ *     /dev/spidev0.2 -> nRF24L01+
+ *
+ * The radios are driven from userspace; both nodes are plain spidev.
+ */
+
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "brcm,bcm2835";
+
+	fragment@0 {
+		target = <&spi0>;
+		__overlay__ {
+			status = "okay";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			num-cs = <3>;
+			cs-gpios = <&gpio 8 1>, <&gpio 14 1>, <&gpio 22 1>;
+
+			/* index 1 -> GPIO14 -> CC1101 */
+			cc1101: cc1101@1 {
+				compatible = "rohm,dh2228fv";
+				reg = <1>;
+				spi-max-frequency = <1000000>;
+				status = "okay";
+			};
+
+			/* index 2 -> GPIO22 -> nRF24L01+ */
+			nrf24: nrf24@2 {
+				compatible = "rohm,dh2228fv";
+				reg = <2>;
+				spi-max-frequency = <8000000>;
+				status = "okay";
+			};
+		};
+	};
+};
