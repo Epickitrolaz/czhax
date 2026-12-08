@@ -1,0 +1,130 @@
+package subghz
+
+import (
+	"fmt"
+	"sync"
+)
+
+// RadioID selects one of the two SPI transceivers on the Hydra RF cap.
+type RadioID int
+
+const (
+	RadioCC1101 RadioID = iota
+	RadioNRF24
+)
+
+// Default Cap-Bus GPIO / SPI constants for the M5Stack CardputerZero.
+const (
+	DefaultSPIDev   = "/dev/spidev0.1"
+	DefaultGPIOChip = "/dev/gpiochip0"
+	DefaultRailLED  = "/sys/class/leds/ext_5v_out/brightness"
+	DefaultMuxLED   = "/sys/class/leds/ext_usb_gpio_fun/brightness"
+
+	PinCC1101CS   = 14
+	PinCC1101GDO0 = 7
+	PinNRF24CS    = 22
+	PinNRF24CE    = 23
+
+	CC1101SPIHz = 100_000
+	NRF24SPIHz  = 1_000_000
+)
+
+// Bus abstracts the shared Hydra RF SPI bus, software chip selects, CE line,
+// and HAT power rail so radio logic can be tested without hardware.
+type Bus interface {
+	Open() error
+	Close() error
+	Transfer(radio RadioID, speedHz uint32, tx []byte) ([]byte, error)
+	SetCE(high bool) error
+}
+
+// ProbeReport summarizes identification of both radios on the Hydra RF cap.
+type ProbeReport struct {
+	CC1101 CC1101Info
+	NRF24  NRF24Info
+}
+
+// ProbeAll opens the bus, identifies both radios, and closes the bus cleanly.
+func ProbeAll(bus Bus) (ProbeReport, error) {
+	var rep ProbeReport
+	if err := bus.Open(); err != nil {
+		return rep, err
+	}
+	defer func() { _ = bus.Close() }()
+
+	var errs []error
+	cc, err := ProbeCC1101(bus)
+	rep.CC1101 = cc
+	if err != nil {
+		errs = append(errs, fmt.Errorf("cc1101: %w", err))
+	}
+
+	nrf, err := ProbeNRF24(bus)
+	rep.NRF24 = nrf
+	if err != nil {
+		errs = append(errs, fmt.Errorf("nrf24: %w", err))
+	}
+
+	if len(errs) > 0 {
+		return rep, errs[0]
+	}
+	return rep, nil
+}
+
+// MockBus provides an in-memory Bus for unit tests without SPI/GPIO hardware.
+type MockBus struct {
+	mu      sync.Mutex
+	Opened  bool
+	CE      bool
+	OpenErr error
+	OnXfer  func(radio RadioID, speedHz uint32, tx []byte) ([]byte, error)
+	OnSetCE func(high bool)
+	XferLog []MockXfer
+}
+
+type MockXfer struct {
+	Radio   RadioID
+	SpeedHz uint32
+	TX      []byte
+}
+
+func (m *MockBus) Open() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.OpenErr != nil {
+		return m.OpenErr
+	}
+	m.Opened = true
+	return nil
+}
+
+func (m *MockBus) Close() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.CE = false
+	m.Opened = false
+	return nil
+}
+
+func (m *MockBus) SetCE(high bool) error {
+	m.mu.Lock()
+	m.CE = high
+	cb := m.OnSetCE
+	m.mu.Unlock()
+	if cb != nil {
+		cb(high)
+	}
+	return nil
+}
+
+func (m *MockBus) Transfer(radio RadioID, speedHz uint32, tx []byte) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := make([]byte, len(tx))
+	copy(cp, tx)
+	m.XferLog = append(m.XferLog, MockXfer{Radio: radio, SpeedHz: speedHz, TX: cp})
+	if m.OnXfer != nil {
+		return m.OnXfer(radio, speedHz, tx)
+	}
+	return make([]byte, len(tx)), nil
+}

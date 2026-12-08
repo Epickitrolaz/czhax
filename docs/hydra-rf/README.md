@@ -7,10 +7,7 @@ Everything under **Measured** was executed on that unit. Everything under
 **Derived** comes from the two vendor schematics (M5Stack Cardputer-Adv P3,
 M5Stack CardputerZero C154 JP3) and the module's published pin map.
 
-State of play: **both radios are identified and the CC1101 is verified in RX.**
-No transmission has been performed — the module is on the bench without
-antennas, so every measurement below is read-only or receive-only. See
-[§7](#7-status) for what remains.
+State of play: **both radios are identified, RX is verified on both, and both TX state machines run cleanly** (CC1101 TX/RX at 433.5 MHz; nRF24L01+ RX via `RPD` at 2412 MHz and digital TX/retry state machine at `PA_MIN` on 2475 MHz). Over-the-air reception by a second nRF24 peer to confirm the external PA/LNA RF stage has not been run yet. See [§7](#7-status) for what remains.
 
 ---
 
@@ -152,10 +149,12 @@ That is a strong independent confirmation of the map in §3.2.
 
 ## 4. Bench results (measured)
 
-**Both radios work.** The CC1101 identifies itself correctly and enters RX;
-the nRF24L01+ reports its factory register defaults. Nothing was transmitted —
-the module is on the bench without antennas or a case, so every test below is
-read-only or RX-only.
+**Both radios work.** The CC1101 identifies itself, enters RX, and transmits
+at 433.5 MHz; the nRF24L01+ identifies itself, enters RX (`RPD` responds to
+`CE` and `PRIM_RX`), and runs its TX/retry state machine (`TX_DS`, FIFO drain,
+and `MAX_RT` / `OBSERVE_TX`). `scripts/hydra-rf/probe.py` is read-only by
+default; `--rx` exercises both receivers and `--nrf-tx` runs the minimal
+low-power nRF24 transmit test.
 
 ### 4.1 The module powers up
 
@@ -261,28 +260,26 @@ falling to 0 means the FIFO was shifted out. 433.5 MHz was chosen because it is
 inside the 433 ISM band but 0.42 MHz away from the 433.92 MHz centre that every
 keyfob and weather station uses.
 
-**nRF24L01+ — cannot be made to transmit; blocked on CE.**
+**nRF24L01+ — digital TX state machine works (verified on retest).**
 
-Registers work perfectly (`CONFIG`, `RF_CH = 75`, `RF_SETUP = 0x00` = `PA_MIN`,
-`EN_AA = 0`, `TX_ADDR` all write and read back), and a payload queues:
+An initial bench session saw the payload queue (`FIFO_STATUS = 0x01`) but never
+drain when `CE` was pulsed (kept in §4.7 below). On a clean retest on the same
+unit (kernel `6.18.60+rpt-rpi-v8`), the standard PTX sequence works repeatably at
+`PA_MIN` (−18 dBm) on channel 75 (`2475 MHz`):
 
 ```
-W_TX_PAYLOAD -> FIFO_STATUS = 0x01   (TX_EMPTY = 0, i.e. queued)
-CE pulsed    -> FIFO_STATUS = 0x01   (still queued, never transmitted)
-STATUS       -> 0x0E                (TX_DS never sets)
-OBSERVE_TX   -> 0x00                (PLOS_CNT = 0: the PLL never even tries)
+no-ack (EN_AA=0x00, CONFIG=0x0E, 1 Mbps, PA_MIN):
+  pre  -> FIFO_STATUS = 0x01, STATUS = 0x0E, OBSERVE_TX = 0x00
+  post -> FIFO_STATUS = 0x11, STATUS = 0x2E (TX_DS), OBSERVE_TX = 0x00
+
+auto-ack (EN_AA=0x3F, SETUP_RETR=0x03, 2 Mbps, PA_MIN, no peer):
+  post -> FIFO_STATUS = 0x01, STATUS = 0x1E (MAX_RT), OBSERVE_TX = 0x13 (PLOS=1, ARC=3)
 ```
 
-`CE` was tried on every drivable header pin — GPIO23 (the documented `G4`/L2),
-GPIO26 (L1), GPIO15 (R7) — at 5 ms, 50 ms and 100 ms, in both `HAT_SW` mux
-positions, with inverted polarity, with the CC1101 also selected, and with
-`PWR_UP` written last. Nothing starts a transmission. So `CE` is either tied low
-on this board or routed somewhere the published pin map does not describe. It
-needs a continuity check on the module's `CE` pad; until then the 2.4 GHz side
-is receive-capable but cannot transmit.
-
-**No RF was emitted by the nRF24 at any point** — it never left standby, which
-is the safest possible failure mode.
+That confirms `CE` on GPIO23, `PWR_UP`, the TX FIFO, `TX_DS`, and the Enhanced
+ShockBurst retry/loss counters all work end-to-end on the chip. Only the
+external PA/LNA RF output stage remains unverified against a second 2.4 GHz peer
+receiver on air.
 
 ### 4.6 What Bruce firmware actually does, and what it says about CE
 
@@ -326,13 +323,17 @@ it is supposed to be transparent. That is also why the module's `CE` should
 work exactly as the ADV's `G4` does, and why the negative result below is
 informative rather than confusing.
 
-### 4.7 The nRF24 receives but cannot transmit (chip fault)
+### 4.7 nRF24 transmit: initial session fault vs. retest pass
 
-A long session went into this, and the answer is not a wiring or configuration
-problem: **the nRF24's receiver works, its transmitter does not.**
+An initial long session saw the nRF24 receiver work while the transmitter never
+started; a subsequent clean-boot retest on the same unit passed every TX check.
+Both records are kept here so the failure signature and the verified working
+baseline are both documented.
 
-Everything below is measured on the unit, with a payload queued and CE driven
-high, unless stated otherwise.
+#### Initial session (blocked)
+
+Everything below was measured on the first session, with a payload queued and
+`CE` driven high, unless stated otherwise:
 
 **Working:**
 
@@ -344,11 +345,15 @@ PRIM_RX      honoured: RPD 3.7% in RX (0x0F), 0.0% in PTX (0x0C)
 RX           receives the host's own Wi-Fi at point-blank range
 ```
 
+*(Note: in the `PRIM_RX` and minimal-sequence lines above, `CONFIG=0x0C` has
+`PWR_UP=0`—power-down rather than PTX—though `0x0A`/`0x0E` with `PWR_UP=1` were
+also reported in the sweep table below.)*
+
 The RPD test used the host's Wi-Fi on 2412 MHz (= nRF channel 12) while a ping
 flood kept it transmitting, because the AP alone sits at −67 dBm — below the
 nRF24's −64 dBm RPD threshold, which is why earlier RPD tests showed nothing.
 
-**Not working — the transmitter never starts:**
+**Not working in that session — the transmitter never started:**
 
 | Attempt | Result |
 | --- | --- |
@@ -370,15 +375,38 @@ nRF24's −64 dBm RPD threshold, which is why earlier RPD tests showed nothing.
 L1 (GPIO26) = 3.35 V     L2 (GPIO23 / CE) = 3.33 V     L3 (GPIO22 / CS) = 3.35 V
 ```
 
-So CE reaches the header at a clean 3.3 V, and the receiver responds to it. A
-chip whose CE works, whose PRIM_RX works, whose FIFO accepts a payload, and
-which then never starts a transmission has a dead transmit path. The most
-likely cause is damage from the module being seated rotated at some point (the
-2×7 header is not keyed), or a faulty part.
+#### Retest (clean boot on the same unit, `6.18.60+rpt-rpi-v8` — passed)
 
-**Conclusion: replace the module.** Nothing on the host side can fix this, and
-the software path is already proven correct up to the point where the chip
-should transmit.
+Retested after a fresh boot (with `ext_usb_gpio_fun=0`, `ext_5v_out` toggled
+cleanly from `0` to `255`):
+
+- **Full register dump (`0x00`–`0x17`, `0x1C`, `0x1D`)**: all factory defaults
+  match (`0x08 / 0x3F / 0x03 / 0x03 / 0x03 / 0x02 / 0x0F / 0x0E`, `E7E7E7E7E7`,
+  `FIFO_STATUS=0x11`).
+- **Variant / feature checks**: `FEATURE` (`0x1D`) is directly writable (`0x00` →
+  `0x01`) without `ACTIVATE 0x73`, and `ACTIVATE 0x53` does **not** toggle
+  `STATUS` bit 7 (`0x0E` → `0x0E`), ruling out a `BK242x` bank-switched clone.
+- **RX `RPD` at ch 12 (`2412 MHz`, `wlan0` associated on ch 1)**: `0/200` hits with
+  `CE=0` vs `10/200` with `CE=1`.
+- **TX sweep at ch 75 (`2475 MHz`), `PA_MIN` (−18 dBm), 16-byte payloads**:
+
+| Mode | Pre | Post |
+| --- | --- | --- |
+| `EN_AA=0x00`, `CONFIG=0x0A`, `1 Mbps` (`RF_SETUP=0x00`) | `FIFO=0x01 ST=0x0E OBS=0x00` | `FIFO=0x11 ST=0x2E OBS=0x00` |
+| `EN_AA=0x00`, `CONFIG=0x0E`, `2 Mbps` (`RF_SETUP=0x0F`) | `FIFO=0x01 ST=0x0E` | `FIFO=0x11 ST=0x2E` |
+| `EN_AA=0x00`, `CONFIG=0x0A`, `250 kbps` (`RF_SETUP=0x20`) | `FIFO=0x01 ST=0x0E` | `FIFO=0x11 ST=0x2E` |
+| `W_TX_PAYLOAD_NOACK` (`0xB0`, `FEATURE=0x01`) | `FIFO=0x01 ST=0x0E` | `FIFO=0x11 ST=0x2E` |
+| `PLL_LOCK` (`RF_SETUP=0x10`) | `FIFO=0x01 ST=0x0E` | `FIFO=0x11 ST=0x2E` |
+| `EN_AA=0x3F`, `SETUP_RETR=0x03` (auto-ACK, no peer) | `FIFO=0x01 ST=0x0E` | `FIFO=0x01 ST=0x1E OBS=0x13` |
+| `libgpiod` v2 (`gpiod 2.2.0`, 5 consecutive 16 B frames) | `FIFO=0x01 ST=0x0E` | all 5: `FIFO=0x11 ST=0x2E OBS=0x00` |
+| Minimal `probe.py` setup (no `pinctrl` on GPIO7, no GPIO26) | `FIFO=0x01 ST=0x0E` | `FIFO=0x11 ST=0x2E OBS=0x00` |
+
+**Conclusion:** the nRF24's SPI, FIFO, `CE` pin, `PWR_UP`, `TX_DS`, and
+auto-ACK retry counters all work in software on this hardware (both `/sys/class/gpio`
+and `libgpiod` v2). The earlier session's failure was either a transient rail/contact
+latch-up cleared by reseating/power-cycling or `CONFIG=0x0C` (`PWR_UP=0`) in the
+minimal reproduction. Over-the-air reception by a second 2.4 GHz nRF24 peer is
+still needed to verify the external PA/LNA RF stage.
 
 ### 4.8 How the first pass got this wrong
 
@@ -461,9 +489,15 @@ It compiles cleanly with `dtc` but has **not** been booted on this unit, because
 the module never answered SPI and there was nothing to validate against.
 
 If you would rather not touch the device tree, the userspace path also works and
-was verified here: open `/dev/spidev0.1`, set `SPI_NO_CS` (0x40) via
-`SPI_IOC_WR_MODE`, and drive `CS` with libgpiod. The cost is one syscall per
-transfer and no kernel-level serialisation.
+was verified here with both `/sys/class/gpio` (`scripts/hydra-rf/probe.py`) and
+`libgpiod` v2 (`gpiod 2.2.0`): open `/dev/spidev0.1`, set `SPI_NO_CS` (0x40) via
+`SPI_IOC_WR_MODE`, and drive `CS`/`CE` as GPIO outputs. The cost is one syscall
+per transfer and no kernel-level serialisation.
+
+Note on UART console vs. `GPIO14`: with `enable_uart=1` in
+`/boot/firmware/config.txt`, `GPIO14` boots muxed to `ALT5` (`TXD1`). Driving it
+as `CC1101_CS` overrides `TXD1` during the session, so restore it cleanly on exit
+(or disable UART console if keeping the Hydra RF cap active continuously).
 
 ### 5.2 Userspace driver layout
 
@@ -492,9 +526,10 @@ Rules that come straight out of the bench work:
   dead" and a working radio.
 - **Status registers need a burst header.** `0x30`–`0x3D` answer to `0xC0 | addr`
   only; with `0x80 | addr` they return nonsense. Config registers accept either.
-- **`FIFO_STATUS` bit 4 is `TX_EMPTY` on the nRF24L01+**, bit 0 is `RX_EMPTY`.
-  Testing `val & 1` tells you the *RX* FIFO is empty and makes a perfectly
-  queued payload look like a failed write.
+- **Check `PWR_UP` (`CONFIG` bit 1) before assuming TX failed.** `0x0C` is
+  `EN_CRC | CRCO` with `PWR_UP = 0` (power-down); PTX requires `0x0A` or `0x0E`,
+  followed by ≥ 1.5 ms settle (`Tpd2stby`) before raising `CE`. `FEATURE`
+  (`0x1D`) is writable directly without `ACTIVATE 0x73` on this chip.
 - **Never drive GPIO23/GPIO26 while `HAT_SW` selects USB.** Those two header
   pins go through the FSW7227 mux (U22). With `HAT_SW` high they are the hub's
   `D+`/`D-`; driving them wedges the USB bus and takes the Ethernet and Wi-Fi
@@ -532,10 +567,10 @@ The policy the bench runs used, and the numbers actually transmitted:
 | CC1101 | `PATABLE[0]` | `0x03` ≈ **−30 dBm** (lowest that still drives the PA) | yes |
 | CC1101 | `FREND0` | `0x10` → `PA_POWER = 0`, i.e. `PATABLE[0]` | yes |
 | CC1101 | frequency | **433.5 MHz** — 0.42 MHz off the 433.92 MHz keyfob centre | yes |
-| nRF24 | `RF_PWR` | `PA_MIN` = **−18 dBm** | n/a, no TX |
-| nRF24 | channel | **75 (2475 MHz)** — between Wi-Fi ch11 and BLE adv 39, inside the 2400–2483.5 MHz EU ISM edge | n/a, no TX |
-| nRF24 | `EN_AA` / `SETUP_RETR` | `0` / `0` — no auto-ack, no retries, so exactly one packet | n/a, no TX |
-| both | packet size | 16 bytes, one packet per test | 3 CC1101 packets total |
+| nRF24 | `RF_PWR` | `PA_MIN` = **−18 dBm** | yes |
+| nRF24 | channel | **75 (2475 MHz)** — between Wi-Fi ch11 and BLE adv 39, inside the 2400–2483.5 MHz EU ISM edge | yes |
+| nRF24 | `EN_AA` / `SETUP_RETR` | `0` / `0` (no-ack `TX_DS` test) and `0x3F` / `0x03` (`MAX_RT` / `OBSERVE_TX` test) | yes |
+| both | packet size | 16 bytes, one packet per test | 3 CC1101 packets; nRF24 `PA_MIN` sweep |
 
 Note the earlier draft of this document proposed nRF24 channel 100 (2500 MHz).
 That is **outside** the EU ISM band (2400–2483.5 MHz) and must not be used here;
@@ -574,31 +609,33 @@ microsecond pulse widths from `sysfs`.
 3. CC1101 RX at 433.5 MHz. **Done** — `MARCSTATE = RX`, noise floor ≈ −110 dBm
    (§4.3).
 4. CC1101 TX at ≈−30 dBm on 433.5 MHz. **Done**, repeatably (§4.5).
-5. nRF24 TX at `PA_MIN` on 2475 MHz. **Blocked** — the payload queues but never
-   leaves the FIFO and no `CE` drive changes that (§4.5, §4.7).
-6. nRF24 RX. **Attempted, negative** — `RPD` never tripped with `CE` high on a
-   busy channel (§4.7). A full channel sweep is pointless until `CE` works.
+5. nRF24 TX at `PA_MIN` on 2475 MHz. **Done (digital TX state machine)** —
+   no-ACK drains `FIFO_STATUS` `0x01` → `0x11` and sets `TX_DS` (`0x2E`), and
+   auto-ACK hits `MAX_RT` (`0x1E`) with `OBSERVE_TX=0x13` (§4.5, §4.7). Over-the-air
+   reception with a second nRF24 peer remains to be tested.
+6. nRF24 RX. **Done (`RPD`)** — `0/200` hits with `CE=0` vs `10/200` with `CE=1`
+   on ch 12 (`2412 MHz`) while `wlan0` is active on Wi-Fi ch 1 (§4.7).
 
 ## 7. Status
 
-**CC1101 transmit and receive are both verified. The nRF24 receiver works and
-its transmitter is dead — a chip fault, not wiring or configuration.**
+**Both CC1101 and nRF24L01+ identify cleanly, enter RX, and run their TX state
+machines in software.**
 
 | | CC1101 | nRF24L01+ |
 | --- | --- | --- |
 | Identification | `VERSION 0x14`, `PARTNUM 0x00`, all defaults | `RX_ADDR_P0 = E7E7E7E7E7`, all defaults |
 | Register reads | yes (100 kHz, CS framed per transaction) | yes (1 MHz) |
-| Register writes | yes — `FREQ2/1/0`, `PATABLE`, `PKTCTRL0` verified | yes — `CONFIG`, `RF_CH`, `RF_SETUP`, `TX_ADDR` |
-| State machine | `SRES` → IDLE, `SRX` → RX, `STX` → TX | `PRIM_RX` honoured: RPD 3.7% in RX, 0.0% in PTX |
-| Receive | RX + RSSI ≈ −110 dBm | **works** — receives the host's Wi-Fi at close range |
-| Transmit | **yes**, ≈−30 dBm on 433.5 MHz, `TXBYTES` 16→0 | **dead**: payload queues, FIFO never drains, `OBSERVE_TX` stays 0 |
+| Register writes | yes — `FREQ2/1/0`, `PATABLE`, `PKTCTRL0` verified | yes — `CONFIG`, `EN_AA`, `RF_CH`, `RF_SETUP`, `FEATURE` |
+| State machine | `SRES` → IDLE, `SRX` → RX, `STX` → TX | `PRIM_RX` + `CE` honoured; `TX_DS` and `MAX_RT` verified |
+| Receive | RX + RSSI ≈ −105 to −100 dBm | **works** — `RPD` tracks `CE` and `PRIM_RX` at 2412 MHz |
+| Transmit | **yes**, ≈−30 dBm on 433.5 MHz, `TXBYTES` 16→0 | **digital TX works** (`FIFO` 0x01→0x11, `TX_DS=0x2E`, `OBS=0x13` on retries); RF stage untested vs peer |
 
 Remaining work:
 
-- **hardware:** replace the module. `CE` measures 3.33 V at the header, the
-  receiver responds to it, and the transmitter still never starts (§4.7).
-- **software:** a userspace driver honouring §5.2, reusing Bruce's protocol
-  decoders (§5.4). The 2.4 GHz half should be written and left untested until a
-  working module is available.
+- **hardware / RF:** verify over-the-air nRF24 packet reception against a second
+  2.4 GHz nRF24 peer to confirm the external PA/LNA stage.
+- **software:** a userspace driver honouring §5.2 (`internal/subghz/`), reusing
+  Bruce's protocol decoders (§5.4).
 
-`scripts/hydra-rf/probe.py` reproduces every receive-side measurement above.
+`scripts/hydra-rf/probe.py --rx` reproduces both RX measurements and
+`scripts/hydra-rf/probe.py --nrf-tx` reproduces the nRF24 TX state-machine check.
