@@ -16,6 +16,8 @@
 #   nexmon     nexmon firmware + brcmfmac for monitor mode and frame injection
 #   wifi       RTL8811AU/RTL8821AU USB adapter hardening (rtw88 power management,
 #              USB autosuspend, NetworkManager powersave)
+#   hydra-rf   PINGEQUA Hydra RF cap (CC1101 + nRF24L01+) SPI/GPIO setup +
+#              staged RX/TX self-check
 #   czhax      the CZHax TUI (release binary)
 #   packages   pentest/wireless tooling (aircrack-ng, hcxdumptool, mdk4, …)
 #
@@ -31,6 +33,7 @@ UNINSTALL=0
 WANT_CARDUPTER=0
 WANT_NEXMON=0
 WANT_WIFI=0
+WANT_HYDRA_RF=0
 WANT_CZHAX=0
 WANT_PACKAGES=0
 COMPONENTS_GIVEN=0
@@ -56,10 +59,11 @@ Usage:
   install.sh [component ...] [options]
 
 Components (no component = interactive menu on a terminal):
-  --all             cardputer + nexmon + wifi + czhax + packages
+  --all             cardputer + nexmon + wifi + hydra-rf + czhax + packages
   --cardputer       hardware setup: dtoverlays, console, keymap, brightness
   --nexmon          nexmon firmware + patched brcmfmac (monitor/injection)
   --wifi            harden a RTL8811AU/RTL8821AU USB adapter (rtw88, no rebuild)
+  --hydra-rf        Hydra RF cap (CC1101 + nRF24) setup & self-check
   --czhax           install the CZHax TUI binary
   --packages        install wireless/pentest packages
 
@@ -80,10 +84,11 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --all) WANT_CARDUPTER=1; WANT_NEXMON=1; WANT_WIFI=1; WANT_CZHAX=1; WANT_PACKAGES=1; COMPONENTS_GIVEN=1; shift ;;
+    --all) WANT_CARDUPTER=1; WANT_NEXMON=1; WANT_WIFI=1; WANT_HYDRA_RF=1; WANT_CZHAX=1; WANT_PACKAGES=1; COMPONENTS_GIVEN=1; shift ;;
     --cardputer|--cardputer-zero) WANT_CARDUPTER=1; COMPONENTS_GIVEN=1; shift ;;
     --nexmon) WANT_NEXMON=1; COMPONENTS_GIVEN=1; shift ;;
     --wifi) WANT_WIFI=1; COMPONENTS_GIVEN=1; shift ;;
+    --hydra-rf) WANT_HYDRA_RF=1; COMPONENTS_GIVEN=1; shift ;;
     --czhax) WANT_CZHAX=1; COMPONENTS_GIVEN=1; shift ;;
     --packages) WANT_PACKAGES=1; COMPONENTS_GIVEN=1; shift ;;
     --version) VERSION="${2:-}"; [[ -n "$VERSION" ]] || die "--version needs a tag"; shift 2 ;;
@@ -258,6 +263,18 @@ setup_wifi() {
   bash "$s"
 }
 
+# ------------------------------------------------- Hydra RF cap + check ---
+setup_hydra_rf() {
+  need_root
+  fetch_source
+  local s="$SRC_DIR/scripts/setup-hydra-rf.sh"
+  [[ -f "$s" ]] || die "setup-hydra-rf.sh not found in the source tree"
+  local args=()
+  [[ -n "$CARD_USER" ]] && args+=(--user "$CARD_USER")
+  log "configuring Hydra RF cap (CC1101 + nRF24L01+) and running self-check"
+  bash "$s" "${args[@]}"
+}
+
 # ------------------------------------------------------- pentest packages ---
 setup_packages() {
   need_root
@@ -265,7 +282,7 @@ setup_packages() {
     aircrack-ng hcxtools hcxdumptool mdk4 pixiewps reaver tshark nmap
     macchanger iw wireless-tools rfkill hostapd dnsmasq iptables iproute2 bluez bluez-tools
     bluez-deprecated-tools bettercap usbutils pciutils alsa-utils ffmpeg mpv
-    rtl-sdr rtl-433
+    rtl-sdr rtl-433 gpiod python3-spidev python3-libgpiod
   )
   local avail=() p
   apt-get update -qq
@@ -287,19 +304,20 @@ CZHax installer - M5Stack Cardputer Zero
   1) Cardputer setup     display, keyboard, audio, console, services
   2) Wi-Fi monitor mode  nexmon firmware + patched brcmfmac (injection too)
   3) USB Wi-Fi adapter    harden an RTL8811AU/RTL8821AU (rtw88, no rebuild)
-  4) CZHax TUI           the terminal UI itself
-  5) Pentest packages    aircrack-ng, hcxdumptool, mdk4, pixiewps, ...
+  4) Hydra RF cap        CC1101 + nRF24 SPI/GPIO setup & self-check
+  5) CZHax TUI           the terminal UI itself
+  6) Pentest packages    aircrack-ng, hcxdumptool, mdk4, pixiewps, ...
 
   a) All of the above
   q) Quit
 
 EOF
-  printf 'Select [1-5, a, q]: ' >/dev/tty
+  printf 'Select [1-6, a, q]: ' >/dev/tty
   read -r choice </dev/tty || choice="q"
 
   case "${choice,,}" in
     q|quit|"") log "nothing to do"; exit 0 ;;
-    a|all) WANT_CARDUPTER=1; WANT_NEXMON=1; WANT_WIFI=1; WANT_CZHAX=1; WANT_PACKAGES=1 ;;
+    a|all) WANT_CARDUPTER=1; WANT_NEXMON=1; WANT_WIFI=1; WANT_HYDRA_RF=1; WANT_CZHAX=1; WANT_PACKAGES=1 ;;
     *)
       local item
       for item in ${choice//,/ }; do
@@ -307,8 +325,9 @@ EOF
           1) WANT_CARDUPTER=1 ;;
           2) WANT_NEXMON=1 ;;
           3) WANT_WIFI=1 ;;
-          4) WANT_CZHAX=1 ;;
-          5) WANT_PACKAGES=1 ;;
+          4) WANT_HYDRA_RF=1 ;;
+          5) WANT_CZHAX=1 ;;
+          6) WANT_PACKAGES=1 ;;
           *) die "unknown selection: $item" ;;
         esac
       done
@@ -362,6 +381,7 @@ fi
 if [[ "$WANT_CARDUPTER" -eq 1 ]]; then setup_cardputer; fi
 if [[ "$WANT_NEXMON" -eq 1 ]]; then setup_nexmon; fi
 if [[ "$WANT_WIFI" -eq 1 ]]; then setup_wifi; fi
+if [[ "$WANT_HYDRA_RF" -eq 1 ]]; then setup_hydra_rf; fi
 if [[ "$WANT_CZHAX" -eq 1 ]]; then install_czhax; fi
 if [[ "$WANT_PACKAGES" -eq 1 ]]; then setup_packages; fi
 

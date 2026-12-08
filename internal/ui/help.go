@@ -40,6 +40,8 @@ func (v HelpView) RenderLines(w, h int, pal theme.Palette) []string {
 		" " + sec.Render("SDR Spec  ") + txt.Render(v.Marquee.Truncate("start/end z/x:zoom c:cont m:top50", descW)),
 		" " + sec.Render("SDR 433   ") + txt.Render(v.Marquee.Truncate("rtl_433 ISM decoder + JSONL log", descW)),
 		" " + sec.Render("SDR Srv   ") + txt.Render(v.Marquee.Truncate("rtl_tcp IQ server for LAN clients", descW)),
+		" " + sec.Render("RF nRF24  ") + txt.Render(v.Marquee.Truncate("2.4G RPD scan, RX/TX (PA_MIN), probe", descW)),
+		" " + sec.Render("RF CC1101 ") + txt.Render(v.Marquee.Truncate("sub-GHz RSSI, sweep, TX test, probe", descW)),
 		" " + sec.Render("WiFi List ") + txt.Render(v.Marquee.Truncate("o:color ⏎:actions (WPS)", descW)),
 		" " + sec.Render("Local     ") + txt.Render(v.Marquee.Truncate("pick if → nmap scan → hosts", descW)),
 		" " + sec.Render("Local DHCP") + txt.Render(v.Marquee.Truncate("m:probe/flood ⏎:exhaust the pool", descW)),

@@ -19,19 +19,23 @@ CZHax installer - M5Stack Cardputer Zero
 
   1) Cardputer setup     display, keyboard, audio, console, services
   2) Wi-Fi monitor mode  nexmon firmware + patched brcmfmac (injection too)
-  3) CZHax TUI           the terminal UI itself
-  4) Pentest packages    aircrack-ng, hcxdumptool, mdk4, pixiewps, ...
+  3) USB Wi-Fi adapter    harden an RTL8811AU/RTL8821AU (rtw88, no rebuild)
+  4) Hydra RF cap        CC1101 + nRF24 SPI/GPIO setup & self-check
+  5) CZHax TUI           the terminal UI itself
+  6) Pentest packages    aircrack-ng, hcxdumptool, mdk4, pixiewps, ...
 
   a) All of the above
   q) Quit
 ```
 
-It then asks only about the options that matter for your selection (tty1 autologin, ACT LED, full upgrade first, `~/.local/bin` vs `/usr/local/bin`, …) and everything else keeps its default. The same choices are available as flags for scripted installs:
+It then asks only about the options that matter for your selection (tty1 autologin, ACT LED, full upgrade first, `~/.local/bin` vs `/usr/local/bin`, antenna/RF-area confirmation before any Hydra RF transmit self-check, …) and everything else keeps its default. The same choices are available as flags for scripted installs:
 
 ```sh
-sudo ./install.sh --all          # cardputer + nexmon + czhax + packages
+sudo ./install.sh --all          # cardputer + nexmon + wifi + hydra-rf + czhax + packages
 sudo ./install.sh --cardputer --no-autologin --disable-leds
 sudo ./install.sh --nexmon --nexmon-host pi@100.64.0.1   # build firmware here, finish on the board
+sudo ./install.sh --wifi         # harden RTL8811AU/RTL8821AU power management
+sudo ./install.sh --hydra-rf     # Hydra RF SPI/GPIO setup + staged RX/TX self-check
 sudo ./install.sh --czhax --version v0.2.0 --user
 sudo ./install.sh --packages
 ```
@@ -44,8 +48,10 @@ What each component does:
 | --- | --- |
 | **Cardputer setup** | [`scripts/setup-cardputer.sh`](scripts/setup-cardputer.sh): `m5stack-linux-dtoverlays` for the LCD/keyboard/audio/battery/RTC, `fb_load` disabled, `en_US.UTF-8` + Terminus 6×12 console, `cardputer-keymap` and `cardputer-brightness` services, tty1 autologin |
 | **Wi-Fi monitor mode** | [`firmware/nexmon`](firmware/nexmon): patched CYW43439 firmware + nexmon `brcmfmac` — monitor mode with radiotap and frame injection (`airmon-ng`, `aireplay-ng`, `mdk4` all work). Builds the firmware from source on x86_64, and on the board applies the prebuilt patch bundle to the stock image (no toolchain needed) |
+| **USB Wi-Fi adapter** | [`scripts/setup-wifi-adapter.sh`](scripts/setup-wifi-adapter.sh): disables `rtw88_core` deep LPS, pins USB `power/control=on` via udev, and turns off NetworkManager Wi-Fi powersave |
+| **Hydra RF cap** | [`scripts/setup-hydra-rf.sh`](scripts/setup-hydra-rf.sh): enables `dtparam=spi=on`, adds udev permissions for `ext_5v_out` / `spidev` / `gpiochip`, adds the user to `spi`/`gpio`, runs a receive-only `probe.py --rx` self-check, and warns/asks before running the low-power `probe.py --tx` check (antennas attached, no radios nearby to disrupt) |
 | **CZHax TUI** | downloads the latest release binary, verifies its SHA256 and installs it to `/usr/local/bin/czhax` |
-| **Pentest packages** | `aircrack-ng`, `hcxtools`, `hcxdumptool`, `mdk4`, `pixiewps`, `reaver`, `tshark`, `nmap`, `macchanger`, `hostapd`, `dnsmasq`, `bettercap`, `bluez`, `bluez-deprecated-tools`, `alsa-utils`, `ffmpeg`, `mpv`, `rtl-sdr`, `rtl-433`, … (only those available in your repos) |
+| **Pentest packages** | `aircrack-ng`, `hcxtools`, `hcxdumptool`, `mdk4`, `pixiewps`, `reaver`, `tshark`, `nmap`, `macchanger`, `hostapd`, `dnsmasq`, `bettercap`, `bluez`, `bluez-deprecated-tools`, `alsa-utils`, `ffmpeg`, `mpv`, `rtl-sdr`, `rtl-433`, `gpiod`, `python3-spidev`, … (only those available in your repos) |
 
 ### Fresh Raspberry Pi OS Lite Setup (Drivers, Keymap & Console)
 
@@ -165,6 +171,10 @@ czhax --cz45   # Ultra-compact 45x10 preview
   - **Spec**: pick an exact **Start** and **End** frequency (typed in MHz or stepped with `←/→`, **1 kHz** granularity), optionally from band presets (FM, Airband, 2m, NOAA, ISM 433, 70cm), then sweep continuously, refreshing **every 0.5 s**. The **cursor is a full-height marker** whose position is held as a frequency in the UI, so it moves on **every key press**; `Enter` tunes the Radio tab to it. Chart cells are drawn as **style runs instead of one escape sequence per cell**, so a spectrum frame is ~6× smaller on the wire and the console keeps up on the CM0 (that per-cell cost is what made the selector look like it only moved on the frame interval). **`z`/`x` zoom in and out** around the cursor (up to 256×, which also narrows the SDR's sample rate so bins get finer), **`c` cycles Contrast** — the autoscale stretch that lifts the strongest carriers to the top and pushes weak signals down — and **`m` toggles** the live **bargraph** with the **Top 50** ranked signal list. Spans up to ~3 MHz use a local FFT for noise averaging; wider spans stream `rtl_power` hop data.
   - **433**: Sub-GHz ISM packet decoder (`rtl_433`) at 433.92 / 315 / 868.3 / 915 MHz with packet detail view and optional JSONL capture logging to `~/czhax/captures`.
   - **Srv**: built-in **rtl_tcp** IQ server. Choose bind address (`0.0.0.0` for LAN or `127.0.0.1`), port, start frequency, IQ rate (1.024M / 2.048M / 2.4M) and gain; the tab shows the client connect string and live rtl_tcp log. Headless: `czhax sdr serve --bind 0.0.0.0 --port 1234 --freq 100M --rate 2.048M`. Requires `rtl-sdr` (and `rtl-433` for the 433 tab).
+- **Hydra RF (`RF → nRF24`, `RF → CC1101`)**:
+  - Driven directly from Go via `/dev/spidev0.1` (`SPI_NO_CS`) and Linux GPIO v2 character device (`/dev/gpiochip0` lines `14/22/23`, plus `ext_5v_out` HAT power rail and `ext_usb_gpio_fun=0` safety guard) — no Python subprocesses at runtime.
+  - **nRF24 (`RF → nRF24`)**: Probe chip & registers, 2.4 GHz RPD channel scanner (`0–83` ISM or `0–125` full band), live Packet RX monitor, Packet TX test (`PA_MIN` / ch 75 default, gated by an explicit antenna & interference warning), and channel/rate/power/ACK/address/payload settings.
+  - **CC1101 (`RF → CC1101`)**: Probe `PARTNUM`/`VERSION`/`MARCSTATE`/`PKTCTRL`, live sub-GHz RSSI meter with peak hold, `433 ISM` / `868 EU` / `915 US` frequency sweep, Packet TX test (`-30 dBm` / `433.50 MHz` default, gated by the same TX warning), and frequency/modulation/power/payload settings.
 - **System Tools (`System → Tools`)**:
   - **Update CZHax**: Built-in GitHub release updater with SHA256 verification
   - **Restart CZHax**: In-place relaunch (`exec`) to load newly installed updates

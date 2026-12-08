@@ -20,7 +20,9 @@ Requires root, python3-spidev, and pinctrl.
 
     sudo ./probe.py            # identify both radios (no TX)
     sudo ./probe.py --rx       # also enter RX on both radios (still no TX)
-    sudo ./probe.py --nrf-tx   # transmit two 16 B test frames at PA_MIN ch 75
+    sudo ./probe.py --tx       # minimal low-power TX test on both radios
+    sudo ./probe.py --nrf-tx   # transmit two 16 B nRF24 test frames at PA_MIN ch 75
+    sudo ./probe.py --cc1101-tx # transmit one 16 B CC1101 frame at -30 dBm 433.5 MHz
 """
 
 import argparse
@@ -36,6 +38,7 @@ SPI_IOC_WR_MODE = 0x40016B01
 SPI_NO_CS = 0x40
 
 HAT_EN_LED = "/sys/class/leds/ext_5v_out/brightness"
+HAT_MUX_LED = "/sys/class/leds/ext_usb_gpio_fun/brightness"
 GPIO_BASE = 512            # bcm2835 sysfs GPIO base on this board
 CC1101_CS = 14
 NRF24_CS = 22
@@ -284,23 +287,65 @@ def cc1101_rx(spi, cs):
     return state == 0x0D
 
 
+def cc1101_tx(spi, cs):
+    """Transmit one minimal 16-byte packet at ~-30 dBm on 433.500 MHz."""
+    def wr(addr, val):
+        xfer(spi, cs, [addr & 0x3F, val])
+
+    def rd(addr, burst=False):
+        return xfer(spi, cs, [(0xC0 if burst else 0x80) | addr, 0x00])[1]
+
+    xfer(spi, cs, [0x30])                  # SRES
+    time.sleep(0.01)
+    for addr, val in ((0x0D, 0x10), (0x0E, 0xAC), (0x0F, 0x4F)):   # 433.500 MHz
+        wr(addr, val)
+    wr(0x06, 16)                           # PKTLEN = 16
+    wr(0x08, 0x04)                         # PKTCTRL0: fixed length + CRC
+    wr(0x22, 0x10)                         # FREND0: PA_POWER index 0
+    xfer(spi, cs, [0x3E, 0x03])            # PATABLE[0] = 0x03 (~ -30 dBm)
+    xfer(spi, cs, [0x7F] + [0xA5] * 16)    # burst write TX FIFO
+    pre_bytes = rd(0x3A, burst=True) & 0x7F
+    xfer(spi, cs, [0x35])                  # STX
+    time.sleep(0.04)
+    state = rd(0x35, burst=True) & 0x1F
+    post_bytes = rd(0x3A, burst=True) & 0x7F
+    log(f"  CC1101 TX 433.5MHz (-30 dBm): TXBYTES {pre_bytes}->{post_bytes} "
+        f"MARCSTATE=0x{state:02X} ({MARCSTATE.get(state, 'other')})")
+    xfer(spi, cs, [0x36])                  # SIDLE
+    xfer(spi, cs, [0x3B])                  # SFTX
+    xfer(spi, cs, [0x30])                  # SRES
+    return pre_bytes == 16 and post_bytes == 0
+
+
 def main():
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--rx", action="store_true",
                     help="enter RX and read noise floor / RPD (still no transmit)")
+    ap.add_argument("--tx", action="store_true",
+                    help="run both minimal low-power TX checks (antennas required)")
     ap.add_argument("--nrf-tx", action="store_true",
                     help="transmit two 16 B nRF24 test frames at PA_MIN on ch 75")
+    ap.add_argument("--cc1101-tx", action="store_true",
+                    help="transmit one 16 B CC1101 frame at ~-30 dBm on 433.5 MHz")
     ap.add_argument("--hz", type=int, default=100_000,
                     help="SPI clock for the CC1101 (default 100 kHz)")
     args = ap.parse_args()
+    if args.tx:
+        args.nrf_tx = True
+        args.cc1101_tx = True
 
     if os.geteuid() != 0:
         sys.exit("run as root (sudo)")
 
-    for pin in (CC1101_CS, NRF24_CS):
+    for pin in (CC1101_CS, NRF24_CS, NRF24_CE):
         if pin in DO_NOT_TOUCH:
             sys.exit(f"refusing to drive GPIO{pin}: it is an I2C line")
+
+    if os.path.exists(HAT_MUX_LED):
+        with open(HAT_MUX_LED) as fh:
+            if fh.read().strip() != "0":
+                sys.exit("refusing to drive GPIO23: ext_usb_gpio_fun selects USB (expected 0)")
 
     log("enabling the HAT rail (PYG13_HAT_EN)")
     rail(True)
@@ -318,10 +363,15 @@ def main():
     spi = open_spi(args.hz)
     try:
         log("reading the CC1101")
-        ok = identify_cc1101(spi, cc)
-        if args.rx and ok:
+        cc_ok = identify_cc1101(spi, cc)
+        ok = cc_ok
+        if args.rx and cc_ok:
             log("entering RX at 433.5 MHz (receive only)")
-            cc1101_rx(spi, cc)
+            ok = cc1101_rx(spi, cc) and ok
+        if args.cc1101_tx and cc_ok:
+            tx_attempted = True
+            log("testing CC1101 TX at ~-30 dBm on 433.500 MHz")
+            ok = cc1101_tx(spi, cc) and ok
     finally:
         spi.close()
 
@@ -348,7 +398,7 @@ def main():
     print()
     if ok:
         if tx_attempted:
-            log("both radios respond; nRF24 TX state machine verified (PA_MIN ch 75)")
+            log("both radios respond; requested TX state-machine check(s) passed")
         else:
             log("both radios respond; no transmission was performed")
         return 0

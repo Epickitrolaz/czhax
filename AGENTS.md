@@ -60,6 +60,7 @@ internal/
   ir/flipper.go            # Flipper .ir parser (raw + parsed entries)
   ir/miremote.go           # Xiaomi Mi Remote TVKILL JSON / exported .ir loader
   ir/library.go            # Provider directory index and remote metadata
+  subghz/                  # Hydra RF pure-Go spidev + GPIO v2 drivers (CC1101, nRF24L01+)
   ui/
     layout.go              # TopViews registry, viewport/sidebar sizing, FitLine, SplitLinesPadded, MiniBar
     shell.go               # Top horizontal tab bar, left vertical sidebar, pane divider
@@ -77,6 +78,8 @@ internal/
     bluetooth_scan.go      # BT -> Scan list/actions/detail/live attack output (Carwhisperer, WhisperPair, l2ping)
     files.go               # Files -> working-directory browser, text editor, image viewer, mic recorder
     ir.go                  # IR -> Remote/Learn/Browse, probe + grid discovery modes
+    rf.go                  # RF -> nRF24 and CC1101 tool menus, scanners, RX/TX, settings
+    rf_ctrl.go             # RF async tea.Cmd runners, key handlers, TX confirmation gate
     system.go              # System -> Tools view (Update, Terminal Shell, Start on Boot)
     osd.go                 # Centered Brightness (10-level) and Volume (20-level) OSD popups
     help.go                # Help overlay

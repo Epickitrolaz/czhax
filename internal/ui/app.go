@@ -325,6 +325,7 @@ type AppModel struct {
 	LocalTap      LocalTapView
 	IR            IRView
 	SDR           SDRView
+	RF            RFView
 	Bluetooth     BluetoothView
 	BluetoothScan BluetoothScanView
 	BluetoothEmu  BluetoothEmuView
@@ -368,6 +369,7 @@ func NewAppModel(cfg config.Config, cfgPath, version string) AppModel {
 		LocalTap:      NewLocalTapView(),
 		IR:            NewIRView(cfgPath),
 		SDR:           NewSDRView(root, workdir.Captures(root), sdr.DefaultBookmarksPath()),
+		RF:            NewRFView(),
 		Bluetooth:     NewBluetoothView(),
 		BluetoothScan: NewBluetoothScanView(),
 		BluetoothEmu:  NewBluetoothEmuView(),
@@ -1605,6 +1607,11 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return nm, cmd
 		}
 		return nm, tea.Batch(cmd, nm.resetMarquee())
+
+	default:
+		if nextM, cmd, handled := m.handleRFMsg(msg); handled {
+			return nextM, cmd
+		}
 	}
 	return m, nil
 }
@@ -1733,6 +1740,16 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.SDR.AnyActive() && (k == "ctrl+c" || k == "q") {
 		m.SDR.StopAll()
 		return m, m.setStatus("Stopping SDR...")
+	}
+	if m.RF.AnyActive() && (k == "ctrl+c" || k == "q") {
+		m.RF.StopAll()
+		return m, m.setStatus("Stopping RF...")
+	}
+	if m.Focus == FocusContent && m.ActiveView == ViewRF {
+		m.RF.Tab = RFTab(m.ActiveTabs[ViewRF])
+		if m.RF.IsTextInput() {
+			return m.rfTextInput(k, msg)
+		}
 	}
 	if m.Focus == FocusContent && m.ActiveView == ViewSDR {
 		m.SDR.Tab = SDRTab(m.ActiveTabs[ViewSDR])
@@ -1992,6 +2009,13 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					return m, probeSDRCmd(false)
 				}
 				return m, nil
+			} else if m.ActiveView == ViewRF {
+				m.RF.Tab = RFTab(m.ActiveTabs[ViewRF])
+				if !m.RF.AnyActive() && !m.RF.ProbeOK && m.RF.ProbeErr == "" {
+					m.RF.Probing = true
+					return m, probeRFCmd(m.RF.newBus())
+				}
+				return m, nil
 			} else if m.ActiveView == ViewStatus {
 				switch m.ActiveTabs[ViewStatus] {
 				case StatusTabWiFi:
@@ -2020,6 +2044,14 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.SDR.Tab = SDRTab(m.ActiveTabs[ViewSDR])
 			if !m.SDR.AnyActive() && !m.SDR.Probing {
 				return m, probeSDRCmd(true)
+			}
+			return m, nil
+		}
+		if m.ActiveView == ViewRF {
+			m.RF.Tab = RFTab(m.ActiveTabs[ViewRF])
+			if !m.RF.AnyActive() && !m.RF.ProbeOK && m.RF.ProbeErr == "" {
+				m.RF.Probing = true
+				return m, probeRFCmd(m.RF.newBus())
 			}
 			return m, nil
 		}
@@ -2364,6 +2396,9 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.ActiveView == ViewSDR && m.SDR.HandleEsc() {
+			return m, nil
+		}
+		if m.ActiveView == ViewRF && m.RF.HandleEsc() {
 			return m, nil
 		}
 		m.Focus = FocusTabs
@@ -3217,6 +3252,9 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 	case ViewSDR:
 		return m.handleSDRKey(k)
 
+	case ViewRF:
+		return m.handleRFKey(k)
+
 	case ViewStatus:
 		_, mainW, bodyH := m.dimensions()
 		pal := theme.Resolve(m.Cfg.Theme, false)
@@ -3517,6 +3555,12 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 		sdrView.ASCII = m.Cfg.Border == config.BorderAscii
 		sdrView.Marquee = mq
 		mainLines = sdrView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
+	case m.ActiveView == ViewRF:
+		rfView := m.RF
+		rfView.Tab = RFTab(m.ActiveTabs[ViewRF])
+		rfView.ASCII = m.Cfg.Border == config.BorderAscii
+		rfView.Marquee = mq
+		mainLines = rfView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 	case m.ActiveView == ViewSystem:
 		sysView := m.System
 		sysView.Marquee = mq
@@ -3815,6 +3859,9 @@ func (m AppModel) currentHints() []Hint {
 	}
 	if m.ActiveView == ViewSDR {
 		return m.sdrHints()
+	}
+	if m.ActiveView == ViewRF {
+		return m.rfHints()
 	}
 	if m.ActiveView == ViewIR {
 		switch m.IR.Tab {

@@ -15,6 +15,7 @@ const (
 	ViewBluetooth
 	ViewIR
 	ViewSDR
+	ViewRF
 	ViewLocal
 	ViewFiles
 	ViewSystem
@@ -44,6 +45,13 @@ const (
 	LocalTabTap
 )
 
+type RFTab int
+
+const (
+	RFTabNRF24 RFTab = iota
+	RFTabCC1101
+)
+
 // SidebarLabelMax is the widest label a left sidebar entry may render.
 // Full names are truncated to this width; compact widths use Short3.
 const SidebarLabelMax = 6
@@ -66,6 +74,7 @@ var TopViews = []ViewDef{
 	{ID: ViewBluetooth, Name: "BT", Short3: "BT", Tabs: []string{"Scan", "Emu"}},
 	{ID: ViewIR, Name: "IR", Short3: "IR", Tabs: []string{"Remote", "Learn", "Browse"}},
 	{ID: ViewSDR, Name: "SDR", Short3: "SDR", Tabs: []string{"Radio", "Spec", "433", "Srv"}},
+	{ID: ViewRF, Name: "RF", Short3: "RF", Tabs: []string{"nRF24", "CC1101"}},
 	{ID: ViewLocal, Name: "Local", Short3: "Loc", Tabs: []string{"Scan", "DHCP", "Tap"}},
 	{ID: ViewFiles, Name: "Files", Short3: "Fil", Tabs: []string{"Files"}},
 	{ID: ViewSystem, Name: "System", Short3: "Sys", Tabs: []string{"Tools"}},
