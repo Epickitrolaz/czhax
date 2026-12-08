@@ -325,7 +325,8 @@ type AppModel struct {
 	LocalTap      LocalTapView
 	IR            IRView
 	SDR           SDRView
-	RF            RFView
+	SubGHz        SubGHzView
+	G24GHz        G24View
 	Bluetooth     BluetoothView
 	BluetoothScan BluetoothScanView
 	BluetoothEmu  BluetoothEmuView
@@ -369,7 +370,8 @@ func NewAppModel(cfg config.Config, cfgPath, version string) AppModel {
 		LocalTap:      NewLocalTapView(),
 		IR:            NewIRView(cfgPath),
 		SDR:           NewSDRView(root, workdir.Captures(root), sdr.DefaultBookmarksPath()),
-		RF:            NewRFView(),
+		SubGHz:        NewSubGHzView(workdir.SubGHz(root)),
+		G24GHz:        NewG24View(workdir.Captures(root)),
 		Bluetooth:     NewBluetoothView(),
 		BluetoothScan: NewBluetoothScanView(),
 		BluetoothEmu:  NewBluetoothEmuView(),
@@ -1609,7 +1611,10 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return nm, tea.Batch(cmd, nm.resetMarquee())
 
 	default:
-		if nextM, cmd, handled := m.handleRFMsg(msg); handled {
+		if nextM, cmd, handled := m.handleSubMsg(msg); handled {
+			return nextM, cmd
+		}
+		if nextM, cmd, handled := m.handleG24Msg(msg); handled {
 			return nextM, cmd
 		}
 	}
@@ -1741,15 +1746,13 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.SDR.StopAll()
 		return m, m.setStatus("Stopping SDR...")
 	}
-	if m.RF.AnyActive() && (k == "ctrl+c" || k == "q") {
-		m.RF.StopAll()
-		return m, m.setStatus("Stopping RF...")
+	if m.SubGHz.AnyActive() && (k == "ctrl+c" || k == "q") {
+		m.SubGHz.StopAll()
+		return m, m.setStatus("Stopping Sub-GHz...")
 	}
-	if m.Focus == FocusContent && m.ActiveView == ViewRF {
-		m.RF.Tab = RFTab(m.ActiveTabs[ViewRF])
-		if m.RF.IsTextInput() {
-			return m.rfTextInput(k, msg)
-		}
+	if m.G24GHz.AnyActive() && (k == "ctrl+c" || k == "q") {
+		m.G24GHz.StopAll()
+		return m, m.setStatus("Stopping 2.4G...")
 	}
 	if m.Focus == FocusContent && m.ActiveView == ViewSDR {
 		m.SDR.Tab = SDRTab(m.ActiveTabs[ViewSDR])
@@ -2009,11 +2012,19 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					return m, probeSDRCmd(false)
 				}
 				return m, nil
-			} else if m.ActiveView == ViewRF {
-				m.RF.Tab = RFTab(m.ActiveTabs[ViewRF])
-				if !m.RF.AnyActive() && !m.RF.ProbeOK && m.RF.ProbeErr == "" {
-					m.RF.Probing = true
-					return m, probeRFCmd(m.RF.newBus())
+			} else if m.ActiveView == ViewSubGHz {
+				if !m.SubGHz.AnyActive() && !m.SubGHz.Probing && !m.SubGHz.ProbeOK && m.SubGHz.ProbeErr == "" {
+					m.SubGHz.Probing = true
+					return m, probeSubCmd(m.SubGHz.newBus())
+				}
+				if SubGHzTab(m.ActiveTabs[ViewSubGHz]) == SubTabSaved {
+					m.SubGHz.RefreshFiles()
+				}
+				return m, nil
+			} else if m.ActiveView == View24GHz {
+				if !m.G24GHz.AnyActive() && !m.G24GHz.Probing && !m.G24GHz.ProbeOK && m.G24GHz.ProbeErr == "" {
+					m.G24GHz.Probing = true
+					return m, probeG24Cmd(m.G24GHz.newBus())
 				}
 				return m, nil
 			} else if m.ActiveView == ViewStatus {
@@ -2047,11 +2058,17 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		if m.ActiveView == ViewRF {
-			m.RF.Tab = RFTab(m.ActiveTabs[ViewRF])
-			if !m.RF.AnyActive() && !m.RF.ProbeOK && m.RF.ProbeErr == "" {
-				m.RF.Probing = true
-				return m, probeRFCmd(m.RF.newBus())
+		if m.ActiveView == ViewSubGHz {
+			if !m.SubGHz.AnyActive() && !m.SubGHz.Probing && !m.SubGHz.ProbeOK && m.SubGHz.ProbeErr == "" {
+				m.SubGHz.Probing = true
+				return m, probeSubCmd(m.SubGHz.newBus())
+			}
+			return m, nil
+		}
+		if m.ActiveView == View24GHz {
+			if !m.G24GHz.AnyActive() && !m.G24GHz.Probing && !m.G24GHz.ProbeOK && m.G24GHz.ProbeErr == "" {
+				m.G24GHz.Probing = true
+				return m, probeG24Cmd(m.G24GHz.newBus())
 			}
 			return m, nil
 		}
@@ -2398,7 +2415,10 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 		if m.ActiveView == ViewSDR && m.SDR.HandleEsc() {
 			return m, nil
 		}
-		if m.ActiveView == ViewRF && m.RF.HandleEsc() {
+		if m.ActiveView == ViewSubGHz && m.SubGHz.HandleEsc() {
+			return m, nil
+		}
+		if m.ActiveView == View24GHz && m.G24GHz.HandleEsc() {
 			return m, nil
 		}
 		m.Focus = FocusTabs
@@ -3252,8 +3272,11 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 	case ViewSDR:
 		return m.handleSDRKey(k)
 
-	case ViewRF:
-		return m.handleRFKey(k)
+	case ViewSubGHz:
+		return m.handleSubGHzKey(k)
+
+	case View24GHz:
+		return m.handleG24Key(k)
 
 	case ViewStatus:
 		_, mainW, bodyH := m.dimensions()
@@ -3555,12 +3578,16 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 		sdrView.ASCII = m.Cfg.Border == config.BorderAscii
 		sdrView.Marquee = mq
 		mainLines = sdrView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
-	case m.ActiveView == ViewRF:
-		rfView := m.RF
-		rfView.Tab = RFTab(m.ActiveTabs[ViewRF])
-		rfView.ASCII = m.Cfg.Border == config.BorderAscii
-		rfView.Marquee = mq
-		mainLines = rfView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
+	case m.ActiveView == ViewSubGHz:
+		subView := m.SubGHz
+		subView.ASCII = m.Cfg.Border == config.BorderAscii
+		subView.Marquee = mq
+		mainLines = subView.RenderLines(mainW, bodyH, pal, SubGHzTab(m.ActiveTabs[ViewSubGHz]), m.Focus == FocusContent)
+	case m.ActiveView == View24GHz:
+		rf24 := m.G24GHz
+		rf24.ASCII = m.Cfg.Border == config.BorderAscii
+		rf24.Marquee = mq
+		mainLines = rf24.RenderLines(mainW, bodyH, pal, G24Tab(m.ActiveTabs[View24GHz]), m.Focus == FocusContent)
 	case m.ActiveView == ViewSystem:
 		sysView := m.System
 		sysView.Marquee = mq
@@ -3860,8 +3887,11 @@ func (m AppModel) currentHints() []Hint {
 	if m.ActiveView == ViewSDR {
 		return m.sdrHints()
 	}
-	if m.ActiveView == ViewRF {
-		return m.rfHints()
+	if m.ActiveView == ViewSubGHz {
+		return m.subHints()
+	}
+	if m.ActiveView == View24GHz {
+		return m.g24Hints()
 	}
 	if m.ActiveView == ViewIR {
 		switch m.IR.Tab {

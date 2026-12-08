@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/czhax/czhax/internal/bluetooth"
 	"github.com/czhax/czhax/internal/config"
+	"github.com/czhax/czhax/internal/subghz"
 	"github.com/czhax/czhax/internal/theme"
 	"github.com/czhax/czhax/internal/wifi"
 )
@@ -370,7 +371,23 @@ func TestAllViewsAndSizes(t *testing.T) {
 			t.Fatalf("expected FocusTabs on esc from WiFi List")
 		}
 
-		// Down walks the sidebar: WiFi -> BT -> IR -> Local -> Files -> System
+		// Down walks the sidebar in the documented order:
+		// WiFi -> Local -> BT -> IR -> SubGHz -> 2.4GHz -> SDR -> Files -> System
+		m = sendKey(m, "down")
+		if m.ActiveView != ViewLocal {
+			t.Fatalf("expected ViewLocal on down, got %v", m.ActiveView)
+		}
+		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/Local/Tabs")
+		m = sendKey(m, "enter")
+		if m.Focus != FocusContent {
+			t.Fatalf("expected FocusContent on Local enter")
+		}
+		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/Local/Content")
+		m = sendKey(m, "esc")
+		if m.Focus != FocusTabs {
+			t.Fatalf("expected FocusTabs on esc from Local")
+		}
+
 		m = sendKey(m, "down")
 		if m.ActiveView != ViewBluetooth {
 			t.Fatalf("expected ViewBluetooth on down, got %v", m.ActiveView)
@@ -402,6 +419,47 @@ func TestAllViewsAndSizes(t *testing.T) {
 		}
 
 		m = sendKey(m, "down")
+		if m.ActiveView != ViewSubGHz {
+			t.Fatalf("expected ViewSubGHz on down, got %v", m.ActiveView)
+		}
+		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/SubGHz/Tabs")
+		m = sendKey(m, "enter")
+		if m.Focus != FocusContent {
+			t.Fatalf("expected FocusContent on SubGHz enter")
+		}
+		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/SubGHz/Read")
+		for _, label := range []string{"Raw", "Saved", "Freq"} {
+			m = sendKey(m, "right")
+			if m.Focus != FocusContent {
+				t.Fatalf("expected FocusContent while cycling SubGHz tabs")
+			}
+			assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/SubGHz/"+label)
+		}
+		m = sendKey(m, "esc")
+		if m.Focus != FocusTabs {
+			t.Fatalf("expected FocusTabs on esc from SubGHz")
+		}
+
+		m = sendKey(m, "down")
+		if m.ActiveView != View24GHz {
+			t.Fatalf("expected View24GHz on down, got %v", m.ActiveView)
+		}
+		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/2.4GHz/Tabs")
+		m = sendKey(m, "enter")
+		if m.Focus != FocusContent {
+			t.Fatalf("expected FocusContent on 2.4GHz enter")
+		}
+		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/2.4GHz/Scan")
+		for _, label := range []string{"Jam", "Sniff", "Mouse"} {
+			m = sendKey(m, "right")
+			assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/2.4GHz/"+label)
+		}
+		m = sendKey(m, "esc")
+		if m.Focus != FocusTabs {
+			t.Fatalf("expected FocusTabs on esc from 2.4GHz")
+		}
+
+		m = sendKey(m, "down")
 		if m.ActiveView != ViewSDR {
 			t.Fatalf("expected ViewSDR on down, got %v", m.ActiveView)
 		}
@@ -414,44 +472,6 @@ func TestAllViewsAndSizes(t *testing.T) {
 		m = sendKey(m, "esc")
 		if m.Focus != FocusTabs {
 			t.Fatalf("expected FocusTabs on esc from SDR")
-		}
-
-		m = sendKey(m, "down")
-		if m.ActiveView != ViewRF {
-			t.Fatalf("expected ViewRF on down, got %v", m.ActiveView)
-		}
-		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/RF/Tabs")
-		m = sendKey(m, "enter")
-		if m.Focus != FocusContent {
-			t.Fatalf("expected FocusContent on RF enter")
-		}
-		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/RF/nRF24")
-		m = sendKey(m, "esc")
-		if m.Focus != FocusTabs {
-			t.Fatalf("expected FocusTabs on esc from RF")
-		}
-		m = sendKey(m, "right")
-		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/RF/CC1101Tabs")
-		m = sendKey(m, "enter")
-		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/RF/CC1101")
-		m = sendKey(m, "esc")
-		if m.Focus != FocusTabs {
-			t.Fatalf("expected FocusTabs on esc from RF CC1101")
-		}
-
-		m = sendKey(m, "down")
-		if m.ActiveView != ViewLocal {
-			t.Fatalf("expected ViewLocal on down, got %v", m.ActiveView)
-		}
-		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/Local/Tabs")
-		m = sendKey(m, "enter")
-		if m.Focus != FocusContent {
-			t.Fatalf("expected FocusContent on Local enter")
-		}
-		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/Local/Content")
-		m = sendKey(m, "esc")
-		if m.Focus != FocusTabs {
-			t.Fatalf("expected FocusTabs on esc from Local")
 		}
 
 		m = sendKey(m, "down")
@@ -739,7 +759,7 @@ func TestWifiStatusBareState(t *testing.T) {
 // TestTopViewsOrder pins the sidebar order and the ViewID/index invariant that
 // shell.go relies on (TopViews[activeView] must be the active view).
 func TestTopViewsOrder(t *testing.T) {
-	want := []string{"Status", "WiFi", "BT", "IR", "SDR", "RF", "Local", "Files", "System"}
+	want := []string{"Status", "WiFi", "Local", "BT", "IR", "SubGHz", "2.4GHz", "SDR", "Files", "System"}
 	if len(TopViews) != len(want) {
 		t.Fatalf("TopViews has %d entries, want %d", len(TopViews), len(want))
 	}
@@ -756,5 +776,52 @@ func TestTopViewsOrder(t *testing.T) {
 	}
 	if viewCount != ViewID(len(want)) {
 		t.Fatalf("viewCount = %d, want %d", viewCount, len(want))
+	}
+}
+
+func TestRadioViewsStatesFit(t *testing.T) {
+	sizes := []struct {
+		name string
+		w, h int
+	}{
+		{"CZ_53x14", 53, 14}, {"CZ_45x10", 45, 10},
+		{"CZ_40x10", 40, 10}, {"Wide_100x30", 100, 30},
+	}
+	for _, sz := range sizes {
+		cfg := config.Default()
+		m := NewAppModel(cfg, filepath.Join(t.TempDir(), "config.json"), "v0.2.0")
+		next, _ := m.Update(tea.WindowSizeMsg{Width: sz.w, Height: sz.h})
+		m = next.(AppModel)
+
+		m.SubGHz.HasSignal = true
+		m.SubGHz.LastFreq = 433.92
+		m.SubGHz.LastRaw = []int32{350, -1050, 350, -350, 700, -350, 350, -1050}
+		m.SubGHz.RSSI = -63
+		m.SubGHz.Listening = true
+		m.SubGHz.LastSaved = filepath.Join(t.TempDir(), "sig-20260101-120000.sub")
+		m.SubGHz.Files = []subghz.SubFile{{Path: m.SubGHz.LastSaved, Frequency: 433920000, Preset: subghz.SubPresetOOK650, Raw: m.SubGHz.LastRaw}}
+		m.SubGHz.SavedDetail = true
+		m.SubGHz.TXConfirm = true
+		for tab := SubTabRead; tab <= SubTabFreq; tab++ {
+			m.ActiveTabs[ViewSubGHz] = int(tab)
+			m.ActiveView = ViewSubGHz
+			m.Focus = FocusContent
+			assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/SubGHzState")
+		}
+
+		m.SubGHz.TXConfirm = false
+		m.SubGHz.SavedDetail = false
+		m.G24GHz.JamConfirm = true
+		m.G24GHz.MouseConfirm = true
+		m.G24GHz.ScanHits = []int{5, 20, 80, 0, 100, 3, 40, 90}
+		m.G24GHz.MouseHits = []subghz.PrefixHit{{Prefix: [2]byte{0xAA, 0x00}, Payload: []byte{1, 2, 3, 4, 5, 6, 7, 8}}}
+		m.G24GHz.MousePkts = []subghz.SniffPacket{{Time: time.Now(), Payload: []byte{0xAA, 0xBB, 0xCC, 0x01, 0x02, 0x03, 0x04}}}
+		m.G24GHz.SniffPkts = []subghz.SniffPacket{{Time: time.Now(), Payload: []byte{0xAA, 0xBB, 0xCC}}}
+		m.ActiveView = View24GHz
+		m.Focus = FocusContent
+		for tab := G24TabScan; tab <= G24TabMouse; tab++ {
+			m.ActiveTabs[View24GHz] = int(tab)
+			assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/2.4GHzState")
+		}
 	}
 }

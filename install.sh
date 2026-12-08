@@ -14,8 +14,9 @@
 #   cardputer  hardware setup for Raspberry Pi OS Lite on the Cardputer Zero:
 #              dtoverlays, console font/locale, keymap + brightness services
 #   nexmon     nexmon firmware + brcmfmac for monitor mode and frame injection
-#   wifi       RTL8811AU/RTL8821AU USB adapter hardening (rtw88 power management,
-#              USB autosuspend, NetworkManager powersave)
+#   wifi       tested Wi-Fi chipset menu: onboard CYW43439 (nexmon) plus
+#              RTL8811AU/8821AU, RTL8812AU/8814AU, MT7921AU, AR9271 and RT5370
+#              adapters (power-save, USB autosuspend, monitor check, injection)
 #   hydra-rf   PINGEQUA Hydra RF cap (CC1101 + nRF24L01+) SPI/GPIO setup +
 #              staged RX/TX self-check
 #   czhax      the CZHax TUI (release binary)
@@ -37,6 +38,11 @@ WANT_HYDRA_RF=0
 WANT_CZHAX=0
 WANT_PACKAGES=0
 COMPONENTS_GIVEN=0
+WIFI_CHIPSETS=()
+WIFI_POWERSAVE=1
+WIFI_AUTOSUSPEND=1
+WIFI_VERIFY=1
+WIFI_INJECTION=0
 
 CARD_USER=""
 CARD_AUTOLOGIN=1
@@ -62,7 +68,12 @@ Components (no component = interactive menu on a terminal):
   --all             cardputer + nexmon + wifi + hydra-rf + czhax + packages
   --cardputer       hardware setup: dtoverlays, console, keymap, brightness
   --nexmon          nexmon firmware + patched brcmfmac (monitor/injection)
-  --wifi            harden a RTL8811AU/RTL8821AU USB adapter (rtw88, no rebuild)
+  --wifi            Wi-Fi chipset menu (tested adapters + per-chip fixes)
+  --wifi-chipset <id>
+                    non-interactive chipset: bcm43439, rtl8811au, rtl8812au,
+                    mt7921au, ath9k_htc, rt2800usb (repeat or comma-separate)
+  --wifi-injection  run an aireplay-ng injection self-test (transmits)
+  --no-wifi-verify  skip the monitor-mode capability check
   --hydra-rf        Hydra RF cap (CC1101 + nRF24) setup & self-check
   --czhax           install the CZHax TUI binary
   --packages        install wireless/pentest packages
@@ -88,6 +99,13 @@ while [[ $# -gt 0 ]]; do
     --cardputer|--cardputer-zero) WANT_CARDUPTER=1; COMPONENTS_GIVEN=1; shift ;;
     --nexmon) WANT_NEXMON=1; COMPONENTS_GIVEN=1; shift ;;
     --wifi) WANT_WIFI=1; COMPONENTS_GIVEN=1; shift ;;
+    --wifi-chipset)
+      [[ -n "${2:-}" ]] || die "--wifi-chipset needs an id"
+      IFS=',' read -r -a _chips <<< "$2"
+      for _c in "${_chips[@]}"; do [[ -n "$_c" ]] && WIFI_CHIPSETS+=("$_c"); done
+      WANT_WIFI=1; COMPONENTS_GIVEN=1; shift 2 ;;
+    --wifi-injection) WIFI_INJECTION=1; shift ;;
+    --no-wifi-verify) WIFI_VERIFY=0; shift ;;
     --hydra-rf) WANT_HYDRA_RF=1; COMPONENTS_GIVEN=1; shift ;;
     --czhax) WANT_CZHAX=1; COMPONENTS_GIVEN=1; shift ;;
     --packages) WANT_PACKAGES=1; COMPONENTS_GIVEN=1; shift ;;
@@ -251,16 +269,90 @@ setup_nexmon() {
   bash "$p"
 }
 
-# ------------------------------------------------ USB Wi-Fi adapter tuning ---
+# ------------------------------------------------------- Wi-Fi chipsets ---
+wifi_chipset_menu() {
+  local choice
+  cat <<'MENUEOF'
+
+Tested Wi-Fi chipsets
+  1) Onboard CYW43439   nexmon monitor + injection firmware   [bench-verified]
+  2) RTL8811AU/8821AU   in-tree rtw88, capture stability      [bench-verified]
+  3) RTL8812AU/8814AU   in-tree rtw88, same rtw88 knobs
+  4) MediaTek MT7921AU  mt7921u, monitor-mode class
+  5) Atheros AR9271     ath9k_htc, classic monitor/injection
+  6) Ralink RT5370      rt2800usb, cheap monitor adapter
+  a) All adapters (1-6)
+  q) Back
+
+MENUEOF
+  printf 'Select [1-6,a,q] (comma separated): ' >/dev/tty
+  read -r choice </dev/tty || choice="q"
+  case "${choice,,}" in
+    q|"") return 0 ;;
+    a|all) WIFI_CHIPSETS=(bcm43439 rtl8811au rtl8812au mt7921au ath9k_htc rt2800usb) ;;
+    *)
+      for item in ${choice//,/ }; do
+        case "$item" in
+          1) WIFI_CHIPSETS+=(bcm43439) ;;
+          2) WIFI_CHIPSETS+=(rtl8811au) ;;
+          3) WIFI_CHIPSETS+=(rtl8812au) ;;
+          4) WIFI_CHIPSETS+=(mt7921au) ;;
+          5) WIFI_CHIPSETS+=(ath9k_htc) ;;
+          6) WIFI_CHIPSETS+=(rt2800usb) ;;
+          *) die "unknown chipset selection: $item" ;;
+        esac
+      done
+      ;;
+  esac
+  if [[ ${#WIFI_CHIPSETS[@]} -eq 0 ]]; then return 0; fi
+
+  printf '\nFixes (Enter keeps the default)\n'
+  if ! ask "  disable Wi-Fi power save / deep LPS?" y; then WIFI_POWERSAVE=0; fi
+  if ! ask "  pin USB power (disable autosuspend)?" y; then WIFI_AUTOSUSPEND=0; fi
+  if ! ask "  verify monitor-mode support?" y; then WIFI_VERIFY=0; fi
+  if ask "  run an injection self-test (transmits)?" n; then WIFI_INJECTION=1; fi
+  if [[ " ${WIFI_CHIPSETS[*]} " == *" bcm43439 "* ]]; then
+    if ! ask "  install/build the onboard nexmon firmware now?" y; then
+      local kept=() c
+      for c in "${WIFI_CHIPSETS[@]}"; do [[ "$c" == "bcm43439" ]] || kept+=("$c"); done
+      WIFI_CHIPSETS=("${kept[@]}")
+    fi
+  fi
+}
+
 setup_wifi() {
   need_root
   fetch_source
   local s="$SRC_DIR/scripts/setup-wifi-adapter.sh"
   [[ -f "$s" ]] || die "setup-wifi-adapter.sh not found in the source tree"
-  log "hardening the rtw88 USB adapter (power management, autosuspend, powersave)"
-  # No --now here: rebinding the adapter mid-install would drop a session that
-  # is running over that very interface. It takes effect at the next boot.
-  bash "$s"
+
+  if [[ ${#WIFI_CHIPSETS[@]} -eq 0 ]]; then
+    if [[ -t 0 || -r /dev/tty ]]; then
+      wifi_chipset_menu
+    else
+      WIFI_CHIPSETS=(rtl8811au)
+    fi
+  fi
+  if [[ ${#WIFI_CHIPSETS[@]} -eq 0 ]]; then log "no Wi-Fi chipset selected"; return 0; fi
+
+  local args=()
+  if [[ "$WIFI_POWERSAVE" -eq 1 ]]; then args+=(--powersave); else args+=(--no-powersave); fi
+  if [[ "$WIFI_AUTOSUSPEND" -eq 1 ]]; then args+=(--autosuspend); else args+=(--no-autosuspend); fi
+  if [[ "$WIFI_VERIFY" -eq 1 ]]; then args+=(--verify); else args+=(--no-verify); fi
+  [[ "$WIFI_INJECTION" -eq 1 ]] && args+=(--injection)
+
+  local id
+  for id in "${WIFI_CHIPSETS[@]}"; do
+    if [[ "$id" == "bcm43439" ]]; then
+      log "onboard CYW43439: installing nexmon firmware + brcmfmac"
+      bash "$SRC_DIR/firmware/nexmon/provision.sh"
+      continue
+    fi
+    log "configuring $id"
+    # No --now here: rebinding the adapter mid-install would drop a session that
+    # is running over that very interface. It takes effect at the next boot.
+    bash "$s" --chipset "$id" "${args[@]}"
+  done
 }
 
 # ------------------------------------------------- Hydra RF cap + check ---
@@ -302,8 +394,8 @@ interactive_menu() {
 CZHax installer - M5Stack Cardputer Zero
 
   1) Cardputer setup     display, keyboard, audio, console, services
-  2) Wi-Fi monitor mode  nexmon firmware + patched brcmfmac (injection too)
-  3) USB Wi-Fi adapter    harden an RTL8811AU/RTL8821AU (rtw88, no rebuild)
+  2) Wi-Fi chipsets      menu: onboard nexmon + tested USB adapters
+  3) Wi-Fi monitor mode  just the onboard nexmon firmware/brcmfmac
   4) Hydra RF cap        CC1101 + nRF24 SPI/GPIO setup & self-check
   5) CZHax TUI           the terminal UI itself
   6) Pentest packages    aircrack-ng, hcxdumptool, mdk4, pixiewps, ...
@@ -323,8 +415,8 @@ EOF
       for item in ${choice//,/ }; do
         case "$item" in
           1) WANT_CARDUPTER=1 ;;
-          2) WANT_NEXMON=1 ;;
-          3) WANT_WIFI=1 ;;
+          2) WANT_WIFI=1 ;;
+          3) WANT_NEXMON=1 ;;
           4) WANT_HYDRA_RF=1 ;;
           5) WANT_CZHAX=1 ;;
           6) WANT_PACKAGES=1 ;;
@@ -345,6 +437,9 @@ EOF
     printf '\nWi-Fi monitor mode\n'
     printf '  Push the result to a board over ssh (user@host, Enter to stay local): ' >/dev/tty
     read -r NEXMON_HOST </dev/tty || NEXMON_HOST=""
+  fi
+  if [[ "$WANT_WIFI" -eq 1 ]]; then
+    wifi_chipset_menu
   fi
   if [[ "$WANT_CZHAX" -eq 1 ]]; then
     if ask "  install czhax for the current user only (~/.local/bin)?" n; then USER_INSTALL=1; fi

@@ -51,6 +51,7 @@ func Ensure(root string) error {
 	for _, dir := range []string{
 		root,
 		Captures(root),
+		SubGHz(root),
 		Temp(root),
 		User(root),
 		Audio(root),
@@ -64,6 +65,7 @@ func Ensure(root string) error {
 }
 
 func Captures(root string) string   { return filepath.Join(root, "captures") }
+func SubGHz(root string) string     { return filepath.Join(root, "subghz") }
 func Temp(root string) string       { return filepath.Join(root, "temp") }
 func User(root string) string       { return filepath.Join(root, "user") }
 func Audio(root string) string      { return filepath.Join(User(root), "audio") }

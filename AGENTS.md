@@ -78,8 +78,10 @@ internal/
     bluetooth_scan.go      # BT -> Scan list/actions/detail/live attack output (Carwhisperer, WhisperPair, l2ping)
     files.go               # Files -> working-directory browser, text editor, image viewer, mic recorder
     ir.go                  # IR -> Remote/Learn/Browse, probe + grid discovery modes
-    rf.go                  # RF -> nRF24 and CC1101 tool menus, scanners, RX/TX, settings
-    rf_ctrl.go             # RF async tea.Cmd runners, key handlers, TX confirmation gate
+    subghz.go              # SubGHz -> Flipper-style Read/Raw/Saved/Freq (CC1101)
+    subghz_ctrl.go         # SubGHz async capture/replay runners, key handlers, save
+    rf24.go                # 2.4GHz -> spectrum, jam, sniff, MouseJack (nRF24)
+    rf24_ctrl.go           # 2.4GHz async runners, key handlers, PA_MIN TX gate
     system.go              # System -> Tools view (Update, Terminal Shell, Start on Boot)
     osd.go                 # Centered Brightness (10-level) and Volume (20-level) OSD popups
     help.go                # Help overlay
