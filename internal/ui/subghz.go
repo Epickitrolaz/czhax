@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 	"time"
@@ -10,6 +11,16 @@ import (
 	"github.com/czhax/czhax/internal/subghz"
 	"github.com/czhax/czhax/internal/theme"
 )
+
+type subSpecView int
+
+const (
+	subSpecViewBars subSpecView = iota
+	subSpecViewWaterfall
+	subSpecViewCount
+)
+
+const subSpecMaxZoom = 5 // 1x..32x zoom around the cursor
 
 // subSignalRSSI is the energy floor that counts as a real Sub-GHz burst. The
 // CC1101 noise floor on the Hydra cap sits around -105..-100 dBm.
@@ -68,16 +79,27 @@ type SubGHzView struct {
 	TXErr     string
 	TXDone    string
 
-	SpecActive   bool
-	SpecSeq      int
-	SpecCycle    int
-	SpecContrast int
-	SpecPts      []subghz.CC1101SweepPoint
-	SpecCursor   int
-	SpecPreset   int
-	SpecErr      string
-	SpecCancel   context.CancelFunc
-	SpecCh       chan subSpecUpdate
+	SpecActive          bool
+	SpecSeq             int
+	SpecCycle           int
+	SpecContrast        int
+	SpecPts             []subghz.CC1101SweepPoint
+	SpecCursor          int
+	SpecCursorMHz       float64
+	SpecPendingFocusMHz float64
+	SpecZoom            int
+	SpecView            subSpecView
+	SpecWaterfall       [][]float64
+	SpecFull            bool
+	SpecPreset          int
+	SpecErr             string
+	SpecCancel          context.CancelFunc
+	SpecCh              chan subSpecUpdate
+
+	// Terminal pixel capabilities injected by AppModel for Sixel/TrueColor waterfall.
+	Caps      TermCaps
+	SixelRow1 int
+	SixelCol1 int
 
 	FreqRow int
 }
@@ -141,12 +163,170 @@ func (v *SubGHzView) SetFrontend(f subghz.SubGHzFrontend) {
 	v.Frontend = f
 	v.FreqIdx = subghz.NearestFreqPresetIndex(v.FreqPresets(), f.DefaultMHz)
 	v.SpecPreset = 0
+	v.SpecZoom = 0
+	v.SpecFull = false
 	v.SpecPts = nil
+	v.SpecWaterfall = nil
 	v.SpecCursor = 0
+	v.SpecCursorMHz = 0
+	v.SpecPendingFocusMHz = 0
 	v.SpecCycle = 0
 	v.HasSignal = false
 	v.LastRaw = nil
 	v.LastFreq = 0
+}
+
+// SpecZoomLabel returns the current zoom factor ("1x" at full span).
+func (v SubGHzView) SpecZoomLabel() string {
+	return fmt.Sprintf("%dx", 1<<uint(clampInt(v.SpecZoom, 0, subSpecMaxZoom)))
+}
+
+func (v SubGHzView) specFocusMHz() float64 {
+	p := v.SpecPresetDef()
+	if v.SpecPendingFocusMHz >= p.StartMHz && v.SpecPendingFocusMHz <= p.EndMHz {
+		return v.SpecPendingFocusMHz
+	}
+	if v.SpecCursorMHz >= p.StartMHz && v.SpecCursorMHz <= p.EndMHz {
+		return v.SpecCursorMHz
+	}
+	if len(v.SpecPts) > 0 {
+		cur := clampInt(v.SpecCursor, 0, len(v.SpecPts)-1)
+		return v.SpecPts[cur].FreqMHz
+	}
+	return (p.StartMHz + p.EndMHz) / 2
+}
+
+// EffectiveSpecPreset returns the active sweep preset narrowed around the cursor
+// for the current zoom factor while staying inside the SKU preset bounds.
+func (v SubGHzView) EffectiveSpecPreset() subghz.CC1101SweepPreset {
+	return v.effectiveSpecPresetAt(v.SpecZoom)
+}
+
+func (v SubGHzView) effectiveSpecPresetAt(zoom int) subghz.CC1101SweepPreset {
+	p := v.SpecPresetDef()
+	z := clampInt(zoom, 0, subSpecMaxZoom)
+	if z <= 0 {
+		return p
+	}
+	span := p.EndMHz - p.StartMHz
+	if span <= 0 {
+		return p
+	}
+	minSpan := math.Min(span, 0.20)
+	eff := span / float64(int(1)<<uint(z))
+	if eff < minSpan {
+		eff = minSpan
+	}
+	if eff >= span-1e-6 {
+		return p
+	}
+	lo := v.specFocusMHz() - eff/2
+	if lo < p.StartMHz {
+		lo = p.StartMHz
+	}
+	if lo+eff > p.EndMHz {
+		lo = p.EndMHz - eff
+	}
+	step := math.Round((eff/80.0)*100) / 100
+	if step < 0.01 {
+		step = 0.01
+	}
+	if p.StepMHz > 0 && step > p.StepMHz {
+		step = p.StepMHz
+	}
+	return subghz.CC1101SweepPreset{
+		Name:     p.Name,
+		StartMHz: lo,
+		EndMHz:   lo + eff,
+		StepMHz:  step,
+	}
+}
+
+// SetSpecZoom adjusts waterfall/spectrum zoom around the cursor and reports
+// whether a sweep needs to re-run for the new frequency span.
+func (v *SubGHzView) SetSpecZoom(delta int) (restart bool) {
+	next := clampInt(v.SpecZoom+delta, 0, subSpecMaxZoom)
+	if next == v.SpecZoom {
+		return false
+	}
+	if delta > 0 {
+		cur := v.effectiveSpecPresetAt(v.SpecZoom)
+		nxt := v.effectiveSpecPresetAt(next)
+		if (nxt.EndMHz - nxt.StartMHz) >= (cur.EndMHz-cur.StartMHz)-1e-6 {
+			return false
+		}
+	}
+	v.SpecPendingFocusMHz = v.specFocusMHz()
+	v.SpecZoom = next
+	v.SpecWaterfall = nil
+	hadPts := len(v.SpecPts) > 0
+	v.SpecPts = nil
+	return v.SpecActive || hadPts
+}
+
+// ToggleSpecView switches between bar graph and waterfall mode.
+func (v *SubGHzView) ToggleSpecView() {
+	v.SpecView = subSpecView((int(v.SpecView) + 1) % int(subSpecViewCount))
+	if v.SpecView != subSpecViewWaterfall {
+		v.SpecFull = false
+	}
+}
+
+// ToggleSpecFullscreen toggles fullscreen waterfall mode.
+func (v *SubGHzView) ToggleSpecFullscreen() bool {
+	if !v.SpecActive && len(v.SpecPts) == 0 {
+		v.SpecFull = false
+		return false
+	}
+	v.SpecFull = !v.SpecFull
+	return v.SpecFull
+}
+
+func (v *SubGHzView) pushSpecWaterfallRow(pts []subghz.CC1101SweepPoint) {
+	if len(pts) == 0 {
+		return
+	}
+	const maxHistory = 160
+	raw := make([]float64, len(pts))
+	for i, pt := range pts {
+		raw[i] = pt.RSSIdBm
+	}
+	row := resampleBinsWithFloor(raw, min(len(raw), 320), -120)
+	cp := make([]float64, len(row))
+	copy(cp, row)
+	v.SpecWaterfall = append([][]float64{cp}, v.SpecWaterfall...)
+	if len(v.SpecWaterfall) > maxHistory {
+		v.SpecWaterfall = v.SpecWaterfall[:maxHistory]
+	}
+}
+
+func (v *SubGHzView) syncSpecCursorToMHz(target float64) {
+	if len(v.SpecPts) == 0 {
+		return
+	}
+	best, bestDiff := 0, math.Abs(v.SpecPts[0].FreqMHz-target)
+	for i, pt := range v.SpecPts {
+		if d := math.Abs(pt.FreqMHz - target); d < bestDiff {
+			best, bestDiff = i, d
+		}
+	}
+	v.SpecCursor = best
+	v.SpecCursorMHz = v.SpecPts[best].FreqMHz
+}
+
+func (v SubGHzView) specCursorColumn(cols int, preset subghz.CC1101SweepPreset) int {
+	if cols <= 1 || len(v.SpecPts) == 0 {
+		return 0
+	}
+	cur := clampInt(v.SpecCursor, 0, len(v.SpecPts)-1)
+	if preset.EndMHz > preset.StartMHz {
+		col := int(math.Round((v.SpecPts[cur].FreqMHz - preset.StartMHz) / (preset.EndMHz - preset.StartMHz) * float64(cols-1)))
+		return clampIndex(col, cols)
+	}
+	if len(v.SpecPts) == 1 {
+		return 0
+	}
+	return clampIndex(cur*(cols-1)/(len(v.SpecPts)-1), cols)
 }
 
 func (v *SubGHzView) currentPreset() subghz.SubFreqPreset {
@@ -218,6 +398,10 @@ func (v *SubGHzView) HandleEsc() bool {
 	}
 	if v.Playing {
 		v.Playing = false
+		return true
+	}
+	if v.SpecFull {
+		v.SpecFull = false
 		return true
 	}
 	if v.SpecActive {
@@ -310,11 +494,15 @@ func (v SubGHzView) renderRead(w, h int, pal theme.Palette, focused bool) []stri
 
 	if v.Listening {
 		ratio := (v.RSSI + 120.0) / 80.0
+		hintLine := mut.Render("Hold the remote button now")
+		if v.RSSI >= subSignalRSSI {
+			hintLine = ok.Render("Carrier detected (listening)")
+		}
 		lines = append(lines,
 			lbl.Render("RSSI    ")+txt.Render(fmt.Sprintf("%.0f dBm", v.RSSI))+ok.Render("  peak "+fmt.Sprintf("%.0f", v.PeakRSSI)),
 			ok.Render(MiniBar(ratio, max(8, w-2), v.ASCII)),
 			mut.Render(Truncate(fmt.Sprintf("Listening... %d pulses", v.EdgeCount), w)),
-			mut.Render("Hold the remote button now"),
+			hintLine,
 		)
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
@@ -453,26 +641,46 @@ func (v SubGHzView) renderSpec(w, h int, pal theme.Palette, focused bool) []stri
 	warn := styleWarningBold(pal)
 	errSt := styleDanger(pal)
 
-	preset := v.SpecPresetDef()
-	title := fmt.Sprintf("Sub-GHz %s", preset.Name)
-	if v.SpecActive && v.SpecCycle > 0 {
-		title = fmt.Sprintf("Sub-GHz %s cycle %d", preset.Name, v.SpecCycle+1)
+	basePreset := v.SpecPresetDef()
+	preset := v.EffectiveSpecPreset()
+	zoomTag := ""
+	if v.SpecZoom > 0 {
+		zoomTag = " " + v.SpecZoomLabel()
 	}
-	lines := []string{subHeader(title, v.badge(v.SpecActive, pal), w, pal)}
-	if v.SpecErr != "" {
-		lines = append(lines, errSt.Render(Truncate(v.SpecErr, w)))
+	title := fmt.Sprintf("Sub-GHz %s%s", preset.Name, zoomTag)
+	if v.SpecActive && v.SpecCycle > 0 {
+		title = fmt.Sprintf("Sub-GHz %s%s c%d", preset.Name, zoomTag, v.SpecCycle+1)
+	}
+	var lines []string
+	if v.SpecFull && v.SpecView == subSpecViewWaterfall && len(v.SpecPts) > 0 {
+		cur := clampInt(v.SpecCursor, 0, len(v.SpecPts)-1)
+		dot := "■"
+		headStyle := styleAccent(pal)
+		if v.SpecActive {
+			dot = "●"
+			headStyle = ok
+		}
+		head := fmt.Sprintf("%s %.1f-%.1f%s %.2fM %.0fdB f:pane",
+			dot, preset.StartMHz, preset.EndMHz, zoomTag,
+			v.SpecPts[cur].FreqMHz, v.SpecPts[cur].RSSIdBm)
+		lines = []string{headStyle.Render(v.Marquee.FitLine(head, w))}
+	} else {
+		lines = []string{subHeader(title, v.badge(v.SpecActive, pal), w, pal)}
+		if v.SpecErr != "" {
+			lines = append(lines, errSt.Render(Truncate(v.SpecErr, w)))
+		}
 	}
 	if v.SpecActive && len(v.SpecPts) == 0 {
-		lines = append(lines, warn.Render(fmt.Sprintf("Sweeping %.0f-%.0f MHz...", preset.StartMHz, preset.EndMHz)))
-		lines = append(lines, mut.Render("Space: stop  p: preset"))
+		lines = append(lines, warn.Render(v.Marquee.FitLine(fmt.Sprintf("Sweeping %.1f-%.1f MHz%s...", preset.StartMHz, preset.EndMHz, zoomTag), w)))
+		lines = append(lines, mut.Render(v.Marquee.FitLine("Space: stop  m: wfall  z/x: zoom", w)))
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 	if len(v.SpecPts) == 0 {
 		lines = append(lines,
-			lbl.Render("Range ")+txt.Render(fmt.Sprintf("%.0f-%.0f MHz", preset.StartMHz, preset.EndMHz)),
-			mut.Render("Enter/Space: start auto sweep"),
-			mut.Render("p: preset  ←→: cursor"),
-			mut.Render("Matching network is per-SKU (424/824/924)"),
+			lbl.Render("Range ")+txt.Render(fmt.Sprintf("%.1f-%.1f MHz%s", preset.StartMHz, preset.EndMHz, zoomTag)),
+			mut.Render(v.Marquee.FitLine("Enter/Space: start auto sweep", w)),
+			mut.Render(v.Marquee.FitLine("m: wfall  z/x: zoom  p: preset", w)),
+			mut.Render(v.Marquee.FitLine("Matching network is per-SKU (424/824/924)", w)),
 		)
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
@@ -485,30 +693,72 @@ func (v SubGHzView) renderSpec(w, h int, pal theme.Palette, focused bool) []stri
 		}
 	}
 	lo, hi, gamma := radioContrastWindow(raw, v.SpecContrast)
-	if v.SpecContrast == 0 && preset.Name != "Full" {
+	if v.SpecContrast == 0 && basePreset.Name != "Full" {
 		lo, hi = -115, -65
 	}
+	cur := clampInt(v.SpecCursor, 0, len(v.SpecPts)-1)
+	peak := v.SpecPts[peakIdx]
+
+	if v.SpecView == subSpecViewWaterfall {
+		sixel := v.Caps.Sixel && v.SixelRow1 > 0 && v.SixelCol1 > 0
+		headerRows := len(lines)
+		footerRows := 1
+		if v.SpecFull {
+			footerRows = 0
+		}
+		if !sixel {
+			footerRows++ // cell marker row
+		}
+		canvasH := max(2, h-headerRows-footerRows)
+		cellW := max(3, v.Caps.CellW)
+		canvasRows, usedSixel := renderWaterfallCanvas(waterfallCanvasOpts{
+			Width:     w,
+			CanvasH:   canvasH,
+			Bins:      raw,
+			History:   v.SpecWaterfall,
+			DefaultDB: -120,
+			LoDB:      lo,
+			HiDB:      hi,
+			Gamma:     gamma,
+			CursorCol: v.specCursorColumn(w, preset),
+			CursorPx:  v.specCursorColumn(w*cellW, preset),
+			Caps:      v.Caps,
+			SixelRow1: v.SixelRow1 + headerRows,
+			SixelCol1: v.SixelCol1,
+			ASCII:     v.ASCII,
+			Pal:       pal,
+		})
+		lines = append(lines, canvasRows...)
+		if !v.SpecFull {
+			modeHint := "f:full"
+			if !usedSixel {
+				modeHint = fmt.Sprintf("pk %.1fM", peak.FreqMHz)
+			}
+			readout := fmt.Sprintf("%.2fM %.0fdBm %s · %s", v.SpecPts[cur].FreqMHz, v.SpecPts[cur].RSSIdBm, v.SpecZoomLabel(), modeHint)
+			lines = append(lines, lbl.Render(v.Marquee.FitLine(readout, w)))
+		}
+		return v.Marquee.SplitLinesPadded(lines, w, h)
+	}
+
 	vals := make([]int, len(v.SpecPts))
 	for i, pt := range v.SpecPts {
 		vals[i] = dbmToPercent(pt.RSSIdBm, lo, hi, gamma)
 	}
-	cur := clampInt(v.SpecCursor, 0, len(v.SpecPts)-1)
-	rows := clampInt(h-4, 3, 8)
-	bars := renderSpectrumBars(vals, max(8, w), rows, cur, v.ASCII, pal)
-	peak := v.SpecPts[peakIdx]
 	win := fmt.Sprintf("span %.0f/%.0f", lo, hi)
 	if v.SpecContrast > 0 {
 		win = fmt.Sprintf("win %.0f/%.0f", lo, hi)
 	}
-	lines = append(lines, lbl.Render("Peak ")+ok.Render(fmt.Sprintf("%.2fM %.0fdBm %s", peak.FreqMHz, peak.RSSIdBm, win)))
+	lines = append(lines, lbl.Render("Peak ")+ok.Render(v.Marquee.FitLine(fmt.Sprintf("%.2fM %.0fdBm %s", peak.FreqMHz, peak.RSSIdBm, win), max(1, w-5))))
+	rows := clampInt(h-len(lines)-2, 2, 8)
+	bars := renderSpectrumBars(vals, max(8, w), rows, cur, v.ASCII, pal)
 	lines = append(lines, bars...)
-	hint := "←→ cur  p preset  Space stop"
+	hint := "←→ cur  m wfall  z/x zoom  p preset"
 	if !v.SpecActive {
-		hint = "←→ cur  p preset  Space sweep"
+		hint = "←→ cur  m wfall  z/x zoom  Space go"
 	}
 	lines = append(lines,
-		lbl.Render("Curs ")+txt.Render(fmt.Sprintf("%.2f MHz %.0f dBm", v.SpecPts[cur].FreqMHz, v.SpecPts[cur].RSSIdBm)),
-		mut.Render(hint),
+		lbl.Render("Curs ")+txt.Render(v.Marquee.FitLine(fmt.Sprintf("%.2f MHz %.0f dBm %s", v.SpecPts[cur].FreqMHz, v.SpecPts[cur].RSSIdBm, v.SpecZoomLabel()), max(1, w-5))),
+		mut.Render(v.Marquee.FitLine(hint, w)),
 	)
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
