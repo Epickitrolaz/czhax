@@ -1,0 +1,9 @@
+#%PAM-1.0
+# PAM stack for Cardputer Zero KMS terminal sessions (seat-cardputer-zero).
+auth     sufficient pam_permit.so
+account  include    common-account
+session  optional   pam_loginuid.so
+session  required   pam_env.so readenv=1
+session  required   pam_env.so readenv=1 envfile=/etc/default/locale
+session  required   pam_limits.so
+@include common-session

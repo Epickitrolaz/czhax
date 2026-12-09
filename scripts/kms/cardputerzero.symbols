@@ -1,0 +1,89 @@
+// Cardputer Zero XKB symbols for the internal TCA8418 keyboard.
+//
+// Matches m5stack-linux-dtoverlays (tca8418_keypad_m5stack_keymap.map,
+// Linux keycodes 26-94 from cardputerzero-v5-overlay.dts linux,keymap1)
+// as well as legacy 0xb7-0xe9 (Linux 183-233) Sym-layer tables.
+
+default partial alphanumeric_keys
+xkb_symbols "basic" {
+    include "us(basic)"
+    include "cardputerzero(sym)"
+
+    name[Group1] = "Cardputer Zero";
+};
+
+partial alphanumeric_keys
+xkb_symbols "sym" {
+    // --- m5stack-linux-dtoverlays linux,keymap1 (Linux 26..94) ---
+    // Row 4
+    replace key <AD11> { type[Group1]="ONE_LEVEL", [ exclam ] };       // Linux 26 (KEY_LEFTBRACE)
+    // Row 0
+    replace key <AD12> { type[Group1]="ONE_LEVEL", [ at ] };           // Linux 27 (KEY_RIGHTBRACE)
+    replace key <AC10> { type[Group1]="ONE_LEVEL", [ numbersign ] };   // Linux 39 (KEY_SEMICOLON)
+    replace key <AC11> { type[Group1]="ONE_LEVEL", [ dollar ] };       // Linux 40 (KEY_APOSTROPHE)
+    replace key <TLDE> { type[Group1]="ONE_LEVEL", [ percent ] };      // Linux 41 (KEY_GRAVE)
+    replace key <BKSL> { type[Group1]="ONE_LEVEL", [ asciicircum ] };  // Linux 43 (KEY_BACKSLASH)
+    replace key <AB08> { type[Group1]="ONE_LEVEL", [ ampersand ] };    // Linux 51 (KEY_COMMA)
+    replace key <AB09> { type[Group1]="ONE_LEVEL", [ asterisk ] };     // Linux 52 (KEY_DOT)
+    replace key <AB10> { type[Group1]="ONE_LEVEL", [ parenleft ] };    // Linux 53 (KEY_SLASH)
+    replace key <MUHE> { type[Group1]="ONE_LEVEL", [ parenright ] };   // Linux 94 (KEY_MUHENKAN)
+    // Row 1
+    replace key <KPMU> { type[Group1]="ONE_LEVEL", [ asciitilde ] };   // Linux 55 (KEY_KPASTERISK)
+    replace key <NMLK> { type[Group1]="ONE_LEVEL", [ grave ] };        // Linux 69 (KEY_NUMLOCK)
+    replace key <SCLK> { type[Group1]="ONE_LEVEL", [ underscore ] };   // Linux 70 (KEY_SCROLLLOCK)
+    replace key <KP7>  { type[Group1]="ONE_LEVEL", [ minus ] };        // Linux 71 (KEY_KP7)
+    replace key <KP8>  { type[Group1]="ONE_LEVEL", [ plus ] };         // Linux 72 (KEY_KP8)
+    replace key <KP9>  { type[Group1]="ONE_LEVEL", [ equal ] };        // Linux 73 (KEY_KP9)
+    replace key <KPSU> { type[Group1]="ONE_LEVEL", [ bracketleft ] };  // Linux 74 (KEY_KPMINUS)
+    replace key <KP4>  { type[Group1]="ONE_LEVEL", [ bracketright ] }; // Linux 75 (KEY_KP4)
+    replace key <KP5>  { type[Group1]="ONE_LEVEL", [ braceleft ] };    // Linux 76 (KEY_KP5)
+    replace key <KP6>  { type[Group1]="ONE_LEVEL", [ braceright ] };   // Linux 77 (KEY_KP6)
+    // Row 2
+    replace key <KP1>  { type[Group1]="ONE_LEVEL", [ semicolon ] };    // Linux 79 (KEY_KP1)
+    replace key <KP2>  { type[Group1]="ONE_LEVEL", [ colon ] };        // Linux 80 (KEY_KP2)
+    replace key <KP3>  { type[Group1]="ONE_LEVEL", [ apostrophe ] };   // Linux 81 (KEY_KP3)
+    replace key <KP0>  { type[Group1]="ONE_LEVEL", [ quotedbl ] };     // Linux 82 (KEY_KP0)
+    replace key <KPDL> { type[Group1]="ONE_LEVEL", [ less ] };         // Linux 83 (KEY_KPDOT)
+    replace key <ZEHA> { type[Group1]="ONE_LEVEL", [ greater ] };      // Linux 85 (KEY_ZENKAKUHANKAKU)
+    replace key <LSGT> { type[Group1]="ONE_LEVEL", [ backslash ] };    // Linux 86 (KEY_102ND)
+    replace key <AB11> { type[Group1]="ONE_LEVEL", [ bar ] };          // Linux 89 (KEY_RO)
+    // Row 3
+    replace key <KATA> { type[Group1]="ONE_LEVEL", [ comma ] };        // Linux 90 (KEY_KATAKANA)
+    replace key <HIRA> { type[Group1]="ONE_LEVEL", [ period ] };       // Linux 91 (KEY_HIRAGANA)
+    replace key <HENK> { type[Group1]="ONE_LEVEL", [ slash ] };        // Linux 92 (KEY_HENKAN)
+    replace key <HKTG> { type[Group1]="ONE_LEVEL", [ question ] };     // Linux 93 (KEY_KATAKANAHIRAGANA)
+
+    // --- Legacy 0xb7..0xe9 (Linux 183..233) Sym-layer compatibility ---
+    key <FK13> { [ exclam ] };       // Linux 183, 0xb7
+    key <FK14> { [ at ] };           // Linux 184, 0xb8
+    key <FK15> { [ numbersign ] };   // Linux 185, 0xb9
+    key <FK16> { [ dollar ] };       // Linux 186, 0xba
+    key <FK17> { [ percent ] };      // Linux 187, 0xbb
+    key <FK18> { [ asciicircum ] };  // Linux 188, 0xbc
+    key <FK19> { [ ampersand ] };    // Linux 189, 0xbd
+    key <FK20> { [ asterisk ] };     // Linux 190, 0xbe
+    key <FK21> { [ parenleft ] };    // Linux 191, 0xbf
+    key <FK22> { [ parenright ] };   // Linux 192, 0xc0
+    key <FK23> { [ asciitilde ] };   // Linux 193, 0xc1
+    key <FK24> { [ grave ] };        // Linux 194, 0xc2
+    key <I203> { [ plus ] };         // Linux 195, 0xc3
+    key <I204> { [ minus ] };        // Linux 196, 0xc4
+    key <I205> { [ slash ] };        // Linux 197, 0xc5
+    key <I206> { [ backslash ] };    // Linux 198, 0xc6
+    key <I207> { [ braceleft ] };    // Linux 199, 0xc7
+    key <I208> { [ braceright ] };   // Linux 200, 0xc8
+    key <I209> { [ bracketleft ] };  // Linux 201, 0xc9
+    key <I210> { [ bracketright ] }; // Linux 202, 0xca
+    key <I217> { [ equal ] };        // Linux 209, 0xd1
+    key <I218> { [ colon ] };        // Linux 210, 0xd2
+    key <I219> { [ semicolon ] };    // Linux 211, 0xd3
+    key <I220> { [ underscore ] };   // Linux 212, 0xd4
+    key <I221> { [ question ] };     // Linux 213, 0xd5
+    key <I222> { [ less ] };         // Linux 214, 0xd6
+    key <I223> { [ greater ] };      // Linux 215, 0xd7
+    key <I224> { [ apostrophe ] };   // Linux 216, 0xd8
+    key <I225> { [ quotedbl ] };     // Linux 217, 0xd9
+    key <I239> { [ comma ] };        // Linux 231, 0xe7
+    key <I240> { [ period ] };       // Linux 232, 0xe8
+    key <I241> { [ bar ] };          // Linux 233, 0xe9
+};

@@ -204,7 +204,15 @@ func (m AppModel) startSDRRadio() (tea.Model, tea.Cmd) {
 
 func (m AppModel) startSDRSweep() (tea.Model, tea.Cmd) {
 	_, mainW, _ := m.dimensions()
-	ctx, seq, cfg, ch := m.SDR.StartSweep(mainW)
+	outBins := mainW
+	if m.TermCaps.Sixel || m.TermCaps.TrueColor {
+		pxW := max(mainW*max(3, m.TermCaps.CellW), 320)
+		if pxW > outBins {
+			outBins = pxW
+		}
+	}
+	ctx, seq, cfg, ch := m.SDR.StartSweep(outBins)
+	m.SDR.SpecLastWidth = mainW
 	return m, tea.Batch(
 		m.setStatus("Sweep "+sdr.FormatFreqShort(cfg.StartHz)+"-"+sdr.FormatFreqShort(cfg.EndHz)),
 		runSDRSweepCmd(ctx, seq, cfg, ch),
@@ -297,6 +305,17 @@ func (m AppModel) handleSDRKey(k string) (tea.Model, tea.Cmd) {
 			switch {
 			case k == "m":
 				v.ToggleSpecView()
+				if v.SpecView != sdrSpecViewWaterfall {
+					v.SpecFull = false
+				}
+				return m, m.resetMarquee()
+			case k == "f":
+				if v.SpecView != sdrSpecViewWaterfall {
+					v.SpecView = sdrSpecViewWaterfall
+					v.SpecFull = true
+				} else {
+					v.ToggleSpecFullscreen()
+				}
 				return m, m.resetMarquee()
 			case k == "c":
 				v.CycleContrast(1)
@@ -332,6 +351,17 @@ func (m AppModel) handleSDRKey(k string) (tea.Model, tea.Cmd) {
 				switch {
 				case k == "m":
 					v.ToggleSpecView()
+					if v.SpecView != sdrSpecViewWaterfall {
+						v.SpecFull = false
+					}
+					return m, m.resetMarquee()
+				case k == "f":
+					if v.SpecView != sdrSpecViewWaterfall {
+						v.SpecView = sdrSpecViewWaterfall
+						v.SpecFull = true
+					} else {
+						v.ToggleSpecFullscreen()
+					}
 					return m, m.resetMarquee()
 				case k == "c":
 					v.CycleContrast(1)
@@ -606,7 +636,7 @@ func (m AppModel) sdrHints() []Hint {
 			return []Hint{{Key: "⏎", Desc: "ok"}, {Key: "Esc", Desc: "cancel"}}
 		}
 		if v.SpecActive || v.SpecHasFrame {
-			return []Hint{{Key: "←→", Desc: "sig"}, {Key: "⏎", Desc: "tune"}, {Key: "z/x", Desc: "zoom"}, {Key: "c", Desc: "cont"}, {Key: "Esc", Desc: "stop"}}
+			return []Hint{{Key: "←→", Desc: "sig"}, {Key: "m", Desc: "view"}, {Key: "f", Desc: "full"}, {Key: "z/x", Desc: "zoom"}, {Key: "Esc", Desc: "stop"}}
 		}
 		return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "←→", Desc: "chg"}, {Key: "⏎", Desc: "ok"}, {Key: "Esc", Desc: "tabs"}}
 

@@ -12,7 +12,7 @@
 #
 # Components:
 #   cardputer  hardware setup for Raspberry Pi OS Lite on the Cardputer Zero:
-#              dtoverlays, console font/locale, keymap + brightness services
+#              dtoverlays, KMS terminal (cage + foot), keymap + brightness services
 #   nexmon     nexmon firmware + brcmfmac for monitor mode and frame injection
 #   wifi       RTL8811AU/RTL8821AU USB adapter hardening (rtw88 power management,
 #              USB autosuspend, NetworkManager powersave)
@@ -60,7 +60,7 @@ Usage:
 
 Components (no component = interactive menu on a terminal):
   --all             cardputer + nexmon + wifi + hydra-rf + czhax + packages
-  --cardputer       hardware setup: dtoverlays, console, keymap, brightness
+  --cardputer       hardware setup: dtoverlays, KMS terminal, keymap, brightness
   --nexmon          nexmon firmware + patched brcmfmac (monitor/injection)
   --wifi            harden a RTL8811AU/RTL8821AU USB adapter (rtw88, no rebuild)
   --hydra-rf        Hydra RF cap (CC1101 + nRF24) setup & self-check
@@ -213,6 +213,13 @@ install_czhax() {
   fi
   rm -rf "$tmp"
   log "installed ${target}"
+  if [[ -f /etc/systemd/system/czhax.service ]]; then
+    if [[ "$(id -u)" -eq 0 ]]; then
+      "$target" boot sync >/dev/null 2>&1 || true
+    elif have sudo; then
+      sudo "$target" boot sync >/dev/null 2>&1 || true
+    fi
+  fi
 }
 
 # ------------------------------------------------------- cardputer setup ---
@@ -226,7 +233,7 @@ setup_cardputer() {
   [[ "$CARD_AUTOLOGIN" -eq 0 ]] && args+=(--no-autologin)
   [[ "$CARD_LEDS" -eq 1 ]] && args+=(--disable-leds)
   [[ "$CARD_SKIP_UPGRADE" -eq 1 ]] && args+=(--skip-upgrade)
-  log "configuring the Cardputer Zero hardware (dtoverlays, console, services)"
+  log "configuring the Cardputer Zero hardware (dtoverlays, KMS terminal, services)"
   bash "$s" "${args[@]}"
 }
 
@@ -301,7 +308,7 @@ interactive_menu() {
 
 CZHax installer - M5Stack Cardputer Zero
 
-  1) Cardputer setup     display, keyboard, audio, console, services
+  1) Cardputer setup     display, KMS terminal (cage+foot), keyboard, audio, services
   2) Wi-Fi monitor mode  nexmon firmware + patched brcmfmac (injection too)
   3) USB Wi-Fi adapter    harden an RTL8811AU/RTL8821AU (rtw88, no rebuild)
   4) Hydra RF cap        CC1101 + nRF24 SPI/GPIO setup & self-check

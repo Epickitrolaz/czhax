@@ -375,3 +375,29 @@ func TestCWRecordUsesTempAndSendsOnStop(t *testing.T) {
 		t.Fatal("expected converted PCM to be deleted")
 	}
 }
+
+func TestFilesImageSixelFitsBounds(t *testing.T) {
+	cfg := config.Default()
+	cfg.WorkDir = t.TempDir()
+	m := NewAppModel(cfg, filepath.Join(t.TempDir(), "config.json"), "v0.6.0-rc.1")
+	m.TermCaps = TermCaps{Sixel: true, TrueColor: true, CellW: 6, CellH: 12}
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 53, Height: 14})
+	m = next.(AppModel)
+	m.ActiveView = ViewFiles
+	m.Focus = FocusContent
+	m.Files.Mode = filesModeImage
+	m.Files.ImageName = "demo.png"
+	img := image.NewNRGBA(image.Rect(0, 0, 80, 40))
+	for y := 0; y < 40; y++ {
+		for x := 0; x < 80; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: uint8(x * 3), G: uint8(y * 6), B: 200, A: 255})
+		}
+	}
+	m.Files.Image = img
+
+	out := m.View()
+	assertFitsBounds(t, out, 53, 14, "53x14/Files/SixelImage")
+	if !strings.Contains(out, "\x1bP0;0;0q") {
+		t.Fatalf("expected Sixel DCS payload in Files image view")
+	}
+}
