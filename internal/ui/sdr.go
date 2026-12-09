@@ -1848,7 +1848,6 @@ func (v SDRView) renderSpec(w, h int, pal theme.Palette, focused bool) []string 
 }
 
 func (v SDRView) renderWaterfall(headLine string, w, h int, pal theme.Palette) []string {
-	hdr := styleAccent(pal)
 	sec := styleSecondary(pal)
 	bad := styleDangerBold(pal)
 
@@ -1869,204 +1868,41 @@ func (v SDRView) renderWaterfall(headLine string, w, h int, pal theme.Palette) [
 			canvasH = max(2, h-3)
 		}
 	}
-	marker := v.cursorColumn(w)
-
 	loDB, hiDB, gamma := contrastWindow(v.SpecFrame.Bins, v.SpecContrast)
-	normOf := func(db float64) float64 {
-		norm := (db - loDB) / (hiDB - loDB)
-		if norm < 0 {
-			norm = 0
-		}
-		if norm > 1 {
-			norm = 1
-		}
-		if gamma != 1 {
-			norm = math.Pow(norm, gamma)
-		}
-		return norm
-	}
+	cellW := max(3, v.Caps.CellW)
+	canvasRows, _ := renderWaterfallCanvas(waterfallCanvasOpts{
+		Width:     w,
+		CanvasH:   canvasH,
+		Bins:      v.SpecFrame.Bins,
+		History:   v.SpecWaterfall,
+		DefaultDB: -70,
+		LoDB:      loDB,
+		HiDB:      hiDB,
+		Gamma:     gamma,
+		CursorCol: v.cursorColumn(w),
+		CursorPx:  v.cursorPixel(w * cellW),
+		Caps:      v.Caps,
+		SixelRow1: v.SixelRow1 + 1,
+		SixelCol1: v.SixelCol1,
+		ASCII:     v.ASCII,
+		Pal:       pal,
+	})
+	lines = append(lines, canvasRows...)
 
-	if sixel {
-		cellW := max(3, v.Caps.CellW)
-		cellH := max(6, v.Caps.CellH)
-		pxW := w * cellW
-		pxH := canvasH * cellH
-		pix := v.rasterizeWaterfallPixels(pxW, pxH, normOf)
-
-		// Reserve the text grid first, then paint the whole KMS pixel surface
-		// with one DCS on the final canvas row. A single DCS avoids re-defining
-		// the palette once per text row and lets the canvas span the full height
-		// even when the terminal cell height is not a multiple of 6 pixels.
-		for r := 0; r < canvasH; r++ {
-			lines = append(lines, strings.Repeat(" ", w))
-		}
-		seq := EncodeSixelIndexed(pix, pxW, pxH, WaterfallPalette)
-		lines[len(lines)-1] += WrapSixelAt(v.SixelRow1+1, v.SixelCol1, seq)
-
-		if v.SpecFull {
-			return v.Marquee.SplitLinesPadded(lines, w, h)
-		}
-		mf, mdb := v.cursorReadout()
-		readout := fmt.Sprintf("%s %.0fdB · f:full", mf, mdb)
-		if v.SpecErr != "" {
-			lines = append(lines, bad.Render(v.Marquee.FitLine(v.SpecErr, w)))
-		} else {
-			lines = append(lines, sec.Render(v.Marquee.FitLine(readout, w)))
-		}
-		return v.Marquee.SplitLinesPadded(lines, w, h)
-	}
-
-	// Non-Sixel fallback: 24-bit half-block waterfall (TrueColor) or shaded blocks (TTY/ASCII).
-	history := v.SpecWaterfall
-	if len(history) == 0 && len(v.SpecFrame.Bins) > 0 {
-		history = [][]float64{v.SpecFrame.Bins}
-	}
-	if v.Caps.TrueColor && !v.ASCII {
-		for r := 0; r < canvasH; r++ {
-			var topRow, botRow []float64
-			if r*2 < len(history) {
-				topRow = resampleBins(history[r*2], w)
-			}
-			if r*2+1 < len(history) {
-				botRow = resampleBins(history[r*2+1], w)
-			}
-			var sb strings.Builder
-			for c := 0; c < w; c++ {
-				var c0, c1 [3]uint8
-				if topRow != nil {
-					idx := clampIndex(int(normOf(topRow[c])*62+0.5), 63)
-					c0 = WaterfallPalette[idx]
-				}
-				if botRow != nil {
-					idx := clampIndex(int(normOf(botRow[c])*62+0.5), 63)
-					c1 = WaterfallPalette[idx]
-				}
-				if c == marker && r%2 == 0 {
-					c0 = WaterfallPalette[63]
-				}
-				sb.WriteString(fmt.Sprintf("\x1b[38;2;%d;%d;%dm\x1b[48;2;%d;%d;%dm▀", c0[0], c0[1], c0[2], c1[0], c1[1], c1[2]))
-			}
-			sb.WriteString("\x1b[0m")
-			lines = append(lines, sb.String())
-		}
-	} else {
-		shades := []string{" ", "░", "▒", "▓", "█"}
-		if v.ASCII {
-			shades = []string{" ", ".", ":", "+", "#"}
-		}
-		curCh := "│"
-		if v.ASCII {
-			curCh = "|"
-		}
-		for r := 0; r < canvasH; r++ {
-			var sb strings.Builder
-			var rowBins []float64
-			if r < len(history) {
-				rowBins = resampleBins(history[r], w)
-			}
-			for c := 0; c < w; c++ {
-				if c == marker {
-					sb.WriteString(curCh)
-					continue
-				}
-				if rowBins == nil {
-					sb.WriteByte(' ')
-					continue
-				}
-				idx := clampIndex(int(normOf(rowBins[c])*float64(len(shades)-1)+0.5), len(shades))
-				sb.WriteString(shades[idx])
-			}
-			lines = append(lines, sb.String())
-		}
-	}
-
-	markChar := "▲"
-	if v.ASCII {
-		markChar = "^"
-	}
-	lines = append(lines, FitLine(strings.Repeat(" ", marker)+hdr.Render(markChar), w))
 	if v.SpecFull {
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 	mf, mdb := v.cursorReadout()
-	readout := fmt.Sprintf("%s %.0fdB · pk %d", mf, mdb, len(v.SpecFrame.TopSignals))
+	readout := fmt.Sprintf("%s %.0fdB · f:full", mf, mdb)
+	if !sixel {
+		readout = fmt.Sprintf("%s %.0fdB · pk %d", mf, mdb, len(v.SpecFrame.TopSignals))
+	}
 	if v.SpecErr != "" {
 		lines = append(lines, bad.Render(v.Marquee.FitLine(v.SpecErr, w)))
 	} else {
 		lines = append(lines, sec.Render(v.Marquee.FitLine(readout, w)))
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
-}
-
-func (v SDRView) rasterizeWaterfallPixels(pxW, pxH int, normOf func(float64) float64) []uint8 {
-	pix := make([]uint8, pxW*pxH)
-	if pxW <= 0 || pxH <= 0 {
-		return pix
-	}
-	cursorPx := v.cursorPixel(pxW)
-
-	// Top ~25% shows live spectrum trace; remaining rows scroll waterfall history.
-	specH := pxH / 4
-	if specH < 16 {
-		specH = min(pxH/2, 16)
-	}
-	if specH > 40 {
-		specH = 40
-	}
-	wfallY0 := specH + 1
-
-	liveBins := resampleBins(v.SpecFrame.Bins, pxW)
-	if specH > 1 && len(liveBins) == pxW {
-		for x := 0; x < pxW; x++ {
-			hPx := int(normOf(liveBins[x])*float64(specH-1) + 0.5)
-			if hPx < 0 {
-				hPx = 0
-			}
-			if hPx >= specH {
-				hPx = specH - 1
-			}
-			topY := specH - 1 - hPx
-			for y := topY + 1; y < specH; y++ {
-				rel := float64(specH-1-y) / float64(max(1, specH-1))
-				cIdx := uint8(8 + int(rel*38))
-				pix[y*pxW+x] = cIdx
-			}
-			pix[topY*pxW+x] = 56
-		}
-	}
-	// 1px dark separator between spectrum trace and waterfall.
-	if specH < pxH {
-		for x := 0; x < pxW; x++ {
-			pix[specH*pxW+x] = 8
-		}
-	}
-
-	// Scrolling waterfall body (newest at top, scrolling downward).
-	history := v.SpecWaterfall
-	if len(history) == 0 && len(v.SpecFrame.Bins) > 0 {
-		history = [][]float64{v.SpecFrame.Bins}
-	}
-	wfallRows := pxH - wfallY0
-	for wy := 0; wy < wfallRows && wy < len(history); wy++ {
-		bins := resampleBins(history[wy], pxW)
-		py := wfallY0 + wy
-		rowOff := py * pxW
-		for x := 0; x < pxW; x++ {
-			idx := uint8(1 + int(normOf(bins[x])*61+0.5))
-			if idx > 62 {
-				idx = 62
-			}
-			pix[rowOff+x] = idx
-		}
-	}
-
-	// 1px tuning cursor crosshair (solid in spectrum, dashed in waterfall so peaks stay readable).
-	for y := 0; y < pxH; y++ {
-		if y < specH || y%3 == 0 {
-			pix[y*pxW+cursorPx] = 63
-		}
-	}
-	return pix
 }
 
 // contrastWindow computes the dB window and gamma used to draw the spectrum.
@@ -2128,38 +1964,7 @@ func (v SDRView) cursorReadout() (string, float64) {
 }
 
 func resampleBins(bins []float64, w int) []float64 {
-	if w <= 0 {
-		return nil
-	}
-	if len(bins) == w {
-		return bins
-	}
-	if len(bins) == 0 {
-		out := make([]float64, w)
-		for i := range out {
-			out[i] = -70
-		}
-		return out
-	}
-	out := make([]float64, w)
-	for i := 0; i < w; i++ {
-		s := (i * len(bins)) / w
-		e := ((i + 1) * len(bins)) / w
-		if e <= s {
-			e = s + 1
-		}
-		if e > len(bins) {
-			e = len(bins)
-		}
-		peak := bins[s]
-		for k := s + 1; k < e; k++ {
-			if bins[k] > peak {
-				peak = bins[k]
-			}
-		}
-		out[i] = peak
-	}
-	return out
+	return resampleBinsWithFloor(bins, w, -70)
 }
 
 func (v SDRView) renderISM(w, h int, pal theme.Palette, focused bool) []string {

@@ -47,21 +47,22 @@
 			num-cs = <3>;
 			cs-gpios = <&gpio 8 1>, <&gpio 14 1>, <&gpio 22 1>;
 
-			/* index 1 -> GPIO14 -> CC1101 */
-			cc1101: cc1101@1 {
-				compatible = "rohm,dh2228fv";
-				reg = <1>;
-				spi-max-frequency = <1000000>;
-				status = "okay";
-			};
-
-			/* index 2 -> GPIO22 -> nRF24L01+ */
+			/* index 2 -> GPIO22 -> nRF24L01+ (/dev/spidev0.2) */
 			nrf24: nrf24@2 {
 				compatible = "rohm,dh2228fv";
 				reg = <2>;
 				spi-max-frequency = <8000000>;
 				status = "okay";
 			};
+		};
+	};
+
+	/* index 1 -> GPIO14 -> CC1101 (/dev/spidev0.1, already defined by dtparam=spi=on) */
+	fragment@1 {
+		target = <&spidev1>;
+		__overlay__ {
+			spi-max-frequency = <1000000>;
+			status = "okay";
 		};
 	};
 };

@@ -81,6 +81,9 @@ func runSubListenCmd(ctx context.Context, seq int, bus subghz.Bus, preset subghz
 			default:
 			}
 			raw := g.CaptureRaw(180*time.Millisecond, 60, 6000)
+			if err := subghz.RecoverCC1101AsyncRX(bus, cfg); err != nil {
+				return subListenDoneMsg{seq: seq, err: err}
+			}
 			rssi, _, err := subghz.ReadCC1101RSSI(bus)
 			u := subReadUpdate{rssi: rssi, raw: raw, pulses: len(raw), err: err}
 			select {
@@ -273,8 +276,20 @@ func (m AppModel) handleSubMsg(msg tea.Msg) (AppModel, tea.Cmd, bool) {
 		}
 		m.SubGHz.SpecPts = msg.u.pts
 		m.SubGHz.SpecCycle = msg.u.cycle
-		if m.SubGHz.SpecCursor >= len(msg.u.pts) {
-			m.SubGHz.SpecCursor = max(0, len(msg.u.pts)-1)
+		m.SubGHz.pushSpecWaterfallRow(msg.u.pts)
+		if len(msg.u.pts) > 0 {
+			switch {
+			case m.SubGHz.SpecPendingFocusMHz > 0:
+				m.SubGHz.syncSpecCursorToMHz(m.SubGHz.SpecPendingFocusMHz)
+				m.SubGHz.SpecPendingFocusMHz = 0
+			case m.SubGHz.SpecCursorMHz > 0:
+				m.SubGHz.syncSpecCursorToMHz(m.SubGHz.SpecCursorMHz)
+			default:
+				m.SubGHz.SpecCursor = len(msg.u.pts) / 2
+				m.SubGHz.SpecCursorMHz = msg.u.pts[m.SubGHz.SpecCursor].FreqMHz
+			}
+		} else {
+			m.SubGHz.SpecCursor = 0
 		}
 		return m, waitSubSpecCmd(msg.seq, m.SubGHz.SpecCh), true
 
@@ -475,14 +490,46 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 			}
 			next, cmd := m.startSubSpec()
 			return next, cmd
+		case k == "m":
+			m.SubGHz.ToggleSpecView()
+			modeName := "Bars"
+			if m.SubGHz.SpecView == subSpecViewWaterfall {
+				modeName = "Waterfall"
+			}
+			return m, tea.Batch(m.setStatus("View: "+modeName), m.resetMarquee())
+		case k == "f":
+			if m.SubGHz.SpecView != subSpecViewWaterfall {
+				m.SubGHz.SpecView = subSpecViewWaterfall
+				m.SubGHz.SpecFull = len(m.SubGHz.SpecPts) > 0 || m.SubGHz.SpecActive
+			} else {
+				m.SubGHz.ToggleSpecFullscreen()
+			}
+			return m, m.resetMarquee()
+		case k == "z" || k == "+" || k == "=":
+			if m.SubGHz.SetSpecZoom(1) {
+				next, cmd := m.startSubSpec()
+				return next, tea.Batch(cmd, m.setStatus("Zoom "+m.SubGHz.SpecZoomLabel()))
+			}
+			return m, m.setStatus("Zoom " + m.SubGHz.SpecZoomLabel())
+		case k == "x" || k == "-" || k == "_":
+			if m.SubGHz.SetSpecZoom(-1) {
+				next, cmd := m.startSubSpec()
+				return next, tea.Batch(cmd, m.setStatus("Zoom "+m.SubGHz.SpecZoomLabel()))
+			}
+			return m, m.setStatus("Zoom " + m.SubGHz.SpecZoomLabel())
 		case k == "c":
 			m.SubGHz.SpecContrast = (m.SubGHz.SpecContrast + 1) % 3
 			return m, m.setStatus("Contrast " + radioContrastName(m.SubGHz.SpecContrast))
 		case k == "p":
 			m.SubGHz.StopSpec()
 			m.SubGHz.SpecPreset = (m.SubGHz.SpecPreset + 1) % len(m.SubGHz.SpecPresets())
+			m.SubGHz.SpecZoom = 0
+			m.SubGHz.SpecFull = false
 			m.SubGHz.SpecPts = nil
+			m.SubGHz.SpecWaterfall = nil
 			m.SubGHz.SpecCursor = 0
+			m.SubGHz.SpecCursorMHz = 0
+			m.SubGHz.SpecPendingFocusMHz = 0
 			next, cmd := m.startSubSpec()
 			return next, cmd
 		case m.isLeft(k), m.isRight(k):
@@ -496,6 +543,9 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 				delta = -step
 			}
 			m.SubGHz.SpecCursor = clampInt(m.SubGHz.SpecCursor+delta, 0, max(0, len(m.SubGHz.SpecPts)-1))
+			if len(m.SubGHz.SpecPts) > 0 {
+				m.SubGHz.SpecCursorMHz = m.SubGHz.SpecPts[m.SubGHz.SpecCursor].FreqMHz
+			}
 		}
 
 	case SubTabFreq:
@@ -552,7 +602,7 @@ func (m AppModel) startSubSpec() (AppModel, tea.Cmd) {
 		return m, nil
 	}
 	m.SubGHz.StopSpec()
-	p := m.SubGHz.SpecPresetDef()
+	p := m.SubGHz.EffectiveSpecPreset()
 	ctx, cancel := context.WithCancel(context.Background())
 	ch := make(chan subSpecUpdate, 4)
 	m.SubGHz.SpecCancel = cancel
@@ -560,11 +610,10 @@ func (m AppModel) startSubSpec() (AppModel, tea.Cmd) {
 	m.SubGHz.SpecActive = true
 	m.SubGHz.SpecErr = ""
 	m.SubGHz.SpecPts = nil
-	m.SubGHz.SpecCursor = 0
 	m.SubGHz.SpecCycle = 0
 	seq := m.SubGHz.SpecSeq
 	return m, tea.Batch(
-		m.setStatus(fmt.Sprintf("Auto-sweeping %.0f-%.0f MHz...", p.StartMHz, p.EndMHz)),
+		m.setStatus(fmt.Sprintf("Auto-sweeping %.1f-%.1f MHz (%s)...", p.StartMHz, p.EndMHz, m.SubGHz.SpecZoomLabel())),
 		runSubSpecCmd(ctx, seq, m.SubGHz.newBus(), p, m.SubGHz.Mod, ch),
 		waitSubSpecCmd(seq, ch),
 	)
@@ -599,10 +648,13 @@ func (m AppModel) subHints() []Hint {
 		}
 		return []Hint{{Key: "⏎", Desc: "record"}, {Key: "Esc", Desc: "tabs"}}
 	case SubTabSpec:
-		if m.SubGHz.SpecActive {
-			return []Hint{{Key: "Space", Desc: "pause"}, {Key: "p", Desc: "preset"}, {Key: "c", Desc: "contrast"}, {Key: "←→", Desc: "cursor"}}
+		if m.SubGHz.SpecFull && m.SubGHz.SpecView == subSpecViewWaterfall {
+			return []Hint{{Key: "z/x", Desc: "zoom"}, {Key: "←→", Desc: "cur"}, {Key: "c", Desc: "cont"}, {Key: "f", Desc: "pane"}}
 		}
-		return []Hint{{Key: "Space", Desc: "sweep"}, {Key: "p", Desc: "preset"}, {Key: "c", Desc: "contrast"}, {Key: "←→", Desc: "cursor"}}
+		if m.SubGHz.SpecActive {
+			return []Hint{{Key: "Space", Desc: "pause"}, {Key: "m", Desc: "wfall"}, {Key: "z/x", Desc: "zoom"}, {Key: "p", Desc: "preset"}, {Key: "c", Desc: "cont"}, {Key: "←→", Desc: "cur"}}
+		}
+		return []Hint{{Key: "Space", Desc: "sweep"}, {Key: "m", Desc: "wfall"}, {Key: "z/x", Desc: "zoom"}, {Key: "p", Desc: "preset"}, {Key: "c", Desc: "cont"}, {Key: "←→", Desc: "cur"}}
 	case SubTabSaved:
 		if m.SubGHz.SavedDetail {
 			return []Hint{{Key: "⏎", Desc: "play"}, {Key: "x", Desc: "delete"}, {Key: "Esc", Desc: "back"}}

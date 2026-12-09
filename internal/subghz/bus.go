@@ -15,19 +15,28 @@ const (
 
 // Default Cap-Bus GPIO / SPI constants for the M5Stack CardputerZero.
 const (
-	DefaultSPIDev   = "/dev/spidev0.1"
-	DefaultGPIOChip = "/dev/gpiochip0"
-	DefaultRailLED  = "/sys/class/leds/ext_5v_out/brightness"
-	DefaultMuxLED   = "/sys/class/leds/ext_usb_gpio_fun/brightness"
+	DefaultSPIDev      = "/dev/spidev0.1"
+	DefaultNRF24SPIDev = "/dev/spidev0.2"
+	DefaultGPIOChip    = "/dev/gpiochip0"
+	DefaultRailLED     = "/sys/class/leds/ext_5v_out/brightness"
+	DefaultMuxLED      = "/sys/class/leds/ext_usb_gpio_fun/brightness"
 
 	PinCC1101CS   = 14
 	PinCC1101GDO0 = 7
 	PinNRF24CS    = 22
 	PinNRF24CE    = 23
+	pinDisplayCS  = 8
 
 	CC1101SPIHz = 1_000_000
 	NRF24SPIHz  = 1_000_000
 )
+
+// collisionBus is optionally implemented by Bus backends that share an SPI
+// controller with another kernel driver (e.g., ST7789V display on spi0.0) and
+// can report when an ioctl stalled on the shared bus while CS was asserted.
+type collisionBus interface {
+	ConsumeCollision() bool
+}
 
 // Bus abstracts the shared Hydra RF SPI bus, software chip selects, CE line,
 // and HAT power rail so radio logic can be tested without hardware.

@@ -926,3 +926,106 @@ func TestSubGHzSpecAutoStartAndStopOnLeave(t *testing.T) {
 		t.Fatal("expected sweep to stop when leaving SubGHz")
 	}
 }
+
+func TestSubGHzWaterfallAndZoom(t *testing.T) {
+	cfg := config.Default()
+	m := NewAppModel(cfg, filepath.Join(t.TempDir(), "config.json"), "v0.6.1")
+	m.TermCaps = TermCaps{Sixel: true, TrueColor: true, CellW: 6, CellH: 12}
+	m.ActiveView = ViewSubGHz
+	m.ActiveTabs[ViewSubGHz] = int(SubTabSpec)
+	m.Focus = FocusContent
+	m.SubGHz.BusFactory = func() subghz.Bus { return &subghz.MockBus{} }
+
+	// Populate 2 waterfall rows cleanly via subSpecUpdateMsg.
+	m.SubGHz.SpecActive = true
+	m.SubGHz.SpecSeq = 7
+	pts := make([]subghz.CC1101SweepPoint, 78)
+	for i := range pts {
+		pts[i] = subghz.CC1101SweepPoint{FreqMHz: 387 + float64(i), RSSIdBm: -102}
+	}
+	pts[47].RSSIdBm = -42 // 434 MHz signal
+	for cycle := 0; cycle < 2; cycle++ {
+		next, _ := m.Update(subSpecUpdateMsg{seq: 7, u: subSpecUpdate{pts: pts, cycle: cycle}})
+		m = next.(AppModel)
+	}
+	if len(m.SubGHz.SpecWaterfall) != 2 {
+		t.Fatalf("expected 2 waterfall history rows, got %d", len(m.SubGHz.SpecWaterfall))
+	}
+	if m.SubGHz.SpecCursor == 0 {
+		t.Fatalf("expected initial cursor centered away from col 0")
+	}
+
+	// Toggle to Waterfall ('m'), check pane bounds across all viewports including Sixel/HalfBlock.
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = next.(AppModel)
+	if m.SubGHz.SpecView != subSpecViewWaterfall {
+		t.Fatalf("expected waterfall view after pressing m")
+	}
+	for _, sz := range []struct {
+		name string
+		w, h int
+	}{
+		{"40x10", 40, 10},
+		{"45x10", 45, 10},
+		{"53x14", 53, 14},
+		{"100x30", 100, 30},
+	} {
+		m.TermW, m.TermH = sz.w, sz.h
+		out := m.View()
+		assertFitsBounds(t, out, sz.w, sz.h, sz.name+"/SubGHz/WaterfallPane")
+	}
+	m.TermW, m.TermH = 53, 14
+	if paneOut := m.View(); !strings.Contains(paneOut, "\x1bP0;0;0q") {
+		t.Fatalf("expected Sixel DCS payload in 53x14 SubGHz waterfall pane")
+	}
+
+	// Fullscreen ('f') fills 53x14 and Esc exits fullscreen without leaving Spec content.
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'f'}})
+	m = next.(AppModel)
+	if !m.SubGHz.SpecFull {
+		t.Fatalf("expected fullscreen waterfall after pressing f")
+	}
+	fullOut := m.View()
+	assertFitsBounds(t, fullOut, 53, 14, "53x14/SubGHz/WaterfallFull")
+	if !strings.Contains(fullOut, "1;1;318;156") {
+		t.Fatalf("expected 318x156 Sixel canvas in SubGHz fullscreen waterfall")
+	}
+
+	// Zoom in ('z') narrows frequency span around cursor and lowers step size within SKU bounds.
+	m.SubGHz.StopSpec()
+	m.SubGHz.SpecPts = pts
+	m.SubGHz.SpecWaterfall = [][]float64{{-102, -42}}
+	m.SubGHz.SpecCursor = 47
+	m.SubGHz.SpecCursorMHz = pts[47].FreqMHz
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'z'}})
+	m = next.(AppModel)
+	if m.SubGHz.SpecZoom != 1 || cmd == nil {
+		t.Fatalf("expected 2x zoom and restart cmd, got zoom=%d cmd=%v", m.SubGHz.SpecZoom, cmd)
+	}
+	zp := m.SubGHz.EffectiveSpecPreset()
+	base := m.SubGHz.SpecPresetDef()
+	if zp.StartMHz < base.StartMHz || zp.EndMHz > base.EndMHz || (zp.EndMHz-zp.StartMHz) >= (base.EndMHz-base.StartMHz) {
+		t.Fatalf("unexpected zoomed range: %+v vs base %+v", zp, base)
+	}
+	if len(m.SubGHz.SpecWaterfall) != 0 {
+		t.Fatalf("expected waterfall history cleared on zoom change")
+	}
+	// Zoom out ('x') returns to 1x.
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	m = next.(AppModel)
+	if m.SubGHz.SpecZoom != 0 {
+		t.Fatalf("expected 1x zoom after x, got %d", m.SubGHz.SpecZoom)
+	}
+
+	// HalfBlock fallback (no Sixel) still fits 53x14.
+	m.TermCaps.Sixel = false
+	m.SubGHz.SpecPts = pts
+	m.SubGHz.pushSpecWaterfallRow(pts)
+	halfOut := m.View()
+	assertFitsBounds(t, halfOut, 53, 14, "53x14/SubGHz/WaterfallHalfBlock")
+	if !strings.Contains(halfOut, "▀") {
+		t.Fatalf("expected half-block waterfall characters when TrueColor=true, Sixel=false")
+	}
+
+	m.SubGHz.StopAll()
+}

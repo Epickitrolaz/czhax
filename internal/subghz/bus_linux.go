@@ -77,14 +77,18 @@ type spiIOCTransfer struct {
 	Pad         uint8
 }
 
-// LinuxBus drives the Hydra RF cap directly via /dev/spidev0.1 (SPI_NO_CS),
-// Linux GPIO v2 character device (/dev/gpiochip0), and the HAT power rail LED.
+// LinuxBus drives the Hydra RF cap via /dev/spidev0.1 (CC1101) and either
+// kernel-managed /dev/spidev0.2 (when czhax-hydra-rf.dtbo is loaded) or
+// SPI_NO_CS with GPIO v2 lines (/dev/gpiochip0), plus the HAT power rail LED.
 type LinuxBus struct {
 	mu       sync.Mutex
 	spiFD    int
+	nrfSPIFD int
 	gpioFD   int
+	kernelCS bool
 	opened   bool
-	lineBits uint64 // bit 0=CC1101_CS(14), bit 1=NRF24_CS(22), bit 2=NRF24_CE(23)
+	collided bool
+	lineBits uint64 // SPI_NO_CS: bit 0=CC1101_CS(14), bit 1=NRF24_CS(22), bit 2=NRF24_CE(23); kernelCS: bit 0=NRF24_CE(23)
 
 	// gpiomem is the fast path for CS/CE toggles: a userspace GPIO ioctl costs
 	// more than the SPI transfer itself on the CM0, and a sweep toggles CS
@@ -92,21 +96,24 @@ type LinuxBus struct {
 	memFile *os.File
 	mem     []byte
 
-	SPIDev   string
-	GPIOChip string
-	RailLED  string
-	MuxLED   string
+	SPIDev      string
+	NRF24SPIDev string
+	GPIOChip    string
+	RailLED     string
+	MuxLED      string
 }
 
 // NewLinuxBus returns a Bus configured for the CardputerZero Cap-Bus wiring.
 func NewLinuxBus() *LinuxBus {
 	return &LinuxBus{
-		spiFD:    -1,
-		gpioFD:   -1,
-		SPIDev:   DefaultSPIDev,
-		GPIOChip: DefaultGPIOChip,
-		RailLED:  DefaultRailLED,
-		MuxLED:   DefaultMuxLED,
+		spiFD:       -1,
+		nrfSPIFD:    -1,
+		gpioFD:      -1,
+		SPIDev:      DefaultSPIDev,
+		NRF24SPIDev: DefaultNRF24SPIDev,
+		GPIOChip:    DefaultGPIOChip,
+		RailLED:     DefaultRailLED,
+		MuxLED:      DefaultMuxLED,
 	}
 }
 
@@ -134,6 +141,16 @@ func (b *LinuxBus) Open() error {
 		_ = exec.Command(pinctrl, "set", strconv.Itoa(PinCC1101GDO0), "ip", "pn").Run()
 	}
 
+	// If czhax-hydra-rf.dtbo is loaded (/dev/spidev0.2 exists), let the kernel
+	// spi0 driver own GPIO14 (spidev0.1) and GPIO22 (spidev0.2) atomically under
+	// the spi0 bus lock so ST7789V display transfers on spi0.0 can never overlap.
+	kernelCS := false
+	if b.NRF24SPIDev != "" {
+		if _, err := os.Stat(b.NRF24SPIDev); err == nil {
+			kernelCS = true
+		}
+	}
+
 	chipFD, err := unix.Open(b.GPIOChip, unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		_ = setLED(b.RailLED, 0)
@@ -141,26 +158,38 @@ func (b *LinuxBus) Open() error {
 	}
 
 	var req gpioV2LineRequest
-	req.Offsets[0] = PinCC1101CS
-	req.Offsets[1] = PinNRF24CS
-	req.Offsets[2] = PinNRF24CE
 	copy(req.Consumer[:], "czhax-subghz")
-	req.NumLines = 3
 	req.Config.Flags = gpioV2LineFlagOutput
 	req.Config.NumAttrs = 1
 	req.Config.Attrs[0].Attr.ID = gpioV2LineAttrIDOutVals
-	// CS lines idle HIGH (bits 0,1 = 1); CE idles LOW (bit 2 = 0).
-	req.Config.Attrs[0].Attr.Values = 0x3
-	req.Config.Attrs[0].Mask = 0x7
+	if kernelCS {
+		req.Offsets[0] = PinNRF24CE
+		req.NumLines = 1
+		req.Config.Attrs[0].Attr.Values = 0x0
+		req.Config.Attrs[0].Mask = 0x1
+	} else {
+		req.Offsets[0] = PinCC1101CS
+		req.Offsets[1] = PinNRF24CS
+		req.Offsets[2] = PinNRF24CE
+		req.NumLines = 3
+		// CS lines idle HIGH (bits 0,1 = 1); CE idles LOW (bit 2 = 0).
+		req.Config.Attrs[0].Attr.Values = 0x3
+		req.Config.Attrs[0].Mask = 0x7
+	}
 
 	_, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(chipFD), uintptr(gpioV2GetLineIOCTL), uintptr(unsafe.Pointer(&req)))
 	_ = unix.Close(chipFD)
 	if errno != 0 {
 		_ = setLED(b.RailLED, 0)
-		return fmt.Errorf("request GPIOs 14,22,23: %w", errno)
+		return fmt.Errorf("request Hydra RF GPIOs: %w", errno)
 	}
 	b.gpioFD = int(req.FD)
-	b.lineBits = 0x3
+	b.kernelCS = kernelCS
+	if kernelCS {
+		b.lineBits = 0x0
+	} else {
+		b.lineBits = 0x3
+	}
 	// Optional direct register path for CS/CE. The kernel line request above
 	// still reserves and configures the pins; gpiomem only avoids the per-
 	// transfer LINE_SET_VALUES ioctl.
@@ -168,7 +197,7 @@ func (b *LinuxBus) Open() error {
 		if mem, err := unix.Mmap(int(f.Fd()), 0, 4096, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED); err == nil {
 			b.memFile = f
 			b.mem = mem
-			_ = b.writeLines(0x3)
+			_ = b.writeLines(b.lineBits)
 		} else {
 			_ = f.Close()
 		}
@@ -176,25 +205,91 @@ func (b *LinuxBus) Open() error {
 
 	spiFD, err := unix.Open(b.SPIDev, unix.O_RDWR|unix.O_CLOEXEC, 0)
 	if err != nil {
+		b.releaseMapping()
 		_ = unix.Close(b.gpioFD)
 		b.gpioFD = -1
 		_ = setLED(b.RailLED, 0)
 		return fmt.Errorf("open %s: %w", b.SPIDev, err)
 	}
 
-	mode := uint8(spiNoCS)
+	mode := uint8(0)
+	if !kernelCS {
+		mode = spiNoCS
+	}
 	_, _, errno = unix.Syscall(unix.SYS_IOCTL, uintptr(spiFD), uintptr(spiIOCWrMode), uintptr(unsafe.Pointer(&mode)))
 	if errno != 0 {
 		_ = unix.Close(spiFD)
+		b.releaseMapping()
 		_ = unix.Close(b.gpioFD)
 		b.gpioFD = -1
 		_ = setLED(b.RailLED, 0)
-		return fmt.Errorf("set SPI_NO_CS on %s: %w", b.SPIDev, errno)
+		return fmt.Errorf("set SPI mode on %s: %w", b.SPIDev, errno)
+	}
+
+	nrfSPIFD := -1
+	if kernelCS {
+		nrfSPIFD, err = unix.Open(b.NRF24SPIDev, unix.O_RDWR|unix.O_CLOEXEC, 0)
+		if err != nil {
+			_ = unix.Close(spiFD)
+			b.releaseMapping()
+			_ = unix.Close(b.gpioFD)
+			b.gpioFD = -1
+			_ = setLED(b.RailLED, 0)
+			return fmt.Errorf("open %s: %w", b.NRF24SPIDev, err)
+		}
+		mode0 := uint8(0)
+		_, _, errno = unix.Syscall(unix.SYS_IOCTL, uintptr(nrfSPIFD), uintptr(spiIOCWrMode), uintptr(unsafe.Pointer(&mode0)))
+		if errno != 0 {
+			_ = unix.Close(nrfSPIFD)
+			_ = unix.Close(spiFD)
+			b.releaseMapping()
+			_ = unix.Close(b.gpioFD)
+			b.gpioFD = -1
+			_ = setLED(b.RailLED, 0)
+			return fmt.Errorf("set SPI mode on %s: %w", b.NRF24SPIDev, errno)
+		}
 	}
 
 	b.spiFD = spiFD
+	b.nrfSPIFD = nrfSPIFD
 	b.opened = true
+	b.collided = false
 	return nil
+}
+
+// ConsumeCollision reports whether a prior SPI transfer stalled waiting on
+// the shared spi0 controller (indicating a display SPI frame overlapped CS),
+// clearing the flag.
+func (b *LinuxBus) ConsumeCollision() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	c := b.collided
+	b.collided = false
+	return c
+}
+
+// waitDisplayIdle waits until spi0 CS0 (the ST7789V display) has been inactive
+// (HIGH) continuously for 80 us so we do not assert radio CS into an ongoing
+// display SPI transfer.
+func (b *LinuxBus) waitDisplayIdle() {
+	if b.mem == nil {
+		return
+	}
+	deadline := time.Now().Add(50 * time.Millisecond)
+	idleSince := time.Time{}
+	for time.Now().Before(deadline) {
+		gplev := binary.LittleEndian.Uint32(b.mem[0x34:])
+		if (gplev>>pinDisplayCS)&1 == 1 {
+			if idleSince.IsZero() {
+				idleSince = time.Now()
+			} else if time.Since(idleSince) >= 80*time.Microsecond {
+				return
+			}
+		} else {
+			idleSince = time.Time{}
+		}
+		spinWait(15 * time.Microsecond)
+	}
 }
 
 func (b *LinuxBus) Close() error {
@@ -205,7 +300,11 @@ func (b *LinuxBus) Close() error {
 	}
 	if b.gpioFD >= 0 {
 		// Force CS lines high, CE low before releasing.
-		_ = b.writeLines(0x3)
+		if b.kernelCS {
+			_ = b.writeLines(0x0)
+		} else {
+			_ = b.writeLines(0x3)
+		}
 	}
 	// Drop the HAT rail *before* releasing the GPIO lines. A follow-up Open can
 	// only acquire the lines after this Close finishes; setting the rail last
@@ -215,6 +314,21 @@ func (b *LinuxBus) Close() error {
 		_ = unix.Close(b.gpioFD)
 		b.gpioFD = -1
 	}
+	b.releaseMapping()
+	if b.nrfSPIFD >= 0 {
+		_ = unix.Close(b.nrfSPIFD)
+		b.nrfSPIFD = -1
+	}
+	if b.spiFD >= 0 {
+		_ = unix.Close(b.spiFD)
+		b.spiFD = -1
+	}
+	b.kernelCS = false
+	b.opened = false
+	return nil
+}
+
+func (b *LinuxBus) releaseMapping() {
 	if b.mem != nil {
 		_ = unix.Munmap(b.mem)
 		b.mem = nil
@@ -223,15 +337,27 @@ func (b *LinuxBus) Close() error {
 		_ = b.memFile.Close()
 		b.memFile = nil
 	}
-	if b.spiFD >= 0 {
-		_ = unix.Close(b.spiFD)
-		b.spiFD = -1
-	}
-	b.opened = false
-	return nil
 }
 
 func (b *LinuxBus) writeLines(bits uint64) error {
+	if b.kernelCS {
+		if b.mem != nil {
+			if bits&0x1 != 0 {
+				binary.LittleEndian.PutUint32(b.mem[0x1C:], 1<<PinNRF24CE)
+			} else {
+				binary.LittleEndian.PutUint32(b.mem[0x28:], 1<<PinNRF24CE)
+			}
+			b.lineBits = bits & 0x1
+			return nil
+		}
+		vals := gpioV2LineValues{Bits: bits & 0x1, Mask: 0x1}
+		_, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(b.gpioFD), uintptr(gpioV2LineSetValuesIOCTL), uintptr(unsafe.Pointer(&vals)))
+		if errno != 0 {
+			return errno
+		}
+		b.lineBits = bits & 0x1
+		return nil
+	}
 	if b.mem != nil {
 		// GPSET0/GPCLR0 are write-1-to-act registers; writing only the selected
 		// pins leaves every other GPIO untouched.
@@ -267,6 +393,13 @@ func (b *LinuxBus) SetCE(high bool) error {
 	if !b.opened {
 		return errors.New("subghz bus not open")
 	}
+	if b.kernelCS {
+		var bits uint64
+		if high {
+			bits = 0x1
+		}
+		return b.writeLines(bits)
+	}
 	bits := b.lineBits &^ 0x4
 	if high {
 		bits |= 0x4
@@ -292,10 +425,33 @@ func (b *LinuxBus) Transfer(radio RadioID, speedHz uint32, tx []byte) ([]byte, e
 	}
 
 	rx := make([]byte, len(tx))
+	if b.kernelCS {
+		fd := b.spiFD
+		if radio == RadioNRF24 {
+			fd = b.nrfSPIFD
+		}
+		tr := spiIOCTransfer{
+			TXBuf:       uint64(uintptr(unsafe.Pointer(&tx[0]))),
+			RXBuf:       uint64(uintptr(unsafe.Pointer(&rx[0]))),
+			Len:         uint32(len(tx)),
+			SpeedHz:     speedHz,
+			BitsPerWord: 8,
+		}
+		_, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), uintptr(spiIOCMessage1), uintptr(unsafe.Pointer(&tr)))
+		if errno != 0 {
+			return nil, fmt.Errorf("spi transfer: %w", errno)
+		}
+		return rx, nil
+	}
+
 	csMask := uint64(0x1) // bit 0 = CC1101_CS
 	if radio == RadioNRF24 {
 		csMask = 0x2 // bit 1 = NRF24_CS
 	}
+
+	// Wait for any active spi0.0 display transfer to finish before pulling a
+	// radio CS line low.
+	b.waitDisplayIdle()
 
 	// Assert selected CS low while keeping the other CS high and preserving CE.
 	asserted := (b.lineBits | 0x3) &^ csMask
@@ -311,11 +467,18 @@ func (b *LinuxBus) Transfer(radio RadioID, speedHz uint32, tx []byte) ([]byte, e
 		SpeedHz:     speedHz,
 		BitsPerWord: 8,
 	}
+	t0 := time.Now()
 	_, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(b.spiFD), uintptr(spiIOCMessage1), uintptr(unsafe.Pointer(&tr)))
+	elapsed := time.Since(t0)
 
 	// Always deassert CSn after every transaction to end access cleanly.
 	deassertErr := b.writeLines(b.lineBits | 0x3)
 	spinWait(2 * time.Microsecond)
+
+	maxExpected := time.Duration(len(tx))*8*time.Second/time.Duration(speedHz) + 400*time.Microsecond
+	if elapsed > maxExpected {
+		b.collided = true
+	}
 
 	if errno != 0 {
 		return nil, fmt.Errorf("spi transfer: %w", errno)

@@ -10,8 +10,10 @@ import (
 // point-to-point correlation of two consecutive sweeps from ~0.4 to ~0.8, and
 // the UI EMA below takes it further without another radio pass.
 const (
-	CC1101SweepSettle  = 250 * time.Microsecond
-	CC1101SweepSamples = 4
+	ccSweepInitialSettle = 800 * time.Microsecond
+	ccSweepSettle        = 150 * time.Microsecond
+	CC1101SweepSettle    = 150 * time.Microsecond
+	CC1101SweepSamples   = 4
 )
 
 // RunCC1101Sweep continuously sweeps preset until ctx is cancelled, calling
@@ -71,17 +73,8 @@ func RunCC1101Sweep(ctx context.Context, bus Bus, preset CC1101SweepPreset, mod 
 		StopCC1101(bus)
 		_ = bus.Close()
 	}()
-	if err := ccStrobe(bus, ccStrobeSRES); err != nil {
-		return err
-	}
-	time.Sleep(5 * time.Millisecond)
-	if err := ccWriteReg(bus, ccRegFSCTRL1, 0x06); err != nil {
-		return err
-	}
-	if err := ccWriteReg(bus, ccRegMDMCFG4, 0x30); err != nil { // ~464 kHz wide RX filter
-		return err
-	}
-	if err := ccWriteReg(bus, ccRegMDMCFG2, mod.mdmcfg2Bits()|0x02); err != nil {
+	mdm4 := ccSweepMDMCFG4(step)
+	if err := ccResetSweepRadio(bus, mdm4, mod); err != nil {
 		return err
 	}
 
@@ -94,7 +87,11 @@ func RunCC1101Sweep(ctx context.Context, bus Bus, preset CC1101SweepPreset, mod 
 		lastEmit = time.Now()
 		onPoints(append([]CC1101SweepPoint(nil), pts...), cycle)
 	}
+	cycleVals := make([]float64, len(freqs))
+	_, checkHealth := bus.(collisionBus)
 	for {
+		_ = ccBusCollided(bus)
+		corrupted := false
 		for i, f := range freqs {
 			select {
 			case <-ctx.Done():
@@ -104,14 +101,27 @@ func RunCC1101Sweep(ctx context.Context, bus Bus, preset CC1101SweepPreset, mod 
 			if err := ccStrobe(bus, ccStrobeSIDLE); err != nil {
 				return err
 			}
-			ccWaitIdle(bus)
+			if checkHealth && !ccWaitIdle(bus) {
+				corrupted = true
+				break
+			}
+			if !checkHealth {
+				ccWaitIdle(bus)
+			}
 			if err := ccWriteFreq(bus, CC1101FreqWord(f)); err != nil {
 				return err
 			}
 			if err := ccStrobe(bus, ccStrobeSRX); err != nil {
 				return err
 			}
-			ccWaitRX(bus)
+			if checkHealth && !ccWaitRX(bus) {
+				corrupted = true
+				break
+			}
+			if !checkHealth {
+				ccWaitRX(bus)
+			}
+			spinWait(ccSweepInitialSettle)
 			sum := 0.0
 			for sample := 0; sample < CC1101SweepSamples; sample++ {
 				spinWait(CC1101SweepSettle)
@@ -121,7 +131,18 @@ func RunCC1101Sweep(ctx context.Context, bus Bus, preset CC1101SweepPreset, mod 
 				}
 				sum += DecodeCC1101RSSI(raw)
 			}
-			measured := sum / float64(CC1101SweepSamples)
+			cycleVals[i] = sum / float64(CC1101SweepSamples)
+			_ = batch // update the chart once per completed sweep, not per point
+		}
+		if corrupted || !ccVerifySweepHealth(bus, mdm4, mod) {
+			// A shared-bus display transfer overlapped CS; discard this cycle
+			// and re-initialize the CC1101 instead of poisoning the chart.
+			if err := ccResetSweepRadio(bus, mdm4, mod); err != nil {
+				return err
+			}
+			continue
+		}
+		for i, measured := range cycleVals {
 			if !seen[i] {
 				ema[i] = measured
 				seen[i] = true
@@ -129,14 +150,13 @@ func RunCC1101Sweep(ctx context.Context, bus Bus, preset CC1101SweepPreset, mod 
 				ema[i] = 0.7*measured + 0.3*ema[i]
 			}
 			pts[i].RSSIdBm = ema[i]
-			_ = batch // update the chart once per completed sweep, not per point
 		}
 		emit(true)
 		cycle++
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(20 * time.Millisecond):
+		case <-time.After(45 * time.Millisecond):
 		}
 	}
 }

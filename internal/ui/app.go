@@ -3532,6 +3532,19 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 	if bezel || m.ShowHelp || m.OSD.Visible {
 		renderCaps.Sixel = false
 	}
+	if !m.ShowHelp && !m.OSD.Visible && m.ActiveView == ViewSubGHz &&
+		SubGHzTab(m.ActiveTabs[ViewSubGHz]) == SubTabSpec &&
+		m.SubGHz.SpecView == subSpecViewWaterfall &&
+		m.SubGHz.SpecFull && (m.SubGHz.SpecActive || len(m.SubGHz.SpecPts) > 0) {
+		subView := m.SubGHz
+		subView.ASCII = m.Cfg.Border == config.BorderAscii
+		subView.Marquee = mq
+		subView.Caps = renderCaps
+		subView.SixelRow1 = 1
+		subView.SixelCol1 = 1
+		fullLines := subView.RenderLines(w, h, pal, SubTabSpec, m.Focus == FocusContent)
+		return m.finishScreen(strings.Join(mq.SplitLinesPadded(fullLines, w, h), "\n"), w, h, pal, bezel, overflow)
+	}
 	if !m.ShowHelp && !m.OSD.Visible && m.ActiveView == ViewSDR &&
 		SDRTab(m.ActiveTabs[ViewSDR]) == SDRTabSpec &&
 		m.SDR.SpecView == sdrSpecViewWaterfall &&
@@ -3544,22 +3557,7 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 		sdrView.SixelRow1 = 1
 		sdrView.SixelCol1 = 1
 		fullLines := sdrView.RenderLines(w, h, pal, m.Focus == FocusContent)
-		screen := strings.Join(mq.SplitLinesPadded(fullLines, w, h), "\n")
-		if m.OSD.Visible {
-			screen = m.OSD.Overlay(screen, w, h, pal, m.Cfg)
-		}
-		if !bezel {
-			return screen, overflow
-		}
-		bdr := lipgloss.RoundedBorder()
-		if m.Cfg.Border == config.BorderAscii {
-			bdr = lipgloss.ASCIIBorder()
-		}
-		frame := lipgloss.NewStyle().Border(bdr).BorderForeground(pal.Accent).Render(screen)
-		label := styleMuted(pal).Render(fmt.Sprintf("M5Stack Cardputer Zero · %dx%d (320x170 ST7789)", w, h))
-		fnLegend := styleMuted(pal).Render("↑↓ view · ←→ tab · ⏎ enter · Esc tabs · r refresh · ? help")
-		composed := lipgloss.JoinVertical(lipgloss.Center, label, frame, fnLegend)
-		return lipgloss.Place(m.TermW, m.TermH, lipgloss.Center, lipgloss.Center, composed), overflow
+		return m.finishScreen(strings.Join(mq.SplitLinesPadded(fullLines, w, h), "\n"), w, h, pal, bezel, overflow)
 	}
 
 	bodyRow1 := 2
@@ -3648,6 +3646,9 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 		subView := m.SubGHz
 		subView.ASCII = m.Cfg.Border == config.BorderAscii
 		subView.Marquee = mq
+		subView.Caps = renderCaps
+		subView.SixelRow1 = bodyRow1
+		subView.SixelCol1 = bodyCol1
 		mainLines = subView.RenderLines(mainW, bodyH, pal, SubGHzTab(m.ActiveTabs[ViewSubGHz]), m.Focus == FocusContent)
 	case m.ActiveView == View24GHz:
 		rf24 := m.G24GHz
@@ -3692,15 +3693,16 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 		parts = append(parts, RenderFooter(w, pal, m.Cfg, m.currentHints(), status, mq))
 	}
 
-	screen := strings.Join(parts, "\n")
+	return m.finishScreen(strings.Join(parts, "\n"), w, h, pal, bezel, overflow)
+}
+
+func (m AppModel) finishScreen(screen string, w, h int, pal theme.Palette, bezel, overflow bool) (string, bool) {
 	if m.OSD.Visible {
 		screen = m.OSD.Overlay(screen, w, h, pal, m.Cfg)
 	}
-
 	if !bezel {
 		return screen, overflow
 	}
-
 	bdr := lipgloss.RoundedBorder()
 	if m.Cfg.Border == config.BorderAscii {
 		bdr = lipgloss.ASCIIBorder()
@@ -3710,11 +3712,9 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 		BorderForeground(pal.Accent).
 		Render(screen)
 
-	label := lipgloss.NewStyle().
-		Foreground(pal.Muted).
+	label := styleMuted(pal).
 		Render(fmt.Sprintf("M5Stack Cardputer Zero · %dx%d (320x170 ST7789)", w, h))
-	fnLegend := lipgloss.NewStyle().
-		Foreground(pal.Muted).
+	fnLegend := styleMuted(pal).
 		Render("↑↓ view · ←→ tab · ⏎ enter · Esc tabs · r refresh · ? help")
 
 	composed := lipgloss.JoinVertical(lipgloss.Center, label, frame, fnLegend)

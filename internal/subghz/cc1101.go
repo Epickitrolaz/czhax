@@ -10,6 +10,7 @@ import (
 // CC1101 register, status, and command strobe addresses.
 const (
 	ccRegIOCFG2   = 0x00
+	ccRegFIFOTHR  = 0x03
 	ccRegPKTLEN   = 0x06
 	ccRegPKTCTRL1 = 0x07
 	ccRegPKTCTRL0 = 0x08
@@ -20,9 +21,19 @@ const (
 	ccRegMDMCFG4  = 0x10
 	ccRegMDMCFG3  = 0x11
 	ccRegMDMCFG2  = 0x12
+	ccRegDEVIATN  = 0x15
+	ccRegMCSM0    = 0x18
+	ccRegAGCCTRL2 = 0x1B
+	ccRegAGCCTRL1 = 0x1C
+	ccRegAGCCTRL0 = 0x1D
+	ccRegFREND1   = 0x21
 	ccRegFREND0   = 0x22
+	ccRegTEST2    = 0x2C
+	ccRegTEST1    = 0x2D
+	ccRegTEST0    = 0x2E
 
 	ccStrobeSRES  = 0x30
+	ccStrobeSCAL  = 0x33
 	ccStrobeSRX   = 0x34
 	ccStrobeSTX   = 0x35
 	ccStrobeSIDLE = 0x36
@@ -234,33 +245,132 @@ func ccWriteFreq(bus Bus, fw [3]byte) error {
 // ccWaitIdle polls MARCSTATE until the chip accepts a new frequency. Writing
 // FREQ registers immediately after SIDLE is racy; without this wait the sweep
 // can keep an old channel or drop into an invalid state.
-func ccWaitIdle(bus Bus) {
-	deadline := time.Now().Add(1 * time.Millisecond)
-	for time.Now().Before(deadline) {
-		marc, err := ccReadReg(bus, ccStatMARCSTATE, true)
-		if err != nil {
-			return
-		}
-		if marc&0x1F == 0x01 { // IDLE
-			return
-		}
-		spinWait(20 * time.Microsecond)
-	}
-}
-
-// ccWaitRX polls MARCSTATE until the PLL has settled into RX. It replaces the
-// fixed multi-millisecond settle used by the first bring-up sweep.
-func ccWaitRX(bus Bus) {
+func ccWaitIdle(bus Bus) bool {
 	deadline := time.Now().Add(2 * time.Millisecond)
 	for time.Now().Before(deadline) {
 		marc, err := ccReadReg(bus, ccStatMARCSTATE, true)
 		if err != nil {
-			return
+			return false
 		}
-		if marc&0x1F == 0x0D { // RX
-			return
+		if marc&0x1F == 0x01 { // IDLE
+			return true
 		}
 		spinWait(20 * time.Microsecond)
+	}
+	return false
+}
+
+// ccWaitRX polls MARCSTATE until the PLL has calibrated and settled into RX.
+func ccWaitRX(bus Bus) bool {
+	deadline := time.Now().Add(5 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		marc, err := ccReadReg(bus, ccStatMARCSTATE, true)
+		if err != nil {
+			return false
+		}
+		if marc&0x1F == 0x0D { // RX
+			return true
+		}
+		spinWait(20 * time.Microsecond)
+	}
+	return false
+}
+
+func ccBusCollided(bus Bus) bool {
+	if cb, ok := bus.(collisionBus); ok {
+		return cb.ConsumeCollision()
+	}
+	return false
+}
+
+// ccVerifySweepHealth confirms the CC1101 was not corrupted by a shared-bus SPI
+// collision (for example an overlapping display frame on spi0.0).
+func ccVerifySweepHealth(bus Bus, expectedMDM4 byte, mod CC1101Modulation) bool {
+	if _, ok := bus.(collisionBus); !ok {
+		return true
+	}
+	if ccBusCollided(bus) {
+		return false
+	}
+	ver, err := ccReadReg(bus, ccStatVERSION, true)
+	if err != nil || ver != 0x14 {
+		return false
+	}
+	marc, err := ccReadReg(bus, ccStatMARCSTATE, true)
+	if err != nil || (marc&0x1F != 0x0D && marc&0x1F != 0x01) {
+		return false
+	}
+	rxb, err := ccReadReg(bus, ccStatRXBYTES, true)
+	if err != nil || rxb != 0 {
+		return false
+	}
+	for _, want := range [][2]byte{
+		{ccRegFIFOTHR, 0x47},
+		{ccRegFSCTRL1, 0x06},
+		{ccRegMDMCFG4, expectedMDM4},
+		{ccRegMDMCFG3, 0x32},
+		{ccRegMDMCFG2, mod.mdmcfg2Bits() | 0x02},
+		{ccRegMCSM0, 0x18},
+		{ccRegFREND1, 0xB6},
+		{ccRegTEST2, 0x81},
+		{ccRegTEST1, 0x35},
+		{ccRegTEST0, 0x0B},
+	} {
+		got, err := ccReadReg(bus, want[0], false)
+		if err != nil || got != want[1] {
+			return false
+		}
+	}
+	return !ccBusCollided(bus)
+}
+
+func ccResetSweepRadio(bus Bus, mdm4 byte, mod CC1101Modulation) error {
+	_ = ccStrobe(bus, ccStrobeSIDLE)
+	_ = ccStrobe(bus, ccStrobeSFRX)
+	if err := ccStrobe(bus, ccStrobeSRES); err != nil {
+		return err
+	}
+	time.Sleep(5 * time.Millisecond)
+	if err := ccInitRadio(bus, mdm4, 0x32, mod.mdmcfg2Bits()|0x02); err != nil {
+		return err
+	}
+	_ = ccBusCollided(bus)
+	return nil
+}
+
+// ccInitRadio applies common TI SmartRF RX/TX analog and autocalibration
+// defaults after SRES. Without MCSM0.FS_AUTOCAL=1, FREQ writes never lock the
+// VCO after reset and RX/TX stay off-frequency at the noise floor.
+func ccInitRadio(bus Bus, mdmcfg4, mdmcfg3, mdmcfg2 byte) error {
+	for _, kv := range [][2]byte{
+		{ccRegFIFOTHR, 0x47},  // ADC_RETENTION=1 for <=325 kHz RX BW stability
+		{ccRegFSCTRL1, 0x06},  // ~152 kHz IF
+		{ccRegMDMCFG4, mdmcfg4},
+		{ccRegMDMCFG3, mdmcfg3},
+		{ccRegMDMCFG2, mdmcfg2},
+		{ccRegMCSM0, 0x18},    // FS_AUTOCAL=01: calibrate on every IDLE->RX/TX
+		{ccRegFREND1, 0xB6},   // SmartRF RX front-end current (>101 kHz BW)
+		{ccRegTEST2, 0x81},
+		{ccRegTEST1, 0x35},
+		{ccRegTEST0, 0x0B},
+	} {
+		if err := ccWriteReg(bus, kv[0], kv[1]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ccSweepMDMCFG4 chooses a channel filter bandwidth that matches stepMHz while
+// keeping DRATE_E=7 so the AGC/RSSI block updates within ~800 us.
+func ccSweepMDMCFG4(stepMHz float64) byte {
+	switch {
+	case stepMHz >= 0.35:
+		return 0x37 // ~464 kHz BW for wide 0.5 MHz sweeps
+	case stepMHz >= 0.10:
+		return 0x67 // ~270 kHz BW for 0.1 MHz ISM sweeps
+	default:
+		return 0xA7 // ~135 kHz BW for fine 0.02 MHz centre sweeps
 	}
 }
 
@@ -321,26 +431,17 @@ func StartCC1101RX(bus Bus, cfg CC1101Config) error {
 	}
 	time.Sleep(10 * time.Millisecond)
 
-	fw := CC1101FreqWord(cfg.FreqMHz)
-	if err := ccWriteReg(bus, ccRegFREQ2, fw[0]); err != nil {
+	if err := ccWriteFreq(bus, CC1101FreqWord(cfg.FreqMHz)); err != nil {
 		return err
 	}
-	if err := ccWriteReg(bus, ccRegFREQ1, fw[1]); err != nil {
-		return err
-	}
-	if err := ccWriteReg(bus, ccRegFREQ0, fw[2]); err != nil {
-		return err
-	}
-	if err := ccWriteReg(bus, ccRegFSCTRL1, 0x06); err != nil {
-		return err
-	}
-	if err := ccWriteReg(bus, ccRegMDMCFG2, cfg.Mod.mdmcfg2Bits()|0x02); err != nil {
+	if err := ccInitRadio(bus, 0x67, 0x32, cfg.Mod.mdmcfg2Bits()|0x02); err != nil {
 		return err
 	}
 	if err := ccStrobe(bus, ccStrobeSRX); err != nil {
 		return err
 	}
-	time.Sleep(25 * time.Millisecond)
+	ccWaitRX(bus)
+	time.Sleep(10 * time.Millisecond)
 	return nil
 }
 
@@ -405,20 +506,6 @@ func SweepCC1101RangeDetailed(bus Bus, startMHz, endMHz, stepMHz float64, mod CC
 	if _, err := ProbeCC1101(bus); err != nil {
 		return nil, err
 	}
-	if err := ccStrobe(bus, ccStrobeSRES); err != nil {
-		return nil, err
-	}
-	time.Sleep(5 * time.Millisecond)
-	if err := ccWriteReg(bus, ccRegFSCTRL1, 0x06); err != nil {
-		return nil, err
-	}
-	if err := ccWriteReg(bus, ccRegMDMCFG4, 0x30); err != nil { // ~464 kHz wide RX filter
-		return nil, err
-	}
-	if err := ccWriteReg(bus, ccRegMDMCFG2, mod.mdmcfg2Bits()|0x02); err != nil {
-		return nil, err
-	}
-
 	if startMHz < 300 {
 		startMHz = 300
 	}
@@ -432,34 +519,77 @@ func SweepCC1101RangeDetailed(bus Bus, startMHz, endMHz, stepMHz float64, mod CC
 	if step <= 0 {
 		step = 0.10
 	}
-	var pts []CC1101SweepPoint
-	for f := startMHz; f <= endMHz+step*0.25; f += step {
-		if err := ccStrobe(bus, ccStrobeSIDLE); err != nil {
-			return nil, err
-		}
-		ccWaitIdle(bus)
-		if err := ccWriteFreq(bus, CC1101FreqWord(f)); err != nil {
-			return nil, err
-		}
-		if err := ccStrobe(bus, ccStrobeSRX); err != nil {
-			return nil, err
-		}
-		ccWaitRX(bus)
-		sum := 0.0
-		for sample := 0; sample < samples; sample++ {
-			spinWait(settle)
-			raw, err := ccReadReg(bus, ccStatRSSI, true)
-			if err != nil {
+	mdm4 := ccSweepMDMCFG4(step)
+	if err := ccResetSweepRadio(bus, mdm4, mod); err != nil {
+		return nil, err
+	}
+	pts := make([]CC1101SweepPoint, 0)
+	for attempt := 0; attempt < 3; attempt++ {
+		pts = pts[:0]
+		ok := true
+		for f := startMHz; f <= endMHz+step*0.25; f += step {
+			freq := f
+			if freq > endMHz {
+				freq = endMHz
+			}
+			if err := ccStrobe(bus, ccStrobeSIDLE); err != nil {
 				return nil, err
 			}
-			sum += DecodeCC1101RSSI(raw)
+			ccWaitIdle(bus)
+			if err := ccWriteFreq(bus, CC1101FreqWord(freq)); err != nil {
+				return nil, err
+			}
+			if err := ccStrobe(bus, ccStrobeSRX); err != nil {
+				return nil, err
+			}
+			if !ccWaitRX(bus) {
+				ok = false
+				break
+			}
+			spinWait(ccSweepInitialSettle)
+			sum := 0.0
+			for sample := 0; sample < samples; sample++ {
+				spinWait(settle)
+				raw, err := ccReadReg(bus, ccStatRSSI, true)
+				if err != nil {
+					return nil, err
+				}
+				sum += DecodeCC1101RSSI(raw)
+			}
+			pts = append(pts, CC1101SweepPoint{
+				FreqMHz: freq,
+				RSSIdBm: sum / float64(samples),
+			})
+			if freq >= endMHz {
+				break
+			}
 		}
-		pts = append(pts, CC1101SweepPoint{
-			FreqMHz: f,
-			RSSIdBm: sum / float64(samples),
-		})
+		if ok && ccVerifySweepHealth(bus, mdm4, mod) {
+			return pts, nil
+		}
+		if err := ccResetSweepRadio(bus, mdm4, mod); err != nil {
+			return nil, err
+		}
 	}
 	return pts, nil
+}
+
+// ccWriteTXPower configures FREND0 and PATABLE for the chosen modulation and
+// power byte. OOK/ASK must use PA_POWER=1 (FREND0=0x11) with PATABLE[0]=0x00
+// (carrier off for '0') and PATABLE[1]=pwrRaw (carrier on for '1').
+func ccWriteTXPower(bus Bus, mod CC1101Modulation, pwrRaw byte) error {
+	if mod == CCModOOK {
+		if err := ccWriteReg(bus, ccRegFREND0, 0x11); err != nil {
+			return err
+		}
+		_, err := bus.Transfer(RadioCC1101, CC1101SPIHz, []byte{ccPATABLE | 0x40, 0x00, pwrRaw})
+		return err
+	}
+	if err := ccWriteReg(bus, ccRegFREND0, 0x10); err != nil {
+		return err
+	}
+	_, err := bus.Transfer(RadioCC1101, CC1101SPIHz, []byte{ccPATABLE, pwrRaw})
+	return err
 }
 
 // SendCC1101TestPacket transmits one packet via the CC1101 TX FIFO.
@@ -498,19 +628,24 @@ func SendCC1101TestPacket(bus Bus, cfg CC1101Config, payload []byte) (CC1101TXRe
 
 	fw := CC1101FreqWord(cfg.FreqMHz)
 	for _, kv := range [][2]byte{
+		{ccRegFIFOTHR, 0x47},
+		{ccRegFSCTRL1, 0x06},
 		{ccRegFREQ2, fw[0]},
 		{ccRegFREQ1, fw[1]},
 		{ccRegFREQ0, fw[2]},
 		{ccRegPKTLEN, byte(len(payload))},
 		{ccRegPKTCTRL0, 0x04}, // fixed length + CRC
 		{ccRegMDMCFG2, cfg.Mod.mdmcfg2Bits() | 0x02},
-		{ccRegFREND0, 0x10}, // PA_POWER = 0 -> PATABLE[0]
+		{ccRegMCSM0, 0x18}, // FS_AUTOCAL=01: calibrate on IDLE->TX
+		{ccRegTEST2, 0x81},
+		{ccRegTEST1, 0x35},
+		{ccRegTEST0, 0x0B},
 	} {
 		if err := ccWriteReg(bus, kv[0], kv[1]); err != nil {
 			return res, err
 		}
 	}
-	if _, err := bus.Transfer(RadioCC1101, CC1101SPIHz, []byte{ccPATABLE, pwr.Raw}); err != nil {
+	if err := ccWriteTXPower(bus, cfg.Mod, pwr.Raw); err != nil {
 		return res, err
 	}
 
