@@ -119,3 +119,176 @@ func TestParseHexForJammer(t *testing.T) {
 		t.Fatalf("got %X", b)
 	}
 }
+
+func TestNRF24Presets(t *testing.T) {
+	if len(NRF24BandPresets) == 0 || len(NRF24JamPresets) == 0 || len(CC1101SweepPresets) == 0 {
+		t.Fatal("preset lists must not be empty")
+	}
+	for _, p := range NRF24BandPresets {
+		if p.StartCh < 0 || p.EndCh > 125 || p.EndCh < p.StartCh {
+			t.Fatalf("bad band preset %+v", p)
+		}
+	}
+	for _, p := range NRF24JamPresets {
+		if p.StartCh < 0 || p.EndCh > 125 || p.EndCh < p.StartCh {
+			t.Fatalf("bad jam preset %+v", p)
+		}
+		if p.Mode < JamCarrier || p.Mode > JamSweep {
+			t.Fatalf("bad jam mode %+v", p)
+		}
+	}
+	for _, p := range CC1101SweepPresets {
+		if p.StartMHz < 300 || p.EndMHz > 928 || p.EndMHz < p.StartMHz || p.StepMHz <= 0 {
+			t.Fatalf("bad CC1101 sweep preset %+v", p)
+		}
+	}
+	if got := NRF24BandPresetByIndex(9999); got.Name != NRF24BandPresets[len(NRF24BandPresets)-1].Name {
+		t.Fatalf("band clamp = %+v", got)
+	}
+	if got := NRF24JamPresetByIndex(9999); got.Name != NRF24JamPresets[len(NRF24JamPresets)-1].Name {
+		t.Fatalf("jam clamp = %+v", got)
+	}
+	if got := CC1101SweepPresetByIndex(-1); got.Name != CC1101SweepPresets[0].Name {
+		t.Fatalf("sweep clamp = %+v", got)
+	}
+}
+
+func TestNextNRF24Channel(t *testing.T) {
+	if got := NextNRF24Channel(12, 12, 14); got != 13 {
+		t.Fatalf("next = %d, want 13", got)
+	}
+	if got := NextNRF24Channel(14, 12, 14); got != 12 {
+		t.Fatalf("wrap = %d, want 12", got)
+	}
+	if got := NextNRF24Channel(75, 75, 75); got != 75 {
+		t.Fatalf("single = %d, want 75", got)
+	}
+}
+
+func TestSweepCC1101RangeMock(t *testing.T) {
+	bus := &MockBus{OnXfer: func(radio RadioID, _ uint32, tx []byte) ([]byte, error) {
+		rx := make([]byte, len(tx))
+		if radio != RadioCC1101 {
+			return rx, nil
+		}
+		switch tx[0] {
+		case 0xC0 | ccStatPARTNUM:
+			rx[1] = 0x00
+		case 0xC0 | ccStatVERSION:
+			rx[1] = 0x14
+		case 0xC0 | ccStatMARCSTATE:
+			rx[1] = 0x0D
+		case 0xC0 | ccStatRSSI:
+			rx[1] = 0xC6 // -103 dBm
+		case 0x80 | ccRegFREQ2:
+			rx[1] = 0x1E
+		case 0x80 | ccRegFREQ1:
+			rx[1] = 0xC4
+		case 0x80 | ccRegFREQ0:
+			rx[1] = 0xEC
+		case 0x80 | ccRegPKTCTRL1:
+			rx[1] = 0x04
+		case 0x80 | ccRegPKTCTRL0:
+			rx[1] = 0x45
+		}
+		return rx, nil
+	}}
+	pts, err := SweepCC1101Range(bus, 300, 301, 0.5, CCModOOK)
+	if err != nil {
+		t.Fatalf("SweepCC1101Range: %v", err)
+	}
+	if len(pts) != 3 {
+		t.Fatalf("points = %d, want 3", len(pts))
+	}
+	if math.Abs(pts[1].FreqMHz-300.5) > 0.01 {
+		t.Fatalf("mid freq = %.2f", pts[1].FreqMHz)
+	}
+	if pts[0].RSSIdBm != -103 {
+		t.Fatalf("rssi = %.1f, want -103", pts[0].RSSIdBm)
+	}
+}
+
+func TestRunCC1101SweepStreamsAndStops(t *testing.T) {
+	bus := &MockBus{OnXfer: func(radio RadioID, _ uint32, tx []byte) ([]byte, error) {
+		rx := make([]byte, len(tx))
+		if radio != RadioCC1101 {
+			return rx, nil
+		}
+		switch tx[0] {
+		case 0xC0 | ccStatPARTNUM:
+			rx[1] = 0x00
+		case 0xC0 | ccStatVERSION:
+			rx[1] = 0x14
+		case 0xC0 | ccStatMARCSTATE:
+			rx[1] = 0x0D
+		case 0xC0 | ccStatRSSI:
+			rx[1] = 0xC6
+		case 0x80 | ccRegFREQ2:
+			rx[1] = 0x1E
+		case 0x80 | ccRegFREQ1:
+			rx[1] = 0xC4
+		case 0x80 | ccRegFREQ0:
+			rx[1] = 0xEC
+		case 0x80 | ccRegPKTCTRL1:
+			rx[1] = 0x04
+		case 0x80 | ccRegPKTCTRL0:
+			rx[1] = 0x45
+		}
+		return rx, nil
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	frames := make(chan int, 4)
+	done := make(chan error, 1)
+	go func() {
+		done <- RunCC1101Sweep(ctx, bus, CC1101SweepPreset{Name: "test", StartMHz: 300, EndMHz: 300.5, StepMHz: 0.25}, CCModOOK, 2, func(pts []CC1101SweepPoint, cycle int) {
+			select {
+			case frames <- len(pts):
+			default:
+			}
+		})
+	}()
+	select {
+	case n := <-frames:
+		if n != 3 {
+			t.Fatalf("frame points = %d, want 3", n)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no streaming frame")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("sweep returned %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("sweep did not stop after cancel")
+	}
+}
+
+func TestSubGHzFrontendsLimitRanges(t *testing.T) {
+	if got := SubGHzFrontendBySKU(""); got.SKU != "424" {
+		t.Fatalf("default frontend = %s, want 424", got.SKU)
+	}
+	for _, f := range SubGHzFrontends {
+		freqs := FreqPresetsForFrontend(f.SKU)
+		if len(freqs) == 0 {
+			t.Fatalf("%s has no frequency presets", f.SKU)
+		}
+		for _, p := range freqs {
+			if p.MHz < f.MinMHz || p.MHz > f.MaxMHz {
+				t.Fatalf("%s freq preset %.2f outside %.0f-%.0f", f.SKU, p.MHz, f.MinMHz, f.MaxMHz)
+			}
+		}
+		sweeps := SweepPresetsForFrontend(f.SKU)
+		if len(sweeps) == 0 || sweeps[0].StartMHz < f.MinMHz || sweeps[0].EndMHz > f.MaxMHz {
+			t.Fatalf("%s bad sweep presets: %+v", f.SKU, sweeps)
+		}
+		for _, p := range sweeps {
+			if p.StartMHz < f.MinMHz || p.EndMHz > f.MaxMHz {
+				t.Fatalf("%s sweep preset %+v outside %.0f-%.0f", f.SKU, p, f.MinMHz, f.MaxMHz)
+			}
+		}
+	}
+}

@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
 	"github.com/czhax/czhax/internal/theme"
 	"github.com/czhax/czhax/internal/wifi"
 )
@@ -273,14 +272,14 @@ func (v *WifiSpamView) Finish(seq int, err error) {
 
 // RenderLines draws the spam tab strictly inside w x h.
 func (v WifiSpamView) RenderLines(w, h int, pal theme.Palette, focused bool) []string {
-	hdr := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	mut := lipgloss.NewStyle().Foreground(pal.Muted)
-	sec := lipgloss.NewStyle().Foreground(pal.Secondary)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	bad := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
+	hdr := styleAccent(pal)
+	mut := styleMuted(pal)
+	sec := styleSecondary(pal)
+	sel := styleSelected(pal)
+	txt := styleText(pal)
+	ok := styleSuccessBold(pal)
+	warn := styleWarningBold(pal)
+	bad := styleDangerBold(pal)
 
 	if v.Mode == spamModeRunning {
 		lines := []string{
@@ -317,7 +316,7 @@ func (v WifiSpamView) RenderLines(w, h int, pal theme.Palette, focused bool) []s
 		switch f {
 		case spamFieldSource:
 			lbl, val = "Mode", "< "+spamSourceLabels[clampIndex(int(v.Source), len(spamSourceLabels))]+" >"
-			style = lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
+			style = styleAccent(pal)
 		case spamFieldValue:
 			lbl, val = name, value
 			if lbl == "File" && val != "" {

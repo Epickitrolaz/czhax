@@ -10,14 +10,14 @@ import (
 
 // nRF24L01+ SPI commands & registers.
 const (
-	nrfCmdRRegister    = 0x00
-	nrfCmdWRegister    = 0x20
-	nrfCmdRRXPayload   = 0x61
-	nrfCmdWTXPayload   = 0xA0
-	nrfCmdFlushTX      = 0xE1
-	nrfCmdFlushRX      = 0xE2
-	nrfCmdRRXPLWidth   = 0x60
-	nrfCmdWTXNoACK     = 0xB0
+	nrfCmdRRegister  = 0x00
+	nrfCmdWRegister  = 0x20
+	nrfCmdRRXPayload = 0x61
+	nrfCmdWTXPayload = 0xA0
+	nrfCmdFlushTX    = 0xE1
+	nrfCmdFlushRX    = 0xE2
+	nrfCmdRRXPLWidth = 0x60
+	nrfCmdWTXNoACK   = 0xB0
 
 	nrfRegConfig     = 0x00
 	nrfRegEnAA       = 0x01
@@ -71,10 +71,10 @@ func (r NRF24Rate) rfSetupBits() byte {
 type NRF24Power int
 
 const (
-	NRFPowerMin NRF24Power = iota // -18 dBm
-	NRFPowerLow                   // -12 dBm
-	NRFPowerHigh                  // -6 dBm
-	NRFPowerMax                   // 0 dBm
+	NRFPowerMin  NRF24Power = iota // -18 dBm
+	NRFPowerLow                    // -12 dBm
+	NRFPowerHigh                   // -6 dBm
+	NRFPowerMax                    // 0 dBm
 )
 
 func (p NRF24Power) String() string {
@@ -302,8 +302,7 @@ func ScanNRF24Channels(bus Bus, startCh, endCh, samplesPerCh int) ([]int, error)
 	if samplesPerCh <= 0 {
 		samplesPerCh = 24
 	}
-
-	if err := bus.Open(); err != nil {
+	if err := OpenBusRetry(bus, 15, 100*time.Millisecond); err != nil {
 		return nil, err
 	}
 	defer func() {
@@ -311,47 +310,10 @@ func ScanNRF24Channels(bus Bus, startCh, endCh, samplesPerCh int) ([]int, error)
 		_ = nrfWriteReg(bus, nrfRegConfig, 0x08)
 		_ = bus.Close()
 	}()
-
-	if _, err := ProbeNRF24(bus); err != nil {
+	if err := configureNRF24Scanner(bus); err != nil {
 		return nil, err
 	}
-	if err := nrfWriteReg(bus, nrfRegEnAA, 0x00); err != nil {
-		return nil, err
-	}
-	if err := nrfWriteReg(bus, nrfRegRFSetup, 0x0F); err != nil {
-		return nil, err
-	}
-	if err := nrfWriteReg(bus, nrfRegConfig, 0x0F); err != nil { // PWR_UP=1, PRIM_RX=1
-		return nil, err
-	}
-	time.Sleep(3 * time.Millisecond)
-
-	out := make([]int, 0, endCh-startCh+1)
-	for ch := startCh; ch <= endCh; ch++ {
-		if err := bus.SetCE(false); err != nil {
-			return nil, err
-		}
-		if err := nrfWriteReg(bus, nrfRegRFCh, byte(ch)); err != nil {
-			return nil, err
-		}
-		if err := bus.SetCE(true); err != nil {
-			return nil, err
-		}
-		time.Sleep(250 * time.Microsecond)
-
-		hits := 0
-		for s := 0; s < samplesPerCh; s++ {
-			rpd, err := nrfReadReg(bus, nrfRegRPD)
-			if err != nil {
-				return nil, err
-			}
-			if rpd&1 != 0 {
-				hits++
-			}
-		}
-		out = append(out, hits*100/samplesPerCh)
-	}
-	return out, nil
+	return scanNRF24Pass(bus, startCh, endCh, samplesPerCh)
 }
 
 // StartNRF24RX configures the nRF24L01+ to listen on cfg.Channel/AddrHex and raises CE.

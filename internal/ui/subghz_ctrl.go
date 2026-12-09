@@ -6,11 +6,12 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/czhax/czhax/internal/config"
 	"github.com/czhax/czhax/internal/subghz"
 )
 
 type subProbeDoneMsg struct {
-	rep subghz.ProbeReport
+	cc  subghz.CC1101Info
 	err error
 }
 
@@ -34,10 +35,20 @@ type subSaveDoneMsg struct {
 	err  error
 }
 
+type subSpecUpdateMsg struct {
+	seq int
+	u   subSpecUpdate
+}
+
+type subSpecDoneMsg struct {
+	seq int
+	err error
+}
+
 func probeSubCmd(bus subghz.Bus) tea.Cmd {
 	return func() tea.Msg {
-		rep, err := subghz.ProbeAll(bus)
-		return subProbeDoneMsg{rep: rep, err: err}
+		cc, err := subghz.ProbeCC1101Radio(bus)
+		return subProbeDoneMsg{cc: cc, err: err}
 	}
 }
 
@@ -107,6 +118,36 @@ func playSubRawCmd(bus subghz.Bus, preset subghz.SubFreqPreset, raw []int32) tea
 	}
 }
 
+func runSubSpecCmd(ctx context.Context, seq int, bus subghz.Bus, preset subghz.CC1101SweepPreset, mod subghz.CC1101Modulation, ch chan subSpecUpdate) tea.Cmd {
+	return func() tea.Msg {
+		defer close(ch)
+		// A preset change cancels the previous streaming goroutine and starts a
+		// new one immediately. Give the old bus time to drop the HAT rail and
+		// release the GPIO lines before the new sweep probes the CC1101.
+		time.Sleep(150 * time.Millisecond)
+		err := subghz.RunCC1101Sweep(ctx, bus, preset, mod, 16, func(pts []subghz.CC1101SweepPoint, cycle int) {
+			select {
+			case ch <- subSpecUpdate{pts: pts, cycle: cycle}:
+			default:
+			}
+		})
+		return subSpecDoneMsg{seq: seq, err: err}
+	}
+}
+
+func waitSubSpecCmd(seq int, ch <-chan subSpecUpdate) tea.Cmd {
+	if ch == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		u, ok := <-ch
+		if !ok {
+			return nil
+		}
+		return subSpecUpdateMsg{seq: seq, u: u}
+	}
+}
+
 func saveSubRawCmd(dir string, freqHz uint32, preset string, raw []int32) tea.Cmd {
 	return func() tea.Msg {
 		path := subghz.NewSubPath(dir, "sub")
@@ -121,12 +162,19 @@ func (m AppModel) handleSubMsg(msg tea.Msg) (AppModel, tea.Cmd, bool) {
 		m.SubGHz.Probing = false
 		if msg.err != nil {
 			m.SubGHz.ProbeErr = msg.err.Error()
-			m.SubGHz.ProbeOK = msg.rep.CC1101.Present
+			m.SubGHz.ProbeOK = msg.cc.Present
 			return m, m.setStatus("Sub-GHz probe failed"), true
 		}
 		m.SubGHz.ProbeErr = ""
-		m.SubGHz.ProbeOK = msg.rep.CC1101.Present
+		m.SubGHz.ProbeOK = msg.cc.Present
 		if m.SubGHz.ProbeOK {
+			if m.ActiveView == ViewSubGHz && SubGHzTab(m.ActiveTabs[ViewSubGHz]) == SubTabSaved {
+				m.SubGHz.RefreshFiles()
+			}
+			if m.ActiveView == ViewSubGHz && SubGHzTab(m.ActiveTabs[ViewSubGHz]) == SubTabSpec && !m.SubGHz.SpecActive {
+				next, cmd := m.startSubSpec()
+				return next, cmd, true
+			}
 			return m, m.setStatus("CC1101 ready"), true
 		}
 		return m, m.setStatus("No CC1101 detected"), true
@@ -218,6 +266,31 @@ func (m AppModel) handleSubMsg(msg tea.Msg) (AppModel, tea.Cmd, bool) {
 		m.SubGHz.TXDone = fmt.Sprintf("Replayed %s at %s", msg.res.Power, subghz.CC1101PowerPresets[0].Label)
 		m.SubGHz.PlayMsg = "Sent at lowest power"
 		return m, m.setStatus("Replayed at -30 dBm"), true
+
+	case subSpecUpdateMsg:
+		if msg.seq != m.SubGHz.SpecSeq || !m.SubGHz.SpecActive {
+			return m, nil, true
+		}
+		m.SubGHz.SpecPts = msg.u.pts
+		m.SubGHz.SpecCycle = msg.u.cycle
+		if m.SubGHz.SpecCursor >= len(msg.u.pts) {
+			m.SubGHz.SpecCursor = max(0, len(msg.u.pts)-1)
+		}
+		return m, waitSubSpecCmd(msg.seq, m.SubGHz.SpecCh), true
+
+	case subSpecDoneMsg:
+		if msg.seq != m.SubGHz.SpecSeq {
+			return m, nil, true
+		}
+		m.SubGHz.SpecActive = false
+		m.SubGHz.SpecCancel = nil
+		m.SubGHz.SpecCh = nil
+		if msg.err != nil {
+			m.SubGHz.SpecErr = msg.err.Error()
+			return m, m.setStatus("Sub-GHz sweep failed"), true
+		}
+		m.SubGHz.SpecErr = ""
+		return m, nil, true
 
 	case subSaveDoneMsg:
 		if msg.err != nil {
@@ -312,7 +385,8 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 			next, cmd := m.startSubListen()
 			return next, cmd
 		case k == "s" && m.SubGHz.HasSignal:
-			p := subghz.PresetByIndex(subghz.NearestPresetIndex(m.SubGHz.LastFreq))
+			freqs := m.SubGHz.FreqPresets()
+			p := freqs[subghz.NearestFreqPresetIndex(freqs, m.SubGHz.LastFreq)]
 			if m.SubGHz.LastPreset != "" {
 				p.Preset = m.SubGHz.LastPreset
 			}
@@ -349,6 +423,10 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 				case "enter", " ":
 					if !f.IsRaw() {
 						m.SubGHz.PlayErr = "Key files can be viewed but not replayed yet"
+						return m, nil
+					}
+					if f.FrequencyMHz() < m.SubGHz.Frontend.MinMHz || f.FrequencyMHz() > m.SubGHz.Frontend.MaxMHz {
+						m.SubGHz.PlayErr = fmt.Sprintf("outside the %s (%s) band", m.SubGHz.Frontend.SKU, m.SubGHz.Frontend.Name)
 						return m, nil
 					}
 					p := subghz.SubFreqPreset{MHz: f.FrequencyMHz(), Preset: f.Preset, Mod: subghz.CCModOOK}
@@ -388,8 +466,40 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 
+	case SubTabSpec:
+		switch {
+		case k == " " || k == "enter":
+			if m.SubGHz.SpecActive {
+				m.SubGHz.StopSpec()
+				return m, m.setStatus("Sweep paused")
+			}
+			next, cmd := m.startSubSpec()
+			return next, cmd
+		case k == "c":
+			m.SubGHz.SpecContrast = (m.SubGHz.SpecContrast + 1) % 3
+			return m, m.setStatus("Contrast " + radioContrastName(m.SubGHz.SpecContrast))
+		case k == "p":
+			m.SubGHz.StopSpec()
+			m.SubGHz.SpecPreset = (m.SubGHz.SpecPreset + 1) % len(m.SubGHz.SpecPresets())
+			m.SubGHz.SpecPts = nil
+			m.SubGHz.SpecCursor = 0
+			next, cmd := m.startSubSpec()
+			return next, cmd
+		case m.isLeft(k), m.isRight(k):
+			step := 1
+			if len(m.SubGHz.SpecPts) > 0 {
+				_, mainW, _ := m.dimensions()
+				step = spectrumCursorStep(len(m.SubGHz.SpecPts), mainW)
+			}
+			delta := step
+			if m.isLeft(k) {
+				delta = -step
+			}
+			m.SubGHz.SpecCursor = clampInt(m.SubGHz.SpecCursor+delta, 0, max(0, len(m.SubGHz.SpecPts)-1))
+		}
+
 	case SubTabFreq:
-		rows := 5
+		rows := 6
 		switch {
 		case m.isUp(k):
 			if m.SubGHz.FreqRow > 0 {
@@ -400,24 +510,64 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 				m.SubGHz.FreqRow++
 			}
 		case m.isLeft(k):
-			m.adjustSubFreq(-1)
+			return m, m.adjustSubFreq(-1)
 		case m.isRight(k):
-			m.adjustSubFreq(1)
+			return m, m.adjustSubFreq(1)
 		case k == "enter" || k == " ":
-			m.adjustSubFreq(1)
+			return m, m.adjustSubFreq(1)
 		}
 	}
 	return m, nil
 }
 
-func (m *AppModel) adjustSubFreq(delta int) {
+func (m *AppModel) adjustSubFreq(delta int) tea.Cmd {
 	switch m.SubGHz.FreqRow {
-	case 0, 4:
-		n := len(subghz.SubFreqPresets)
-		m.SubGHz.FreqIdx = (m.SubGHz.FreqIdx + delta + n) % n
+	case 0:
+		f := subghz.SubGHzFrontendByIndex((m.SubGHz.frontendIndex() + delta + len(subghz.SubGHzFrontends)) % len(subghz.SubGHzFrontends))
+		m.SubGHz.StopSpec()
+		m.SubGHz.SetFrontend(f)
+		m.Cfg.SubGHzBand = f.SKU
+		_ = config.Save(m.ConfigPath, m.Cfg)
+		return m.setStatus("RF front-end " + f.SKU + " (" + f.Name + ")")
 	case 1:
+		n := len(m.SubGHz.FreqPresets())
+		m.SubGHz.FreqIdx = (m.SubGHz.FreqIdx + delta + n) % n
+	case 2:
 		m.SubGHz.Mod = subghz.CC1101Modulation((int(m.SubGHz.Mod) + delta + 3) % 3)
 	}
+	return nil
+}
+
+func (v SubGHzView) frontendIndex() int {
+	for i, f := range subghz.SubGHzFrontends {
+		if f.SKU == v.Frontend.SKU {
+			return i
+		}
+	}
+	return 0
+}
+
+func (m AppModel) startSubSpec() (AppModel, tea.Cmd) {
+	if m.SubGHz.Probing || m.SubGHz.Listening || m.SubGHz.Recording || m.SubGHz.Playing || m.SubGHz.TXBusy {
+		return m, nil
+	}
+	m.SubGHz.StopSpec()
+	p := m.SubGHz.SpecPresetDef()
+	ctx, cancel := context.WithCancel(context.Background())
+	ch := make(chan subSpecUpdate, 4)
+	m.SubGHz.SpecCancel = cancel
+	m.SubGHz.SpecCh = ch
+	m.SubGHz.SpecActive = true
+	m.SubGHz.SpecErr = ""
+	m.SubGHz.SpecPts = nil
+	m.SubGHz.SpecCursor = 0
+	m.SubGHz.SpecCycle = 0
+	seq := m.SubGHz.SpecSeq
+	return m, tea.Batch(
+		m.setStatus(fmt.Sprintf("Auto-sweeping %.0f-%.0f MHz...", p.StartMHz, p.EndMHz)),
+		runSubSpecCmd(ctx, seq, m.SubGHz.newBus(), p, m.SubGHz.Mod, ch),
+		waitSubSpecCmd(seq, ch),
+	)
 }
 
 func (m AppModel) startSubProbe() (AppModel, tea.Cmd) {
@@ -448,6 +598,11 @@ func (m AppModel) subHints() []Hint {
 			return []Hint{{Key: "⏎", Desc: "stop+save"}, {Key: "Esc", Desc: "cancel"}}
 		}
 		return []Hint{{Key: "⏎", Desc: "record"}, {Key: "Esc", Desc: "tabs"}}
+	case SubTabSpec:
+		if m.SubGHz.SpecActive {
+			return []Hint{{Key: "Space", Desc: "pause"}, {Key: "p", Desc: "preset"}, {Key: "c", Desc: "contrast"}, {Key: "←→", Desc: "cursor"}}
+		}
+		return []Hint{{Key: "Space", Desc: "sweep"}, {Key: "p", Desc: "preset"}, {Key: "c", Desc: "contrast"}, {Key: "←→", Desc: "cursor"}}
 	case SubTabSaved:
 		if m.SubGHz.SavedDetail {
 			return []Hint{{Key: "⏎", Desc: "play"}, {Key: "x", Desc: "delete"}, {Key: "Esc", Desc: "back"}}

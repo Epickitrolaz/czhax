@@ -22,6 +22,7 @@ import (
 	"github.com/czhax/czhax/internal/localscan"
 	"github.com/czhax/czhax/internal/power"
 	"github.com/czhax/czhax/internal/sdr"
+	"github.com/czhax/czhax/internal/subghz"
 	"github.com/czhax/czhax/internal/sysinfo"
 	"github.com/czhax/czhax/internal/theme"
 	"github.com/czhax/czhax/internal/updater"
@@ -379,6 +380,7 @@ func NewAppModel(cfg config.Config, cfgPath, version string) AppModel {
 		Files:         NewFilesView(root),
 		WorkDir:       root,
 	}
+	m.SubGHz.SetFrontend(subghz.SubGHzFrontendBySKU(cfg.SubGHzBand))
 	m.BluetoothScan.WorkDir = root
 	m.BluetoothEmu.WorkDir = root
 	m.WifiEvil.BaseDir = root
@@ -1958,8 +1960,10 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		switch {
 		case m.isUp(k):
 			m.ActiveView = ViewID((int(m.ActiveView) - 1 + int(viewCount)) % int(viewCount))
+			m.stopSpectrumIfAway()
 		case m.isDown(k):
 			m.ActiveView = ViewID((int(m.ActiveView) + 1) % int(viewCount))
+			m.stopSpectrumIfAway()
 		case m.isLeft(k):
 			m.cycleTab(-1)
 		case m.isRight(k):
@@ -2015,15 +2019,28 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				}
 				return m, nil
 			} else if m.ActiveView == ViewSubGHz {
+				// Refresh the saved list before probing; otherwise the first
+				// Enter on Saved only starts the CC1101 probe and leaves the
+				// list looking empty until a second Enter.
+				if SubGHzTab(m.ActiveTabs[ViewSubGHz]) == SubTabSaved {
+					m.SubGHz.RefreshFiles()
+				}
 				if !m.SubGHz.AnyActive() && !m.SubGHz.Probing && !m.SubGHz.ProbeOK && m.SubGHz.ProbeErr == "" {
 					m.SubGHz.Probing = true
 					return m, probeSubCmd(m.SubGHz.newBus())
 				}
-				if SubGHzTab(m.ActiveTabs[ViewSubGHz]) == SubTabSaved {
-					m.SubGHz.RefreshFiles()
+				if SubGHzTab(m.ActiveTabs[ViewSubGHz]) == SubTabSpec && m.SubGHz.ProbeOK && !m.SubGHz.SpecActive {
+					return m.startSubSpec()
 				}
 				return m, nil
 			} else if m.ActiveView == View24GHz {
+				m.G24GHz.ScanAuto = true
+				if G24Tab(m.ActiveTabs[View24GHz]) == G24TabScan {
+					if !m.G24GHz.Scanning && !m.G24GHz.Probing {
+						return m.startG24Scan()
+					}
+					return m, nil
+				}
 				if !m.G24GHz.AnyActive() && !m.G24GHz.Probing && !m.G24GHz.ProbeOK && m.G24GHz.ProbeErr == "" {
 					m.G24GHz.Probing = true
 					return m, probeG24Cmd(m.G24GHz.newBus())
@@ -2057,20 +2074,6 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.SDR.Tab = SDRTab(m.ActiveTabs[ViewSDR])
 			if !m.SDR.AnyActive() && !m.SDR.Probing {
 				return m, probeSDRCmd(true)
-			}
-			return m, nil
-		}
-		if m.ActiveView == ViewSubGHz {
-			if !m.SubGHz.AnyActive() && !m.SubGHz.Probing && !m.SubGHz.ProbeOK && m.SubGHz.ProbeErr == "" {
-				m.SubGHz.Probing = true
-				return m, probeSubCmd(m.SubGHz.newBus())
-			}
-			return m, nil
-		}
-		if m.ActiveView == View24GHz {
-			if !m.G24GHz.AnyActive() && !m.G24GHz.Probing && !m.G24GHz.ProbeOK && m.G24GHz.ProbeErr == "" {
-				m.G24GHz.Probing = true
-				return m, probeG24Cmd(m.G24GHz.newBus())
 			}
 			return m, nil
 		}
@@ -3442,6 +3445,21 @@ func (m *AppModel) cycleTab(delta int) {
 	if m.ActiveView == ViewSDR {
 		m.SDR.Tab = SDRTab(m.ActiveTabs[ViewSDR])
 	}
+	m.stopSpectrumIfAway()
+}
+
+// stopSpectrumIfAway cancels the Sub-GHz streaming sweep when the user moves to
+// another view or tab, so the auto-repeating sweep does not hold the shared
+// Hydra RF bus while 2.4 GHz/SDR work starts.
+func (m *AppModel) stopSpectrumIfAway() {
+	if m.SubGHz.SpecActive &&
+		(m.ActiveView != ViewSubGHz || SubGHzTab(m.ActiveTabs[ViewSubGHz]) != SubTabSpec) {
+		m.SubGHz.StopSpec()
+	}
+	if m.G24GHz.Scanning &&
+		(m.ActiveView != View24GHz || G24Tab(m.ActiveTabs[View24GHz]) != G24TabScan) {
+		m.G24GHz.StopScan()
+	}
 }
 
 func (m AppModel) isUp(k string) bool {
@@ -3538,8 +3556,8 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 			bdr = lipgloss.ASCIIBorder()
 		}
 		frame := lipgloss.NewStyle().Border(bdr).BorderForeground(pal.Accent).Render(screen)
-		label := lipgloss.NewStyle().Foreground(pal.Muted).Render(fmt.Sprintf("M5Stack Cardputer Zero · %dx%d (320x170 ST7789)", w, h))
-		fnLegend := lipgloss.NewStyle().Foreground(pal.Muted).Render("↑↓ view · ←→ tab · ⏎ enter · Esc tabs · r refresh · ? help")
+		label := styleMuted(pal).Render(fmt.Sprintf("M5Stack Cardputer Zero · %dx%d (320x170 ST7789)", w, h))
+		fnLegend := styleMuted(pal).Render("↑↓ view · ←→ tab · ⏎ enter · Esc tabs · r refresh · ? help")
 		composed := lipgloss.JoinVertical(lipgloss.Center, label, frame, fnLegend)
 		return lipgloss.Place(m.TermW, m.TermH, lipgloss.Center, lipgloss.Center, composed), overflow
 	}

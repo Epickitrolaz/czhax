@@ -428,7 +428,7 @@ func TestAllViewsAndSizes(t *testing.T) {
 			t.Fatalf("expected FocusContent on SubGHz enter")
 		}
 		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/SubGHz/Read")
-		for _, label := range []string{"Raw", "Saved", "Freq"} {
+		for _, label := range []string{"Raw", "Saved", "Spec", "Freq"} {
 			m = sendKey(m, "right")
 			if m.Focus != FocusContent {
 				t.Fatalf("expected FocusContent while cycling SubGHz tabs")
@@ -450,13 +450,14 @@ func TestAllViewsAndSizes(t *testing.T) {
 			t.Fatalf("expected FocusContent on 2.4GHz enter")
 		}
 		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/2.4GHz/Scan")
-		for _, label := range []string{"Jam", "Sniff", "Mouse"} {
-			m = sendKey(m, "right")
-			assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/2.4GHz/"+label)
-		}
+		m.G24GHz.StopScan()
 		m = sendKey(m, "esc")
 		if m.Focus != FocusTabs {
 			t.Fatalf("expected FocusTabs on esc from 2.4GHz")
+		}
+		for _, label := range []string{"Jam", "Sniff", "Mouse"} {
+			m = sendKey(m, "right")
+			assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/2.4GHz/"+label)
 		}
 
 		m = sendKey(m, "down")
@@ -802,6 +803,13 @@ func TestRadioViewsStatesFit(t *testing.T) {
 		m.SubGHz.Files = []subghz.SubFile{{Path: m.SubGHz.LastSaved, Frequency: 433920000, Preset: subghz.SubPresetOOK650, Raw: m.SubGHz.LastRaw}}
 		m.SubGHz.SavedDetail = true
 		m.SubGHz.TXConfirm = true
+		m.SubGHz.SpecPts = []subghz.CC1101SweepPoint{
+			{FreqMHz: 300, RSSIdBm: -104},
+			{FreqMHz: 315, RSSIdBm: -88},
+			{FreqMHz: 433.92, RSSIdBm: -42},
+			{FreqMHz: 868.35, RSSIdBm: -93},
+			{FreqMHz: 915, RSSIdBm: -101},
+		}
 		for tab := SubTabRead; tab <= SubTabFreq; tab++ {
 			m.ActiveTabs[ViewSubGHz] = int(tab)
 			m.ActiveView = ViewSubGHz
@@ -823,5 +831,98 @@ func TestRadioViewsStatesFit(t *testing.T) {
 			m.ActiveTabs[View24GHz] = int(tab)
 			assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/2.4GHzState")
 		}
+	}
+}
+
+func TestSpectrumDefaultsAndMessages(t *testing.T) {
+	cfg := config.Default()
+	m := NewAppModel(cfg, filepath.Join(t.TempDir(), "config.json"), "v0.6.1")
+	if got := subghz.NRF24BandPresetByIndex(m.G24GHz.ScanPreset); got.Name != "Full" {
+		t.Fatalf("default 2.4G scan preset = %q, want Full", got.Name)
+	}
+	if got := subghz.NRF24JamPresetByIndex(m.G24GHz.JamPreset); got.Name != "HID" {
+		t.Fatalf("default jam preset = %q, want HID", got.Name)
+	}
+
+	bars := renderSpectrumBars([]int{0, 25, 50, 75, 100}, 10, 4, 2, false, theme.HighContrast)
+	if len(bars) != 4 {
+		t.Fatalf("bars rows = %d, want 4", len(bars))
+	}
+	for i, row := range bars {
+		if got := lipgloss.Width(row); got != 10 {
+			t.Fatalf("bar row %d width = %d, want 10", i, got)
+		}
+	}
+
+	// Entering the 2.4G Scan tab starts the streaming full-range sweep.
+	m.ActiveView = View24GHz
+	m.ActiveTabs[View24GHz] = int(G24TabScan)
+	started, cmd := m.startG24Scan()
+	m = started
+	if !m.G24GHz.Scanning || cmd == nil {
+		t.Fatalf("expected auto scan on Scan tab, scanning=%v cmd=%v", m.G24GHz.Scanning, cmd)
+	}
+	nextModel, _ := m.Update(g24ScanUpdateMsg{seq: m.G24GHz.ScanSeq, u: g24ScanUpdate{hits: []int{0, 50, 100}}})
+	m = nextModel.(AppModel)
+	if len(m.G24GHz.ScanHits) != 3 || m.G24GHz.ScanHits[1] != 50 {
+		t.Fatalf("scan hits = %v", m.G24GHz.ScanHits)
+	}
+	m.G24GHz.StopScan()
+
+	// A completed Sub-GHz sweep fills the spectrum and clears the running flag.
+	m.SubGHz.SpecActive = true
+	m.SubGHz.SpecSeq = 3
+	nextModel, _ = m.Update(subSpecUpdateMsg{seq: 3, u: subSpecUpdate{cycle: 1, pts: []subghz.CC1101SweepPoint{
+		{FreqMHz: 433.92, RSSIdBm: -55},
+		{FreqMHz: 868.35, RSSIdBm: -88},
+	}}})
+	m = nextModel.(AppModel)
+	if !m.SubGHz.SpecActive || len(m.SubGHz.SpecPts) != 2 || m.SubGHz.SpecCycle != 1 {
+		t.Fatalf("spec points = %d active=%v cycle=%d", len(m.SubGHz.SpecPts), m.SubGHz.SpecActive, m.SubGHz.SpecCycle)
+	}
+	nextModel, _ = m.Update(subSpecDoneMsg{seq: 3})
+	m = nextModel.(AppModel)
+	if m.SubGHz.SpecActive {
+		t.Fatal("expected sweep to stop after done message")
+	}
+}
+
+func TestDesignLanguagePrimitives(t *testing.T) {
+	pal := theme.HighContrast
+	h := PaneHeader("2.4G WiFi 2412-2484 MHz", RenderBadge(BadgeReady, pal), 45, pal)
+	if lipgloss.Width(h) != 45 {
+		t.Fatalf("header width = %d, want 45", lipgloss.Width(h))
+	}
+	if !strings.Contains(h, "RDY") {
+		t.Fatalf("header missing badge: %q", h)
+	}
+	row := SelectableRow(" saved.sub 433.92", true, true, 40, pal)
+	if lipgloss.Width(row) != 40 || !strings.Contains(row, "saved.sub") {
+		t.Fatalf("selection row width=%d %q", lipgloss.Width(row), row)
+	}
+	if styleSelected(pal).GetBackground() != pal.SelectBg || styleSelected(pal).GetForeground() != pal.SelectFg {
+		t.Fatal("focused selection must use the SelectBg/SelectFg roles")
+	}
+	if styleAccent(pal).GetForeground() != pal.Accent {
+		t.Fatal("accent style must use the Accent role")
+	}
+}
+
+func TestSubGHzSpecAutoStartAndStopOnLeave(t *testing.T) {
+	cfg := config.Default()
+	m := NewAppModel(cfg, filepath.Join(t.TempDir(), "config.json"), "v0.6.1")
+	m.ActiveView = ViewSubGHz
+	m.ActiveTabs[ViewSubGHz] = int(SubTabSpec)
+	m.SubGHz.ProbeOK = true
+	m.Focus = FocusTabs
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(AppModel)
+	if m.Focus != FocusContent || !m.SubGHz.SpecActive || cmd == nil {
+		t.Fatalf("expected auto sweep on Spec enter, focus=%v active=%v cmd=%v", m.Focus, m.SubGHz.SpecActive, cmd)
+	}
+	m.ActiveView = View24GHz
+	m.stopSpectrumIfAway()
+	if m.SubGHz.SpecActive {
+		t.Fatal("expected sweep to stop when leaving SubGHz")
 	}
 }

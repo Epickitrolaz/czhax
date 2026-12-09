@@ -823,13 +823,13 @@ func (v WifiScanView) RenderLines(w, h int, pal theme.Palette, focused bool) []s
 }
 
 func (v WifiScanView) renderList(w, h int, pal theme.Palette, focused bool) []string {
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	sec := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	danger := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
+	accent := styleAccent(pal)
+	sec := styleSecondaryBold(pal)
+	ok := styleSuccessBold(pal)
+	warn := styleWarningBold(pal)
+	danger := styleDangerBold(pal)
+	muted := styleMuted(pal)
+	sel := styleSelected(pal)
 
 	ifaces := v.AvailableIfaces()
 	ifaceName := v.EffectiveScanIface()
@@ -977,13 +977,13 @@ func (v WifiScanView) renderActions(w, h int, pal theme.Palette, focused bool) [
 		return v.renderList(w, h, pal, focused)
 	}
 
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	okStyle := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	danger := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
+	accent := styleAccent(pal)
+	okStyle := styleSuccessBold(pal)
+	warn := styleWarningBold(pal)
+	danger := styleDangerBold(pal)
+	muted := styleMuted(pal)
+	txt := styleText(pal)
+	sel := styleSelected(pal)
 
 	rightPlain := fmt.Sprintf("%d%% %s", net.Signal, compactSec(net.ShortSecurity(), w))
 	titleW := max(6, w-len([]rune(rightPlain))-3)
@@ -1063,12 +1063,12 @@ func (v WifiScanView) renderActions(w, h int, pal theme.Palette, focused bool) [
 }
 
 func (v WifiScanView) buildDetailRows(w int, pal theme.Palette, net wifi.Network) []string {
-	sec := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	danger := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
+	sec := styleSecondaryBold(pal)
+	ok := styleSuccessBold(pal)
+	warn := styleWarningBold(pal)
+	danger := styleDangerBold(pal)
+	muted := styleMuted(pal)
+	txt := styleText(pal)
 
 	valW := max(6, w-8)
 
@@ -1141,11 +1141,11 @@ func (v WifiScanView) renderDetail(w, h int, pal theme.Palette, focused bool) []
 		return v.renderList(w, h, pal, focused)
 	}
 
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	sec := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary)
-	okStyle := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	danger := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
+	accent := styleAccent(pal)
+	sec := styleSecondaryBold(pal)
+	okStyle := styleSuccessBold(pal)
+	danger := styleDangerBold(pal)
+	muted := styleMuted(pal)
 
 	action := sec.Render("[⏎]") + okStyle.Render("Conn")
 	actionW := lipgloss.Width(action)
@@ -1189,14 +1189,14 @@ func (v WifiScanView) renderDetail(w, h int, pal theme.Palette, focused bool) []
 
 func (v WifiScanView) renderPickIface(w, h int, pal theme.Palette, focused bool) []string {
 	net, _ := v.SelectedNetwork()
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	sec := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	danger := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
+	accent := styleAccent(pal)
+	sec := styleSecondaryBold(pal)
+	ok := styleSuccessBold(pal)
+	warn := styleWarningBold(pal)
+	danger := styleDangerBold(pal)
+	muted := styleMuted(pal)
+	txt := styleText(pal)
+	sel := styleSelected(pal)
 
 	lines := []string{
 		" " + accent.Render(v.Marquee.Truncate("Connect: "+net.DisplaySSID(), max(6, w-2))),
@@ -1277,12 +1277,12 @@ func (v WifiScanView) renderPickIface(w, h int, pal theme.Palette, focused bool)
 }
 
 func (v WifiScanView) renderSSIDInput(w, h int, pal theme.Palette) []string {
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	sec := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	danger := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
+	accent := styleAccent(pal)
+	sec := styleSecondaryBold(pal)
+	warn := styleWarningBold(pal)
+	danger := styleDangerBold(pal)
+	muted := styleMuted(pal)
+	txt := styleText(pal)
 
 	net, _ := v.SelectedNetwork()
 	lines := []string{
@@ -1313,12 +1313,12 @@ func (v WifiScanView) renderSSIDInput(w, h int, pal theme.Palette) []string {
 
 func (v WifiScanView) renderPasswordInput(w, h int, pal theme.Palette) []string {
 	net, _ := v.SelectedNetwork()
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	sec := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	danger := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
+	accent := styleAccent(pal)
+	sec := styleSecondaryBold(pal)
+	warn := styleWarningBold(pal)
+	danger := styleDangerBold(pal)
+	muted := styleMuted(pal)
+	txt := styleText(pal)
 
 	ssid := net.SSID
 	if strings.TrimSpace(ssid) == "" {
@@ -1363,13 +1363,13 @@ func (v WifiScanView) renderPasswordInput(w, h int, pal theme.Palette) []string 
 }
 
 func (v WifiScanView) renderPentest(w, h int, pal theme.Palette) []string {
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	sec := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	danger := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
+	accent := styleAccent(pal)
+	sec := styleSecondaryBold(pal)
+	ok := styleSuccessBold(pal)
+	warn := styleWarningBold(pal)
+	danger := styleDangerBold(pal)
+	muted := styleMuted(pal)
+	txt := styleText(pal)
 
 	net, _ := v.SelectedNetwork()
 	res := v.PentestResult

@@ -644,13 +644,13 @@ func (v FilesView) RenderLines(w, h int, pal theme.Palette, focused bool) []stri
 }
 
 func (v FilesView) renderList(w, h int, pal theme.Palette, focused bool) []string {
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	sec := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	danger := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
+	accent := styleAccent(pal)
+	sec := styleSecondaryBold(pal)
+	ok := styleSuccessBold(pal)
+	danger := styleDangerBold(pal)
+	muted := styleMuted(pal)
+	txt := styleText(pal)
+	sel := styleSelected(pal)
 
 	where := v.Rel
 	if where == "" {
@@ -731,11 +731,11 @@ func (v FilesView) renderList(w, h int, pal theme.Palette, focused bool) []strin
 }
 
 func (v FilesView) renderText(w, h int, pal theme.Palette) []string {
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	sec := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	cur := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
+	accent := styleAccent(pal)
+	sec := styleSecondaryBold(pal)
+	muted := styleMuted(pal)
+	txt := styleText(pal)
+	cur := styleAccent(pal)
 
 	name := v.TextName
 	if v.TextDirty {
@@ -791,9 +791,9 @@ func (v FilesView) renderText(w, h int, pal theme.Palette) []string {
 }
 
 func (v FilesView) renderImage(w, h int, pal theme.Palette) []string {
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
-	danger := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
+	accent := styleAccent(pal)
+	muted := styleMuted(pal)
+	danger := styleDangerBold(pal)
 
 	lines := []string{" " + accent.Render(v.Marquee.Truncate("Image · "+v.ImageName, max(6, w-2)))}
 	if h <= 1 {
@@ -863,9 +863,9 @@ func (v FilesView) renderImageSixel(w, bodyH int) []string {
 }
 
 func (v FilesView) renderDelete(w, h int, pal theme.Palette) []string {
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
+	accent := styleAccent(pal)
+	warn := styleWarningBold(pal)
+	muted := styleMuted(pal)
 	lines := []string{
 		" " + accent.Render("Delete?"),
 		" " + warn.Render(v.Marquee.Truncate(v.DeleteEntry.Name, max(6, w-2))),
@@ -875,9 +875,9 @@ func (v FilesView) renderDelete(w, h int, pal theme.Palette) []string {
 }
 
 func (v FilesView) renderInput(w, h int, pal theme.Palette) []string {
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
+	accent := styleAccent(pal)
+	muted := styleMuted(pal)
+	txt := styleText(pal)
 	lines := []string{
 		" " + accent.Render(v.Marquee.Truncate(v.InputPrompt, max(6, w-2))),
 	}
@@ -893,11 +893,11 @@ func (v FilesView) renderInput(w, h int, pal theme.Palette) []string {
 }
 
 func (v FilesView) renderRecord(w, h int, pal theme.Palette) []string {
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	sec := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
+	accent := styleAccent(pal)
+	sec := styleSecondaryBold(pal)
+	warn := styleWarningBold(pal)
+	muted := styleMuted(pal)
+	txt := styleText(pal)
 	lines := []string{" " + accent.Render("Record microphone")}
 	lines = append(lines, " "+sec.Render("File  ")+txt.Render(v.Marquee.Truncate(filepath.Base(v.RecordPath), max(6, w-8))))
 	lines = append(lines, " "+warn.Render(fmt.Sprintf("● %ds", int(v.RecordElapsed.Seconds()))))
@@ -915,13 +915,13 @@ func (v FilesView) renderPlay(w, h int, pal theme.Palette, focused bool) []strin
 	// Base layer: the file list stays visible behind the popup.
 	base := v.renderList(w, h, pal, false)
 
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent).Background(pal.HeaderBg)
-	sec := lipgloss.NewStyle().Foreground(pal.Secondary).Background(pal.HeaderBg)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success).Background(pal.HeaderBg)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning).Background(pal.HeaderBg)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted).Background(pal.HeaderBg)
-	txt := lipgloss.NewStyle().Bold(true).Foreground(pal.Text).Background(pal.HeaderBg)
-	keySty := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary).Background(pal.HeaderBg)
+	accent := styleAccent(pal).Background(pal.HeaderBg)
+	sec := styleSecondary(pal).Background(pal.HeaderBg)
+	ok := styleSuccessBold(pal).Background(pal.HeaderBg)
+	warn := styleWarningBold(pal).Background(pal.HeaderBg)
+	muted := styleMuted(pal).Background(pal.HeaderBg)
+	txt := styleTextBold(pal).Background(pal.HeaderBg)
+	keySty := styleSecondaryBold(pal).Background(pal.HeaderBg)
 
 	boxW := min(max(24, w-6), 34)
 	if boxW > w-2 {

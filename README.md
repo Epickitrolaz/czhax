@@ -89,12 +89,14 @@ Sidebar order: **Status, WiFi, Local, BT, IR, SubGHz, 2.4GHz, SDR, Files, System
 - `Read`: press Enter to listen, live RSSI + edge counter, auto-captures a burst above the noise floor, shows pulse count / duration / OOK estimate. `Enter` replays, `s` saves.
 - `Raw`: continuous capture to Flipper-format `.sub` files in `~/czhax/subghz/`.
 - `Saved`: browse `.sub` files, inspect details, play raw signals, delete. Key files are view-only.
-- `Freq`: Flipper frequency list (300–925 MHz), OOK/2-FSK/GFSK, preset shown; TX is locked to **−30 dBm (PATABLE 0x03)** and gated by an antenna/interference confirmation.
+- `Spec`: full-height Sub-GHz spectrum with a **full 300–928 MHz** sweep (`Space`), plus 315/433/868/915 and CC1101 band presets (`p`), cursor and peak readout.
+- `Freq`: **RF front-end setting** — `424` (433 MHz), `824` (868 MHz) or `924` (915 MHz), default **424**. The choice is saved in `~/.config/czhax/config.json` and limits the manual frequency list and every spectrum sweep to that SKU's band. Also shows the Flipper frequency preset, OOK/2-FSK/GFSK and the TX power; TX is locked to **−30 dBm (PATABLE 0x03)** and gated by an antenna/interference confirmation.
 - Capture uses the CC1101 GDO0 edge stream; replay quantises raw timings onto an OOK bit clock through the TX FIFO.
+- **The Hydra RF Sub-GHz front-end is per-SKU**: 424 = 433 MHz, 824 = 868 MHz, 924 = 915 MHz. The matching network/antenna is not software-switchable, so a 424 cannot receive 868/915 (and the full 300–928 sweep shows the matching response, not a calibrated spectrum). Use the preset matching the silkscreen.
 
 ### 2.4GHz — Bruce-style (nRF24)
-- `Scan`: RPD channel spectrum (`0–83` ISM or `0–125`), cursor, auto-repeat.
-- `Jam`: constant-wave carrier or no-ACK packet flood, channel select, live frame counter; always **PA_MIN (−18 dBm)** and confirmation-gated.
+- `Scan`: full-height RPD spectrum covering the **entire 0–125 band by default**, auto-sweeping on entry with peak hold/decay. Presets for WiFi (1–14, 1–11), BLE, Zigbee, HID, ISM and Full (`p`). RPD is a 1-bit “stronger than −64 dBm” flag, not an RSSI, so averaging/hold is what makes occupied channels readable.
+- `Jam`: presets for **HID/mice-keyboards, WiFi, Bluetooth/BLE, Zigbee and Full**, each with carrier sweep, packet flood or single-carrier mode (`p`/`m`); always **PA_MIN (−18 dBm)** and confirmation-gated.
 - `Sniff`: 2-byte-address promiscuous RX, dynamic payload length, CRC off; live packet list + JSONL log in `~/czhax/captures`.
 - `Mouse`: MouseJack-style flow — `f` sweeps 2-byte address prefixes and reconstructs full 5-byte addresses, `c` captures HID frames, `↑↓` selects, `Enter` replays at PA_MIN (confirmation-gated). HID mouse/keyboard reports are decoded inline.
 
@@ -132,6 +134,6 @@ make build-all   # arm64, armv7, amd64 + SHA256
 - [OneShot-Extended](https://github.com/chkndrp/OneShot-Extended) is bundled as a pinned GPL-2.0 snapshot under `internal/oneshot/upstream` and run with `python3`; CZHax does not modify it.
 - Bluetooth uses native Carwhisperer sockets plus BlueZ `l2ping`/`btmgmt`/`gatttool`. WhisperPair is implemented in CZHax; no extra toolkit is downloaded.
 
-See [AGENTS.md](AGENTS.md) for the tab/view conventions.
+See [DESIGN.md](DESIGN.md) for the design language and [AGENTS.md](AGENTS.md) for the tab/view conventions.
 
 Created in [T3 Code](https://t3.codes).

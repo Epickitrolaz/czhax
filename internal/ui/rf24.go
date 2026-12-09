@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
 	"github.com/czhax/czhax/internal/subghz"
 	"github.com/czhax/czhax/internal/theme"
 )
@@ -30,12 +29,17 @@ type G24View struct {
 	// Scan
 	Scanning   bool
 	ScanAuto   bool
-	ScanFull   bool
+	ScanPreset int
 	ScanHits   []int
 	ScanCursor int
+	ScanSeq    int
+	ScanCancel context.CancelFunc
+	ScanCh     chan g24ScanUpdate
+	ScanErr    string
 
 	// Jam
-	JamMode    int // 0 carrier, 1 flood
+	JamPreset  int
+	JamMode    int // subghz.JamCarrier, JamFlood or JamSweep
 	JamActive  bool
 	JamSeq     int
 	JamCxl     context.CancelFunc
@@ -72,6 +76,11 @@ type G24View struct {
 	MouseConfirm   bool
 }
 
+type g24ScanUpdate struct {
+	hits []int
+	err  error
+}
+
 type g24JamUpdate struct {
 	sent int
 	err  error
@@ -98,6 +107,10 @@ func NewG24View(logDir string) G24View {
 		Cfg:         subghz.DefaultNRF24Config(),
 		SniffPrefix: 0x00AA,
 		MouseSel:    -1,
+		ScanPreset:  0,
+		ScanAuto:    true,
+		JamPreset:   0,
+		JamMode:     subghz.JamFlood,
 	}
 }
 
@@ -108,11 +121,42 @@ func (v *G24View) newBus() subghz.Bus {
 	return subghz.NewLinuxBus()
 }
 
+func (v G24View) ScanRange() (int, int) {
+	p := subghz.NRF24BandPresetByIndex(v.ScanPreset)
+	return p.StartCh, p.EndCh
+}
+
+func (v G24View) JamPresetDef() subghz.NRF24JamPreset {
+	return subghz.NRF24JamPresetByIndex(v.JamPreset)
+}
+
+func (v G24View) JamRange() (int, int) {
+	p := v.JamPresetDef()
+	if p.Name == "Custom" {
+		ch := clampInt(v.Cfg.Channel, 0, 125)
+		return ch, ch
+	}
+	return p.StartCh, p.EndCh
+}
+
+// StopScan cancels the streaming RPD scan. The next start gets a fresh seq so
+// late results from the old pass are ignored.
+func (v *G24View) StopScan() {
+	if v.ScanCancel != nil {
+		v.ScanCancel()
+		v.ScanCancel = nil
+	}
+	v.Scanning = false
+	v.ScanCh = nil
+	v.ScanSeq++
+}
+
 func (v *G24View) AnyActive() bool {
 	return v.Scanning || v.JamActive || v.SniffActive || v.MouseFind || v.MouseCapturing
 }
 
 func (v *G24View) StopAll() {
+	v.StopScan()
 	if v.JamCxl != nil {
 		v.JamCxl()
 		v.JamCxl = nil
@@ -162,32 +206,30 @@ func (v G24View) RenderLines(w, h int, pal theme.Palette, tab G24Tab, focused bo
 
 func (v G24View) badge(running bool, pal theme.Palette) string {
 	if running {
-		return lipgloss.NewStyle().Bold(true).Foreground(pal.Warning).Render("RUN")
+		return RenderBadge(BadgeRun, pal)
 	}
 	if v.ProbeOK {
-		return lipgloss.NewStyle().Bold(true).Foreground(pal.Success).Render("RDY")
+		return RenderBadge(BadgeReady, pal)
 	}
 	if v.ProbeErr != "" {
-		return lipgloss.NewStyle().Bold(true).Foreground(pal.Danger).Render("ERR")
+		return RenderBadge(BadgeErr, pal)
 	}
-	return lipgloss.NewStyle().Foreground(pal.Muted).Render("IDLE")
+	return RenderBadge(BadgeIdle, pal)
 }
 
 func (v G24View) renderScan(w, h int, pal theme.Palette, focused bool) []string {
-	lbl := lipgloss.NewStyle().Foreground(pal.Secondary)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	mut := lipgloss.NewStyle().Foreground(pal.Muted)
-	ok := lipgloss.NewStyle().Foreground(pal.Success)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	errSt := lipgloss.NewStyle().Foreground(pal.Danger)
+	lbl := styleSecondary(pal)
+	txt := styleText(pal)
+	mut := styleMuted(pal)
+	ok := styleSuccess(pal)
+	warn := styleWarningBold(pal)
+	errSt := styleDanger(pal)
 
-	span := "ISM 0-83"
-	if v.ScanFull {
-		span = "ALL 0-125"
-	}
-	lines := []string{subHeader("2.4G Spectrum "+span, v.badge(v.Scanning, pal), w, pal)}
-	if v.Scanning {
-		lines = append(lines, warn.Render("Sweeping RPD across channels..."))
+	preset := subghz.NRF24BandPresetByIndex(v.ScanPreset)
+	start, end := v.ScanRange()
+	lines := []string{subHeader(fmt.Sprintf("2.4G %s %s", preset.Name, preset.Note), v.badge(v.Scanning, pal), w, pal)}
+	if v.Scanning && len(v.ScanHits) == 0 {
+		lines = append(lines, warn.Render("Sweeping RPD across "+fmt.Sprintf("ch%d-%d", start, end)+"..."))
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 	if v.ProbeErr != "" && len(v.ScanHits) == 0 {
@@ -196,8 +238,11 @@ func (v G24View) renderScan(w, h int, pal theme.Palette, focused bool) []string 
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 	if len(v.ScanHits) == 0 {
-		lines = append(lines, mut.Render("Space: sweep "+span))
-		lines = append(lines, mut.Render("a: auto repeat  b: band"))
+		lines = append(lines,
+			lbl.Render("Preset ")+txt.Render(fmt.Sprintf("%s  ch%d-%d", preset.Name, start, end)),
+			mut.Render("Space: sweep full range"),
+			mut.Render("b: preset  a: auto repeat"),
+		)
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 	peakCh, peakVal := 0, -1
@@ -208,71 +253,87 @@ func (v G24View) renderScan(w, h int, pal theme.Palette, focused bool) []string 
 		}
 	}
 	cur := clampInt(v.ScanCursor, 0, len(v.ScanHits)-1)
-	bars := renderSparkline(v.ScanHits, max(12, w-2), cur, v.ASCII, pal)
+	peakAbs := start + peakCh
+	curAbs := start + cur
+	rows := clampInt(h-4, 3, 8)
+	bars := renderSpectrumBars(v.ScanHits, max(8, w), rows, cur, v.ASCII, pal)
 	lines = append(lines,
-		lbl.Render("Peak ")+ok.Render(fmt.Sprintf("ch%d %dM %d%%", peakCh, 2400+peakCh, peakVal)),
-		bars,
-		lbl.Render("Curs ")+txt.Render(fmt.Sprintf("ch%d %dMHz %d%%", cur, 2400+cur, v.ScanHits[cur])),
-		mut.Render("←→ cur  b band  a auto  Space scan"),
+		lbl.Render("Peak ")+ok.Render(fmt.Sprintf("ch%d %dM %d%%", peakAbs, 2400+peakAbs, peakVal)),
+	)
+	lines = append(lines, bars...)
+	lines = append(lines,
+		lbl.Render("Curs ")+txt.Render(fmt.Sprintf("ch%d %dMHz %d%%", curAbs, 2400+curAbs, v.ScanHits[cur])),
+		mut.Render("←→ cur  p preset  a auto  Space scan"),
 	)
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
 func (v G24View) renderJam(w, h int, pal theme.Palette, focused bool) []string {
-	lbl := lipgloss.NewStyle().Foreground(pal.Secondary)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	mut := lipgloss.NewStyle().Foreground(pal.Muted)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	ok := lipgloss.NewStyle().Foreground(pal.Success)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
-	errSt := lipgloss.NewStyle().Foreground(pal.Danger)
+	lbl := styleSecondary(pal)
+	txt := styleText(pal)
+	mut := styleMuted(pal)
+	warn := styleWarningBold(pal)
+	ok := styleSuccess(pal)
+	sel := styleSelected(pal)
+	errSt := styleDanger(pal)
 
-	mode := "Carrier (CW)"
-	if v.JamMode == 1 {
-		mode = "Packet flood"
+	preset := v.JamPresetDef()
+	start, end := v.JamRange()
+	mode := subghz.JamModeName(v.JamMode)
+	rangeTxt := fmt.Sprintf("ch%d-%d  %d-%d MHz", start, end, 2400+start, 2400+end)
+	if start == end || v.JamMode == subghz.JamCarrier {
+		rangeTxt = fmt.Sprintf("ch%d  %d MHz", start, 2400+start)
 	}
 	if v.JamConfirm {
 		lines := []string{
-			subHeader("2.4G Jam", warn.Render("CONFIRM"), w, pal),
+			subHeader("2.4G Jam "+preset.Name, warn.Render("CONFIRM"), w, pal),
 			warn.Render(Truncate("! Transmit at -18 dBm (PA_MIN)", w)),
-			txt.Render(fmt.Sprintf("ch%d (%d MHz)  %s", v.Cfg.Channel, 2400+v.Cfg.Channel, mode)),
-			mut.Render("Only interfere with networks you own"),
+			txt.Render(Truncate(rangeTxt+"  "+mode, w)),
+			mut.Render(Truncate(preset.Note+" — only your own devices", w)),
 			sel.Render(FitLine(" [y/Enter] Start   [n/Esc] Cancel", w)),
 		}
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
-	lines := []string{subHeader("2.4G Jam", v.badge(v.JamActive, pal), w, pal)}
+	lines := []string{subHeader("2.4G Jam "+preset.Name, v.badge(v.JamActive, pal), w, pal)}
 	if v.JamActive {
+		statLabel := "Frames"
+		if v.JamMode == subghz.JamSweep {
+			statLabel = "Hops"
+		}
 		lines = append(lines,
 			warn.Render(Truncate("Jamming "+mode, w)),
-			lbl.Render("Channel ")+txt.Render(fmt.Sprintf("%d (%d MHz)", v.Cfg.Channel, 2400+v.Cfg.Channel)),
-			lbl.Render("Frames  ")+txt.Render(fmt.Sprintf("%d", v.JamSent)),
+			lbl.Render("Range   ")+txt.Render(rangeTxt),
+			lbl.Render(statLabel+" ")+txt.Render(fmt.Sprintf("%d", v.JamSent)),
 			lbl.Render("Elapsed ")+txt.Render(time.Since(v.JamStart).Round(time.Second).String()),
 			mut.Render("Esc to stop"),
 		)
+		if v.JamMode == subghz.JamCarrier {
+			lines[2] = lbl.Render("CW      ") + ok.Render("on")
+		}
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 	if v.JamErr != "" {
 		lines = append(lines, errSt.Render(Truncate(v.JamErr, w)))
 	}
 	lines = append(lines,
+		lbl.Render("Preset  ")+txt.Render(preset.Name+"  "+preset.Note),
+		lbl.Render("Range   ")+txt.Render(rangeTxt),
 		lbl.Render("Mode    ")+txt.Render(mode),
-		lbl.Render("Channel ")+txt.Render(fmt.Sprintf("%d (%d MHz)", v.Cfg.Channel, 2400+v.Cfg.Channel)),
 		lbl.Render("Power   ")+ok.Render("-18 dBm (PA_MIN)"),
 	)
 	if focused {
-		lines = append(lines, sel.Render(FitLine(" [Enter] Start  ←→ ch  m mode", w)))
+		lines = append(lines, sel.Render(FitLine(" [Enter] Start  p preset  m mode", w)))
 	} else {
-		lines = append(lines, mut.Render("Enter start  m mode  ←→ ch"))
+		lines = append(lines, mut.Render("Enter start  p preset  m mode"))
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
 func (v G24View) renderSniff(w, h int, pal theme.Palette, focused bool) []string {
-	lbl := lipgloss.NewStyle().Foreground(pal.Secondary)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	mut := lipgloss.NewStyle().Foreground(pal.Muted)
-	errSt := lipgloss.NewStyle().Foreground(pal.Danger)
+	lbl := styleSecondary(pal)
+	txt := styleText(pal)
+	mut := styleMuted(pal)
+	errSt := styleDanger(pal)
 
 	lines := []string{subHeader(fmt.Sprintf("Sniff ch%d pref %04X", v.Cfg.Channel, v.SniffPrefix), v.badge(v.SniffActive, pal), w, pal)}
 	if v.SniffErr != "" {
@@ -306,13 +367,13 @@ func (v G24View) renderSniff(w, h int, pal theme.Palette, focused bool) []string
 }
 
 func (v G24View) renderMouse(w, h int, pal theme.Palette, focused bool) []string {
-	lbl := lipgloss.NewStyle().Foreground(pal.Secondary)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	mut := lipgloss.NewStyle().Foreground(pal.Muted)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	ok := lipgloss.NewStyle().Foreground(pal.Success)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
-	errSt := lipgloss.NewStyle().Foreground(pal.Danger)
+	lbl := styleSecondary(pal)
+	txt := styleText(pal)
+	mut := styleMuted(pal)
+	warn := styleWarningBold(pal)
+	ok := styleSuccess(pal)
+	sel := styleSelected(pal)
+	errSt := styleDanger(pal)
 
 	if v.MouseConfirm {
 		lines := []string{

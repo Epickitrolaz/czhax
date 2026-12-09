@@ -14,13 +14,18 @@ import (
 )
 
 type g24ProbeDoneMsg struct {
-	rep subghz.ProbeReport
+	nrf subghz.NRF24Info
 	err error
 }
 
+type g24ScanUpdateMsg struct {
+	seq int
+	u   g24ScanUpdate
+}
+
 type g24ScanDoneMsg struct {
-	hits []int
-	err  error
+	seq int
+	err error
 }
 
 type g24JamUpdateMsg struct {
@@ -59,23 +64,38 @@ type g24PlayDoneMsg struct {
 
 func probeG24Cmd(bus subghz.Bus) tea.Cmd {
 	return func() tea.Msg {
-		rep, err := subghz.ProbeAll(bus)
-		return g24ProbeDoneMsg{rep: rep, err: err}
+		nrf, err := subghz.ProbeNRF24Radio(bus)
+		return g24ProbeDoneMsg{nrf: nrf, err: err}
 	}
 }
 
-func scanG24ChannelsCmd(bus subghz.Bus, full bool) tea.Cmd {
+func runG24ScanCmd(ctx context.Context, seq int, bus subghz.Bus, start, end int, repeat bool, ch chan g24ScanUpdate) tea.Cmd {
 	return func() tea.Msg {
-		end := 83
-		if full {
-			end = 125
-		}
-		hits, err := subghz.ScanNRF24Channels(bus, 0, end, 16)
-		return g24ScanDoneMsg{hits: hits, err: err}
+		defer close(ch)
+		err := subghz.RunNRF24Scan(ctx, bus, start, end, 16, 200*time.Millisecond, repeat, func(hits []int) {
+			select {
+			case ch <- g24ScanUpdate{hits: hits}:
+			default:
+			}
+		})
+		return g24ScanDoneMsg{seq: seq, err: err}
 	}
 }
 
-func runG24JamCmd(ctx context.Context, seq int, bus subghz.Bus, cfg subghz.NRF24Config, mode int, ch chan g24JamUpdate) tea.Cmd {
+func waitG24ScanCmd(seq int, ch <-chan g24ScanUpdate) tea.Cmd {
+	if ch == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		u, ok := <-ch
+		if !ok {
+			return nil
+		}
+		return g24ScanUpdateMsg{seq: seq, u: u}
+	}
+}
+
+func runG24JamCmd(ctx context.Context, seq int, bus subghz.Bus, cfg subghz.NRF24Config, mode, startCh, endCh int, ch chan g24JamUpdate) tea.Cmd {
 	return func() tea.Msg {
 		defer close(ch)
 		if err := subghz.OpenBusRetry(bus, 15, 100*time.Millisecond); err != nil {
@@ -87,9 +107,23 @@ func runG24JamCmd(ctx context.Context, seq int, bus subghz.Bus, cfg subghz.NRF24
 			_ = bus.Close()
 		}()
 		cfg.Power = subghz.NRFPowerMin // never exceed the bench-safe setting
+		startCh = clampInt(startCh, 0, 125)
+		endCh = clampInt(endCh, 0, 125)
+		if endCh < startCh {
+			startCh, endCh = endCh, startCh
+		}
 		sent := 0
-		if mode == 0 {
-			if err := subghz.StartNRF24Carrier(bus, cfg.Channel, subghz.NRFPowerMin); err != nil {
+		lastReport := time.Now()
+		report := func() {
+			select {
+			case ch <- g24JamUpdate{sent: sent}:
+			default:
+			}
+		}
+
+		switch mode {
+		case subghz.JamCarrier:
+			if err := subghz.StartNRF24Carrier(bus, startCh, subghz.NRFPowerMin); err != nil {
 				return g24JamDoneMsg{seq: seq, err: err}
 			}
 			for {
@@ -97,33 +131,62 @@ func runG24JamCmd(ctx context.Context, seq int, bus subghz.Bus, cfg subghz.NRF24
 				case <-ctx.Done():
 					return g24JamDoneMsg{seq: seq, err: nil}
 				case <-time.After(500 * time.Millisecond):
-					select {
-					case ch <- g24JamUpdate{sent: sent}:
-					default:
+					report()
+				}
+			}
+
+		case subghz.JamSweep:
+			cur := startCh
+			if err := subghz.StartNRF24Carrier(bus, cur, subghz.NRFPowerMin); err != nil {
+				return g24JamDoneMsg{seq: seq, err: err}
+			}
+			for {
+				select {
+				case <-ctx.Done():
+					return g24JamDoneMsg{seq: seq, err: nil}
+				case <-time.After(20 * time.Millisecond):
+					cur = subghz.NextNRF24Channel(cur, startCh, endCh)
+					if err := subghz.SetNRF24CarrierChannel(bus, cur); err != nil {
+						return g24JamDoneMsg{seq: seq, err: err}
+					}
+					sent++
+					if time.Since(lastReport) >= 500*time.Millisecond {
+						lastReport = time.Now()
+						report()
 					}
 				}
 			}
 		}
+
+		// Packet flood: cycle the range every 100 ms, never leaving PA_MIN.
+		cfg.Channel = startCh
 		if err := subghz.StartNRF24Flood(bus, cfg); err != nil {
 			return g24JamDoneMsg{seq: seq, err: err}
 		}
 		payload, _ := subghz.ParseHexBytes(cfg.PayloadHex, 32)
+		cur := startCh
 		for {
 			select {
 			case <-ctx.Done():
 				return g24JamDoneMsg{seq: seq, err: nil}
 			default:
 			}
-			batch := time.Now().Add(100 * time.Millisecond)
+			if endCh > startCh {
+				if err := subghz.SetNRF24FloodChannel(bus, cur); err != nil {
+					return g24JamDoneMsg{seq: seq, err: err}
+				}
+			}
+			batch := time.Now().Add(25 * time.Millisecond)
 			for time.Now().Before(batch) {
 				if err := subghz.BurstNRF24Flood(bus, payload); err != nil {
 					return g24JamDoneMsg{seq: seq, err: err}
 				}
 				sent++
 			}
-			select {
-			case ch <- g24JamUpdate{sent: sent}:
-			default:
+			cur = subghz.NextNRF24Channel(cur, startCh, endCh)
+			if time.Since(lastReport) >= 500*time.Millisecond {
+				lastReport = time.Now()
+				report()
 			}
 		}
 	}
@@ -244,32 +307,57 @@ func (m AppModel) handleG24Msg(msg tea.Msg) (AppModel, tea.Cmd, bool) {
 		v.Probing = false
 		if msg.err != nil {
 			v.ProbeErr = msg.err.Error()
-			v.ProbeOK = msg.rep.NRF24.Present
+			v.ProbeOK = msg.nrf.Present
 			return m, m.setStatus("nRF24 probe failed"), true
 		}
 		v.ProbeErr = ""
-		v.ProbeOK = msg.rep.NRF24.Present
+		v.ProbeOK = msg.nrf.Present
 		if v.ProbeOK {
 			return m, m.setStatus("nRF24 ready"), true
 		}
 		return m, m.setStatus("No nRF24 detected"), true
 
-	case g24ScanDoneMsg:
-		v.Scanning = false
-		if msg.err != nil {
-			v.ProbeErr = msg.err.Error()
-			return m, m.setStatus("2.4G scan failed"), true
+	case g24ScanUpdateMsg:
+		if msg.seq != v.ScanSeq || !v.Scanning {
+			return m, nil, true
 		}
 		v.ProbeErr = ""
 		v.ProbeOK = true
-		v.ScanHits = msg.hits
-		if v.ScanCursor >= len(msg.hits) {
-			v.ScanCursor = max(0, len(msg.hits)-1)
+		v.ScanErr = ""
+		// RPD is a 1-bit "strong signal" flag, so a single pass hops between
+		// 0/50/100%. Hold peaks and decay them slowly so occupied channels stay
+		// readable instead of flickering like random data.
+		if len(v.ScanHits) != len(msg.u.hits) {
+			v.ScanHits = append([]int(nil), msg.u.hits...)
+		} else {
+			for i, h := range msg.u.hits {
+				if h >= v.ScanHits[i] {
+					v.ScanHits[i] = h
+				} else if v.ScanHits[i] > 8 {
+					v.ScanHits[i] -= 8
+				} else {
+					v.ScanHits[i] = 0
+				}
+			}
 		}
-		if v.ScanAuto {
-			return m, scanG24ChannelsCmd(v.newBus(), v.ScanFull), true
+		if v.ScanCursor >= len(msg.u.hits) {
+			v.ScanCursor = max(0, len(msg.u.hits)-1)
 		}
-		return m, m.setStatus(fmt.Sprintf("Scanned %d channels", len(msg.hits))), true
+		return m, waitG24ScanCmd(msg.seq, v.ScanCh), true
+
+	case g24ScanDoneMsg:
+		if msg.seq != v.ScanSeq {
+			return m, nil, true
+		}
+		v.Scanning = false
+		v.ScanCancel = nil
+		v.ScanCh = nil
+		if msg.err != nil {
+			v.ScanErr = msg.err.Error()
+			v.ProbeErr = msg.err.Error()
+			return m, m.setStatus("2.4G scan failed"), true
+		}
+		return m, m.setStatus("Scanned 2.4G band"), true
 
 	case g24JamUpdateMsg:
 		if msg.seq == v.JamSeq && v.JamActive {
@@ -421,11 +509,24 @@ func (m AppModel) startG24Probe() (AppModel, tea.Cmd) {
 }
 
 func (m AppModel) startG24Scan() (AppModel, tea.Cmd) {
-	if m.G24GHz.AnyActive() || m.G24GHz.Probing {
+	v := &m.G24GHz
+	if v.Scanning || v.Probing {
 		return m, nil
 	}
-	m.G24GHz.Scanning = true
-	return m, tea.Batch(m.setStatus("Sweeping 2.4G RPD..."), scanG24ChannelsCmd(m.G24GHz.newBus(), m.G24GHz.ScanFull))
+	v.StopScan()
+	ctx, cancel := context.WithCancel(context.Background())
+	ch := make(chan g24ScanUpdate, 2)
+	v.ScanCancel = cancel
+	v.ScanCh = ch
+	v.Scanning = true
+	v.ScanErr = ""
+	seq := v.ScanSeq
+	start, end := v.ScanRange()
+	return m, tea.Batch(
+		m.setStatus("Sweeping 2.4G RPD..."),
+		runG24ScanCmd(ctx, seq, v.newBus(), start, end, v.ScanAuto, ch),
+		waitG24ScanCmd(seq, ch),
+	)
 }
 
 func (m AppModel) startG24Jam() (AppModel, tea.Cmd) {
@@ -442,9 +543,10 @@ func (m AppModel) startG24Jam() (AppModel, tea.Cmd) {
 	v.JamSent = 0
 	v.JamStart = time.Now()
 	v.JamErr = ""
+	start, end := v.JamRange()
 	return m, tea.Batch(
 		m.setStatus("2.4G jammer started"),
-		runG24JamCmd(ctx, v.JamSeq, v.newBus(), v.Cfg, v.JamMode, ch),
+		runG24JamCmd(ctx, v.JamSeq, v.newBus(), v.Cfg, v.JamMode, start, end, ch),
 		waitG24JamCmd(v.JamSeq, ch),
 	)
 }
@@ -520,32 +622,39 @@ func (m AppModel) handleG24Key(k string) (tea.Model, tea.Cmd) {
 	v := &m.G24GHz
 	switch tab {
 	case G24TabScan:
+		step := 1
+		if len(v.ScanHits) > 0 {
+			_, mainW, _ := m.dimensions()
+			step = spectrumCursorStep(len(v.ScanHits), mainW)
+		}
 		switch {
 		case m.isLeft(k):
-			if v.ScanCursor > 0 {
-				v.ScanCursor--
-			}
+			v.ScanCursor = clampInt(v.ScanCursor-step, 0, max(0, len(v.ScanHits)-1))
 		case m.isRight(k):
-			if v.ScanCursor < len(v.ScanHits)-1 {
-				v.ScanCursor++
-			}
-		case k == "b":
-			v.ScanFull = !v.ScanFull
+			v.ScanCursor = clampInt(v.ScanCursor+step, 0, max(0, len(v.ScanHits)-1))
+		case k == "p":
+			v.StopScan()
+			v.ScanPreset = (v.ScanPreset + 1) % len(subghz.NRF24BandPresets)
+			v.ScanHits = nil
+			v.ScanCursor = 0
+			v.ScanAuto = true
+			return m.startG24Scan()
 		case k == "a":
 			v.ScanAuto = !v.ScanAuto
 			if v.ScanAuto && !v.Scanning {
-				next, cmd := m.startG24Scan()
-				return next, cmd
+				return m.startG24Scan()
+			}
+			if !v.ScanAuto && v.Scanning {
+				v.StopScan()
 			}
 		case k == "r":
-			return m.startG24Probe()
+			return m.startG24Scan()
 		case k == " " || k == "enter":
 			if v.Scanning {
-				v.ScanAuto = false
-				return m, nil
+				v.StopScan()
+				return m, m.setStatus("Scan stopped")
 			}
-			next, cmd := m.startG24Scan()
-			return next, cmd
+			return m.startG24Scan()
 		}
 
 	case G24TabJam:
@@ -565,11 +674,22 @@ func (m AppModel) handleG24Key(k string) (tea.Model, tea.Cmd) {
 				v.StopAll()
 				return m, m.setStatus("Jammer stopped")
 			}
+		case k == "p":
+			v.JamPreset = (v.JamPreset + 1) % len(subghz.NRF24JamPresets)
+			p := v.JamPresetDef()
+			v.JamMode = p.Mode
+			if p.Name == "Custom" {
+				v.Cfg.Channel = clampInt(v.Cfg.Channel, 0, 125)
+			} else {
+				v.Cfg.Channel = p.StartCh
+			}
 		case k == "m":
-			v.JamMode = (v.JamMode + 1) % 2
+			v.JamMode = (v.JamMode + 1) % 3
 		case m.isLeft(k):
+			v.JamPreset = len(subghz.NRF24JamPresets) - 1
 			v.Cfg.Channel = clampInt(v.Cfg.Channel-1, 0, 125)
 		case m.isRight(k):
+			v.JamPreset = len(subghz.NRF24JamPresets) - 1
 			v.Cfg.Channel = clampInt(v.Cfg.Channel+1, 0, 125)
 		case k == "enter" || k == " ":
 			v.JamConfirm = true
@@ -696,12 +816,12 @@ func (m AppModel) g24Hints() []Hint {
 		if v.Scanning {
 			return []Hint{{Key: "Space", Desc: "stop"}, {Key: "b", Desc: "band"}}
 		}
-		return []Hint{{Key: "Space", Desc: "scan"}, {Key: "a", Desc: "auto"}, {Key: "b", Desc: "band"}, {Key: "Esc", Desc: "tabs"}}
+		return []Hint{{Key: "Space", Desc: "scan"}, {Key: "p", Desc: "preset"}, {Key: "a", Desc: "auto"}, {Key: "Esc", Desc: "tabs"}}
 	case G24TabJam:
 		if v.JamActive {
 			return []Hint{{Key: "Esc", Desc: "stop"}}
 		}
-		return []Hint{{Key: "⏎", Desc: "start"}, {Key: "m", Desc: "mode"}, {Key: "←→", Desc: "ch"}, {Key: "Esc", Desc: "tabs"}}
+		return []Hint{{Key: "⏎", Desc: "start"}, {Key: "p", Desc: "preset"}, {Key: "m", Desc: "mode"}, {Key: "Esc", Desc: "tabs"}}
 	case G24TabSniff:
 		if v.SniffActive {
 			return []Hint{{Key: "Space", Desc: "stop"}, {Key: "c", Desc: "clear"}}
