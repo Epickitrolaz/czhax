@@ -10,10 +10,10 @@ import (
 type SubJamMode int
 
 const (
-	SubJamCW    SubJamMode = iota // continuous carrier on target frequency
-	SubJamNoise                   // pseudorandom packet/noise flood on target freq
-	SubJamSweep                   // fast carrier hopping across frequency range
-	SubJamBurst                   // periodic high-duty jamming bursts
+	SubJamCW    SubJamMode = iota // continuous uninterrupted carrier on target frequency
+	SubJamNoise                   // wideband high-deviation PRBS noise flood
+	SubJamSweep                   // continuous high-duty noise hopping across frequency range
+	SubJamBurst                   // periodic full-power interference bursts (HopMS on / HopMS off)
 	SubJamCount
 )
 
@@ -30,6 +30,9 @@ func SubJamModeName(mode SubJamMode) string {
 	}
 }
 
+// SubJamHopOptions lists selectable hop / burst dwell intervals in ms.
+var SubJamHopOptions = []int{10, 25, 50, 100, 250, 500}
+
 // SubJamRange defines a selectable Sub-GHz jam frequency span inside an SKU band.
 type SubJamRange struct {
 	Name     string
@@ -40,60 +43,77 @@ type SubJamRange struct {
 }
 
 // JamRangesForFrontend returns jam frequency presets valid for the selected SKU,
-// starting with the user's spot/cursor frequency.
+// starting with the user's manual spot frequency.
 func JamRangesForFrontend(sku string, spotMHz float64) []SubJamRange {
 	f := SubGHzFrontendBySKU(sku)
 	if spotMHz < f.MinMHz || spotMHz > f.MaxMHz {
 		spotMHz = f.DefaultMHz
 	}
 	spot := SubJamRange{
-		Name:     fmt.Sprintf("%.2f MHz", spotMHz),
+		Name:     "Spot",
 		StartMHz: spotMHz,
 		EndMHz:   spotMHz,
 		StepMHz:  0.10,
-		Note:     "Spot target",
+		Note:     fmt.Sprintf("%.2f MHz", spotMHz),
 	}
 	switch f.SKU {
 	case "824":
 		return []SubJamRange{
 			spot,
-			{Name: "868 ISM", StartMHz: 868.0, EndMHz: 869.8, StepMHz: 0.20, Note: "868.0-869.8 MHz"},
-			{Name: "868 SRD", StartMHz: 863.0, EndMHz: 870.0, StepMHz: 0.25, Note: "863-870 MHz"},
-			{Name: "Full 824", StartMHz: 860.0, EndMHz: 880.0, StepMHz: 0.50, Note: "860-880 MHz"},
+			{Name: "868 ISM", StartMHz: 868.0, EndMHz: 869.8, StepMHz: 0.25, Note: "868.0-869.8M"},
+			{Name: "868 SRD", StartMHz: 863.0, EndMHz: 870.0, StepMHz: 0.30, Note: "863-870M"},
+			{Name: "Full 824", StartMHz: 860.0, EndMHz: 880.0, StepMHz: 0.40, Note: "860-880M"},
 		}
 	case "924":
 		return []SubJamRange{
 			spot,
-			{Name: "915 Narrow", StartMHz: 914.0, EndMHz: 916.0, StepMHz: 0.20, Note: "914-916 MHz"},
-			{Name: "915 ISM", StartMHz: 902.0, EndMHz: 928.0, StepMHz: 0.50, Note: "902-928 MHz"},
+			{Name: "915 Narrow", StartMHz: 914.0, EndMHz: 916.0, StepMHz: 0.25, Note: "914-916M"},
+			{Name: "915 ISM", StartMHz: 902.0, EndMHz: 928.0, StepMHz: 0.40, Note: "902-928M"},
 		}
 	default:
 		return []SubJamRange{
 			spot,
-			{Name: "433 ISM", StartMHz: 433.05, EndMHz: 434.79, StepMHz: 0.20, Note: "433.05-434.79 MHz"},
-			{Name: "433 Wide", StartMHz: 425.0, EndMHz: 445.0, StepMHz: 0.50, Note: "425-445 MHz"},
-			{Name: "Full 424", StartMHz: 387.0, EndMHz: 464.0, StepMHz: 1.00, Note: "387-464 MHz"},
+			{Name: "433 ISM", StartMHz: 433.05, EndMHz: 434.79, StepMHz: 0.25, Note: "433.05-434.79M"},
+			{Name: "433 Wide", StartMHz: 425.0, EndMHz: 445.0, StepMHz: 0.35, Note: "425-445M"},
+			{Name: "Full 424", StartMHz: 387.0, EndMHz: 464.0, StepMHz: 0.50, Note: "387-464M"},
 		}
 	}
 }
 
-var jamNoisePayload = []byte{
-	0xAA, 0x55, 0xF0, 0x0F, 0xCC, 0x33, 0x99, 0x66,
-	0xA5, 0x5A, 0xD3, 0x91, 0xE7, 0x4B, 0x1D, 0x82,
-	0xFF, 0x00, 0xAB, 0xCD, 0xEF, 0x12, 0x34, 0x56,
-	0x78, 0x9A, 0xBC, 0xDE, 0xF1, 0x23, 0x45, 0x67,
+var jamNoiseBlock = [32]byte{
+	0xD3, 0x91, 0xA5, 0x5A, 0xE7, 0x4B, 0x1D, 0x82,
+	0x6C, 0xB4, 0x9E, 0x37, 0xF0, 0x0F, 0xCC, 0x33,
+	0x79, 0x2E, 0xC5, 0x8A, 0x4D, 0xF3, 0x16, 0x9B,
+	0x55, 0xAA, 0x81, 0x7E, 0x3A, 0xC9, 0x62, 0xD4,
 }
 
-var jamCWPayload = []byte{
-	0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-	0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-	0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-	0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+var jamCWBlock [32]byte
+
+func init() {
+	for i := range jamCWBlock {
+		jamCWBlock[i] = 0xFF
+	}
 }
 
-// RunCC1101Jam transmits interference frames across [startMHz, endMHz] until
-// ctx is cancelled, always shutting down and freeing the SPI bus on exit.
-func RunCC1101Jam(ctx context.Context, bus Bus, mod CC1101Modulation, powerIdx int, mode SubJamMode, startMHz, endMHz, stepMHz float64, onProgress func(cycles int64, curMHz float64)) error {
+const (
+	ccRegMCSM1  = 0x17
+	ccPKTInfinite = 0x02 // infinite packet length: keeps transmitting uninterrupted while FIFO is fed
+)
+
+// RunCC1101Jam transmits continuous or frequency-hopping interference across
+// [startMHz, endMHz] using infinite TXFIFO streaming so there are no inter-packet
+// calibration gaps. hopMS sets the dwell time per frequency on BandSweep (and
+// pulse width on BurstPulse).
+func RunCC1101Jam(
+	ctx context.Context,
+	bus Bus,
+	mod CC1101Modulation,
+	powerIdx int,
+	mode SubJamMode,
+	startMHz, endMHz, stepMHz float64,
+	hopMS int,
+	onProgress func(cycles int64, curMHz float64),
+) error {
 	if endMHz < startMHz {
 		startMHz, endMHz = endMHz, startMHz
 	}
@@ -104,7 +124,10 @@ func RunCC1101Jam(ctx context.Context, bus Bus, mod CC1101Modulation, powerIdx i
 		endMHz = 928
 	}
 	if stepMHz <= 0 {
-		stepMHz = 0.20
+		stepMHz = 0.25
+	}
+	if hopMS <= 0 {
+		hopMS = 25
 	}
 	if powerIdx < 0 || powerIdx >= len(CC1101PowerPresets) {
 		powerIdx = 0
@@ -127,40 +150,54 @@ func RunCC1101Jam(ctx context.Context, bus Bus, mod CC1101Modulation, powerIdx i
 	}
 	time.Sleep(5 * time.Millisecond)
 
-	// ~50 kBaud TX rate, 540 kHz channel filter, fixed-packet 32 bytes for fast FIFO bursts.
-	if err := ccInitRadio(bus, 0x3A, 0xF8, mod.mdmcfg2Bits()); err != nil {
+	// Shape bitrate and deviation to the chosen waveform:
+	// - CW carrier uses 4.8 kBaud + 2-FSK zero deviation (or OOK 0xFF) so 64 FIFO bytes hold >100ms
+	//   of constant uninterrupted carrier at full PATABLE power.
+	// - Noise/Sweep/Burst use ~100 kBaud + ~127 kHz FSK deviation for wide RF spectral energy.
+	effMod := mod
+	mdm4, mdm3, dev := byte(0x2C), byte(0x00), byte(0x64) // ~100 kBaud, ~127 kHz deviation
+	block := jamNoiseBlock[:]
+	if mode == SubJamCW {
+		effMod = CCMod2FSK
+		if mod == CCModOOK {
+			effMod = CCModOOK
+		}
+		mdm4, mdm3, dev = 0x37, 0x83, 0x00 // ~4.8 kBaud CW carrier
+		block = jamCWBlock[:]
+	}
+
+	if err := ccInitRadio(bus, mdm4, mdm3, effMod.mdmcfg2Bits()); err != nil {
 		return err
 	}
 	for _, kv := range [][2]byte{
-		{ccRegPKTLEN, byte(len(jamCWPayload))},
-		{ccRegPKTCTRL0, 0x00}, // fixed length, no CRC, raw bits out
+		{ccRegPKTLEN, 0xFF},
+		{ccRegPKTCTRL0, ccPKTInfinite}, // infinite TX: no packet end gaps while refilling FIFO
 		{ccRegPKTCTRL1, 0x00},
-		{ccRegDEVIATN, 0x47}, // ~47 kHz FSK deviation when not OOK
+		{ccRegMCSM1, 0x02}, // TXOFF_MODE = stay in TX (or recover cleanly on underflow)
+		{ccRegDEVIATN, dev},
 	} {
 		if err := ccWriteReg(bus, kv[0], kv[1]); err != nil {
 			return err
 		}
 	}
-	if err := ccWriteTXPower(bus, mod, pwr.Raw); err != nil {
+	if err := ccWriteTXPower(bus, effMod, pwr.Raw); err != nil {
 		return err
 	}
 
 	freqs := buildJamFreqList(startMHz, endMHz, stepMHz, mode)
-	payload := jamCWPayload
-	switch mode {
-	case SubJamNoise:
-		payload = jamNoisePayload
-	case SubJamBurst:
-		payload = []byte{0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF}
-		_ = ccWriteReg(bus, ccRegPKTLEN, byte(len(payload)))
-	}
-
-	txBuf := make([]byte, 1+len(payload))
-	txBuf[0] = ccTXFIFO | 0x40
-	copy(txBuf[1:], payload)
+	txBurst := make([]byte, 1+len(block))
+	txBurst[0] = ccTXFIFO | 0x40
+	copy(txBurst[1:], block)
 
 	var cycles int64
 	lastF := -1.0
+	dwell := time.Duration(hopMS) * time.Millisecond
+	refillSleep := 2 * time.Millisecond
+	if mode == SubJamCW {
+		refillSleep = 10 * time.Millisecond
+	}
+
+	inTX := false
 	for {
 		for _, fMHz := range freqs {
 			select {
@@ -168,34 +205,83 @@ func RunCC1101Jam(ctx context.Context, bus Bus, mod CC1101Modulation, powerIdx i
 				return nil
 			default:
 			}
-			if fMHz != lastF {
-				if err := ccStrobe(bus, ccStrobeSIDLE); err != nil {
-					return err
+			if fMHz != lastF || !inTX {
+				if inTX {
+					if err := ccStrobe(bus, ccStrobeSIDLE); err != nil {
+						return err
+					}
+					ccWaitIdle(bus)
 				}
-				ccWaitIdle(bus)
 				if err := ccWriteFreq(bus, CC1101FreqWord(fMHz)); err != nil {
 					return err
 				}
+				_ = ccStrobe(bus, ccStrobeSFTX)
+				if _, err := bus.Transfer(RadioCC1101, CC1101SPIHz, txBurst); err != nil {
+					return err
+				}
+				if _, err := bus.Transfer(RadioCC1101, CC1101SPIHz, txBurst); err != nil {
+					return err
+				}
+				if err := ccStrobe(bus, ccStrobeSTX); err != nil {
+					return err
+				}
 				lastF = fMHz
+				inTX = true
 			}
-			_ = ccStrobe(bus, ccStrobeSFTX)
-			if _, err := bus.Transfer(RadioCC1101, CC1101SPIHz, txBuf); err != nil {
-				return err
-			}
-			if err := ccStrobe(bus, ccStrobeSTX); err != nil {
-				return err
-			}
-			time.Sleep(6 * time.Millisecond)
-			_ = ccStrobe(bus, ccStrobeSIDLE)
-			cycles++
-			if onProgress != nil && (cycles == 1 || cycles%10 == 0 || len(freqs) > 1) {
-				onProgress(cycles, fMHz)
-			}
-			if mode == SubJamBurst {
+
+			// Dwell continuously in infinite TX for the full hop interval (or chunk for CW/Noise).
+			endAt := time.Now().Add(dwell)
+			for {
 				select {
 				case <-ctx.Done():
 					return nil
-				case <-time.After(14 * time.Millisecond):
+				default:
+				}
+				marc, err := ccReadReg(bus, ccStatMARCSTATE, true)
+				if err != nil {
+					return err
+				}
+				if (marc & 0x1F) == 0x16 { // TXFIFO_UNDERFLOW
+					_ = ccStrobe(bus, ccStrobeSFTX)
+					if _, err := bus.Transfer(RadioCC1101, CC1101SPIHz, txBurst); err != nil {
+						return err
+					}
+					if err := ccStrobe(bus, ccStrobeSTX); err != nil {
+						return err
+					}
+				} else {
+					txb, err := ccReadReg(bus, ccStatTXBYTES, true)
+					if err != nil {
+						return err
+					}
+					if int(txb&0x7F) <= 32 {
+						if _, err := bus.Transfer(RadioCC1101, CC1101SPIHz, txBurst); err != nil {
+							return err
+						}
+					}
+				}
+				cycles++
+				if onProgress != nil && (cycles == 1 || cycles%10 == 0 || len(freqs) > 1) {
+					onProgress(cycles, fMHz)
+				}
+				if time.Now().After(endAt) {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					return nil
+				case <-time.After(refillSleep):
+				}
+			}
+
+			if mode == SubJamBurst {
+				_ = ccStrobe(bus, ccStrobeSIDLE)
+				ccWaitIdle(bus)
+				inTX = false
+				select {
+				case <-ctx.Done():
+					return nil
+				case <-time.After(dwell):
 				}
 			}
 		}

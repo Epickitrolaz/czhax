@@ -1837,7 +1837,7 @@ func (v IRView) renderRemote(w, h int, pal theme.Palette, focused bool) []string
 	}
 	if len(p.Bindings) == 0 {
 		lines = append(lines, " "+muted.Render("No keys bound yet"))
-		lines = append(lines, " "+txt.Render(v.Marquee.Truncate("Press ⏎ to learn keys", max(6, w-1))))
+		lines = append(lines, " "+txt.Render(v.Marquee.Truncate("Press Ent to learn keys", max(6, w-1))))
 	} else {
 		maxScroll := max(0, len(p.Bindings)-visible)
 		sc := min(v.RemoteScroll, maxScroll)

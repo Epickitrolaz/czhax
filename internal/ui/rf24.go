@@ -411,7 +411,7 @@ func (v G24View) renderMouse(w, h int, pal theme.Palette, focused bool) []string
 	} else if v.MouseMsg != "" {
 		lines = append(lines, " "+ok.Render(Truncate(v.MouseMsg, max(4, w-1))))
 	} else {
-		lines = append(lines, " "+mut.Render("f: find  c: capture  ⏎: replay"))
+		lines = append(lines, " "+mut.Render("f: find  c: capture  Ent: replay"))
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }

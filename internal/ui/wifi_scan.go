@@ -890,7 +890,7 @@ func (v WifiScanView) renderList(w, h int, pal theme.Palette, focused bool) []st
 	case len(v.Networks) == 0:
 		if !v.HasScanned {
 			lines = append(lines, " "+muted.Render("No scan yet"))
-			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("s / ⏎: scan "+ifaceName, max(6, w-1))))
+			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("s / Ent: scan "+ifaceName, max(6, w-1))))
 		} else {
 			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("No networks on "+ifaceName, max(6, w-1))))
 			lines = append(lines, " "+muted.Render("s: rescan"))

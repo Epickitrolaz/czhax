@@ -27,10 +27,10 @@ const subSpecMaxZoom = 5 // 1x..32x zoom around the cursor
 // CC1101 noise floor on the Hydra cap sits around -105..-100 dBm.
 const subSignalRSSI = -90.0
 
-// SubGHzView implements the unified Sub-GHz workflow:
+// SubGHzView implements the 4-tab Sub-GHz workflow:
 //
-//	Spec (Bars/Waterfall) -> Read (Classic/Raw + rolling detection) ->
-//	Play (playback + rolling decode) -> Jam (power/range/mode) -> Freq (SKU setup).
+//	Spec (Bars/Waterfall) -> Read (Classic/Raw + rolling detection + RF cfg) ->
+//	Play (playback + rolling decode) -> Jam (power/range/manual freq/hop/mode).
 type SubGHzView struct {
 	ASCII   bool
 	Marquee Marquee
@@ -39,17 +39,24 @@ type SubGHzView struct {
 	Dir        string
 	Frontend   subghz.SubGHzFrontend
 
+	FreqIdx   int
+	TargetMHz float64 // custom frequency set from Spec Enter or manual MHz input
+	Mod       subghz.CC1101Modulation
+	Power     int
+
+	// Shared manual MHz prompt (used by both Read Freq row and Jam Freq row)
+	EditingFreq  bool
+	EditFreqFor  SubGHzTab
+	FreqInput    string
+	FreqInputErr string
+
 	Probing  bool
 	ProbeOK  bool
 	ProbeErr string
 
-	FreqIdx   int
-	TargetMHz float64 // custom target frequency set when pressing Enter in Spec
-	Mod       subghz.CC1101Modulation
-	Power     int
-
-	// Capture tab (Classic read & Raw read modes + rolling-code detection)
+	// Capture tab (Classic read & Raw read modes + rolling-code detection + RF controls)
 	ReadRawMode  bool
+	ReadCursor   int
 	Listening    bool
 	ListSeq      int
 	ListenCxl    context.CancelFunc
@@ -108,11 +115,13 @@ type SubGHzView struct {
 	SpecCh              chan subSpecUpdate
 	SpecLastCols        int
 
-	// Jam tab (TX interference with power defaulting to lowest -30 dBm)
+	// Jam tab (TX interference with manual freq, hop interval, and -30 dBm default power)
 	JamCursor   int
 	JamMode     subghz.SubJamMode
 	JamRangeIdx int
-	JamPowerIdx int // 0 = -30 dBm (lowest possible)
+	JamFreqMHz  float64 // manual jam spot frequency (defaults to SKU default / cursor)
+	JamHopIdx   int     // index into subghz.SubJamHopOptions (default 1 = 25ms)
+	JamPowerIdx int     // 0 = -30 dBm (lowest possible)
 	JamConfirm  bool
 	JamActive   bool
 	JamSeq      int
@@ -127,8 +136,6 @@ type SubGHzView struct {
 	Caps      TermCaps
 	SixelRow1 int
 	SixelCol1 int
-
-	FreqRow int
 }
 
 type subReadUpdate struct {
@@ -160,9 +167,20 @@ func NewSubGHzView(dir string) SubGHzView {
 		Power:        0,
 		JamPowerIdx:  0, // lowest possible TX power (-30 dBm)
 		JamMode:      subghz.SubJamCW,
+		JamFreqMHz:   f.DefaultMHz,
+		JamHopIdx:    1, // 25 ms dwell/hop
 		SpecPreset:   0,
 		SpecContrast: 0,
 	}
+}
+
+func (v SubGHzView) IsTextInput() bool { return v.EditingFreq }
+
+func (v *SubGHzView) BeginFreqEdit(forTab SubGHzTab, curMHz float64) {
+	v.EditingFreq = true
+	v.EditFreqFor = forTab
+	v.FreqInput = fmt.Sprintf("%.2f", curMHz)
+	v.FreqInputErr = ""
 }
 
 func (v *SubGHzView) newBus() subghz.Bus {
@@ -197,6 +215,7 @@ func (v *SubGHzView) SetFrontend(f subghz.SubGHzFrontend) {
 	v.Frontend = f
 	v.FreqIdx = subghz.NearestFreqPresetIndex(v.FreqPresets(), f.DefaultMHz)
 	v.TargetMHz = 0
+	v.JamFreqMHz = f.DefaultMHz
 	v.SpecPreset = 0
 	v.SpecZoom = 0
 	v.SpecFull = false
@@ -365,8 +384,8 @@ func (v *SubGHzView) MoveSpecCursorCols(deltaCols, paneCols int) {
 	}
 }
 
-// CaptureSelectedFreq locks TargetMHz (within SKU bounds) from the current
-// spectrum/waterfall cursor and prepares the Read capture tab.
+// CaptureSelectedFreq locks TargetMHz and JamFreqMHz (within SKU bounds) from
+// the current spectrum/waterfall cursor and prepares the Read capture tab.
 func (v *SubGHzView) CaptureSelectedFreq() float64 {
 	f := v.SelectedFreqMHz()
 	if f < v.Frontend.MinMHz {
@@ -376,7 +395,9 @@ func (v *SubGHzView) CaptureSelectedFreq() float64 {
 		f = v.Frontend.MaxMHz
 	}
 	v.TargetMHz = f
+	v.JamFreqMHz = f
 	v.FreqIdx = subghz.NearestFreqPresetIndex(v.FreqPresets(), f)
+	v.ReadCursor = 0 // Action row ready for one-press Listen/Record
 	v.SpecFull = false
 	v.StopSpec()
 	return f
@@ -471,8 +492,20 @@ func (v *SubGHzView) currentPreset() subghz.SubFreqPreset {
 
 func (v *SubGHzView) FreqMHz() float64 { return v.currentPreset().MHz }
 
+func (v SubGHzView) EffectiveJamFreqMHz() float64 {
+	if v.JamFreqMHz >= v.Frontend.MinMHz && v.JamFreqMHz <= v.Frontend.MaxMHz {
+		return v.JamFreqMHz
+	}
+	return v.Frontend.DefaultMHz
+}
+
+func (v SubGHzView) JamHopMS() int {
+	i := clampInt(v.JamHopIdx, 0, len(subghz.SubJamHopOptions)-1)
+	return subghz.SubJamHopOptions[i]
+}
+
 func (v SubGHzView) jamRanges() []subghz.SubJamRange {
-	return subghz.JamRangesForFrontend(v.Frontend.SKU, v.FreqMHz())
+	return subghz.JamRangesForFrontend(v.Frontend.SKU, v.EffectiveJamFreqMHz())
 }
 
 func (v SubGHzView) currentJamRange() subghz.SubJamRange {
@@ -536,6 +569,11 @@ func (v *SubGHzView) RefreshFiles() {
 }
 
 func (v *SubGHzView) HandleEsc() bool {
+	if v.EditingFreq {
+		v.EditingFreq = false
+		v.FreqInputErr = ""
+		return true
+	}
 	if v.TXConfirm {
 		v.TXConfirm = false
 		return true
@@ -587,6 +625,9 @@ func (v *SubGHzView) HandleEsc() bool {
 }
 
 func (v SubGHzView) RenderLines(w, h int, pal theme.Palette, tab SubGHzTab, focused bool) []string {
+	if v.EditingFreq {
+		return v.renderFreqPrompt(w, h, pal, focused)
+	}
 	switch tab {
 	case SubTabRead:
 		return v.renderRead(w, h, pal, focused)
@@ -594,11 +635,19 @@ func (v SubGHzView) RenderLines(w, h int, pal theme.Palette, tab SubGHzTab, focu
 		return v.renderSaved(w, h, pal, focused)
 	case SubTabJam:
 		return v.renderJam(w, h, pal, focused)
-	case SubTabFreq:
-		return v.renderFreq(w, h, pal, focused)
 	default:
 		return v.renderSpec(w, h, pal, focused)
 	}
+}
+
+func (v SubGHzView) renderFreqPrompt(w, h int, pal theme.Palette, focused bool) []string {
+	return RenderPrompt(PromptOpts{
+		Title:    DrillTitle("Manual Freq (MHz)", v.ASCII),
+		Subtitle: fmt.Sprintf("Range %.2f-%.2f MHz (%s)", v.Frontend.MinMHz, v.Frontend.MaxMHz, v.Frontend.SKU),
+		Value:    v.FreqInput,
+		Err:      v.FreqInputErr,
+		Focused:  focused,
+	}, w, h, pal, v.Marquee)
 }
 
 func (v SubGHzView) badge(running bool, pal theme.Palette) string {
@@ -619,7 +668,7 @@ func subHeader(title, badge string, w int, pal theme.Palette) string {
 }
 
 func (v SubGHzView) renderRead(w, h int, pal theme.Palette, focused bool) []string {
-	if v.ReadRawMode {
+	if v.ReadRawMode && (v.Recording || v.LastSaved != "") && !v.HasSignal && !v.TXConfirm {
 		return v.renderRawCapture(w, h, pal, focused)
 	}
 	mut := styleMuted(pal)
@@ -640,7 +689,11 @@ func (v SubGHzView) renderRead(w, h int, pal theme.Palette, focused bool) []stri
 		}, w, h, pal, v.Marquee)
 	}
 
-	lines := []string{PaneHeaderMarquee(fmt.Sprintf("Capture %.2f MHz", freq), v.badge(v.Listening, pal), w, pal, v.Marquee)}
+	modeTag := "Classic"
+	if v.ReadRawMode {
+		modeTag = "Raw"
+	}
+	lines := []string{PaneHeaderMarquee(fmt.Sprintf("Capture %.2fM %s", freq, modeTag), v.badge(v.Listening || v.Recording, pal), w, pal, v.Marquee)}
 	const labelW = 7
 
 	switch {
@@ -669,7 +722,7 @@ func (v SubGHzView) renderRead(w, h int, pal theme.Palette, focused bool) []stri
 			PaneRowStyled("Algo", algoStyle.Render(Truncate(algoVal, max(6, w-labelW-2))), labelW, w, pal),
 			PaneRow("Est", strings.TrimSpace(subEstimate(v.LastRaw)), labelW, w, pal),
 		)
-		action := SelectionMarker(true, v.ASCII) + "[Enter] Play  [s] Save"
+		action := SelectionMarker(true, v.ASCII) + "[Ent] Play  [s] Save"
 		lines = append(lines, SelectableRow(action, true, focused, w, pal))
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
@@ -689,10 +742,6 @@ func (v SubGHzView) renderRead(w, h int, pal theme.Palette, focused bool) []stri
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 
-	lines = append(lines,
-		PaneRowStyled("Mode", styleAccent(pal).Render("Classic read  [m: Raw]"), labelW, w, pal),
-		PaneRow("Radio", fmt.Sprintf("%.2f MHz · %s", freq, v.Mod), labelW, w, pal),
-	)
 	if v.Status != "" {
 		st := mut
 		if v.StatusErr {
@@ -700,7 +749,35 @@ func (v SubGHzView) renderRead(w, h int, pal theme.Palette, focused bool) []stri
 		}
 		lines = append(lines, " "+st.Render(Truncate(v.Status, max(4, w-1))))
 	}
-	lines = append(lines, SelectableRow(SelectionMarker(true, v.ASCII)+"[Enter] Listen Classic", true, focused, w, pal))
+
+	// Interactive Capture setup rows (replaces the old Freq tab cleanly):
+	txt := styleText(pal)
+	actionLabel := "Listen Classic [Ent]"
+	if v.ReadRawMode {
+		actionLabel = "Record Raw [Ent]"
+	}
+	modeVal := "Classic read"
+	if v.ReadRawMode {
+		modeVal = "Raw read"
+	}
+	rows := []struct {
+		lbl string
+		val string
+		sty lipgloss.Style
+	}{
+		{"Action", actionLabel, ok},
+		{"Mode", modeVal, styleAccent(pal)},
+		{"Freq", fmt.Sprintf("%.2f MHz", freq), txt},
+		{"Mod", v.Mod.String(), txt},
+		{"Band", fmt.Sprintf("%s (%s)", v.Frontend.SKU, v.Frontend.Name), txt},
+	}
+	avail := max(1, h-len(lines))
+	cur := clampInt(v.ReadCursor, 0, len(rows)-1)
+	start, end := ScrollWindow(len(rows), cur, avail)
+	for i := start; i < end; i++ {
+		r := rows[i]
+		lines = append(lines, FormRow(r.lbl, r.val, labelW, i == cur, focused, v.ASCII, r.sty, w, pal))
+	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
@@ -725,7 +802,7 @@ func (v SubGHzView) renderRawCapture(w, h int, pal theme.Palette, focused bool) 
 			}
 			lines = append(lines, PaneRowStyled("Algo", st.Render(Truncate(v.LastAnalysis.Algorithm, max(6, w-labelW-2))), labelW, w, pal))
 		}
-		lines = append(lines, SelectableRow(SelectionMarker(true, v.ASCII)+"[Enter] Stop & Save", true, focused, w, pal))
+		lines = append(lines, SelectableRow(SelectionMarker(true, v.ASCII)+"[Ent] Stop & Save", true, focused, w, pal))
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 	lines = append(lines,
@@ -741,7 +818,7 @@ func (v SubGHzView) renderRawCapture(w, h int, pal theme.Palette, focused bool) 
 	} else {
 		lines = append(lines, " "+mut.Render("Continuous edges + rolling detect"))
 	}
-	lines = append(lines, SelectableRow(SelectionMarker(true, v.ASCII)+"[Enter] Record Raw", true, focused, w, pal))
+	lines = append(lines, SelectableRow(SelectionMarker(true, v.ASCII)+"[Ent] Record Raw", true, focused, w, pal))
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
@@ -806,17 +883,17 @@ func (v SubGHzView) renderSaved(w, h int, pal theme.Palette, focused bool) []str
 			lines = append(lines, " "+ok.Render(Truncate(v.PlayMsg, max(4, w-1))))
 		}
 		if f.IsRaw() {
-			lines = append(lines, SelectableRow(SelectionMarker(true, v.ASCII)+"[Enter] Play  [d] Decode  [x] Del", true, focused, w, pal))
+			lines = append(lines, SelectableRow(SelectionMarker(true, v.ASCII)+"[Ent] Play  [d] Decode  [x] Del", true, focused, w, pal))
 		} else {
-			lines = append(lines, SelectableRow(SelectionMarker(true, v.ASCII)+"[Enter/d] Decode  [x] Del", true, focused, w, pal))
+			lines = append(lines, SelectableRow(SelectionMarker(true, v.ASCII)+"[Ent/d] Decode  [x] Del", true, focused, w, pal))
 		}
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 
-	lines := []string{PaneHeaderMarquee("Play · "+filepath.Base(v.Dir), RenderInfoBadge(fmt.Sprintf("%d", len(v.Files)), pal), w, pal, v.Marquee)}
+	lines := []string{PaneHeaderMarquee("Play · "+filepath.Base(v.Dir), RenderInfoBadge(fmt.Sprintf("%d·%s", len(v.Files), v.Frontend.SKU), pal), w, pal, v.Marquee)}
 	if len(v.Files) == 0 {
 		lines = append(lines, " "+mut.Render("No .sub files yet"))
-		lines = append(lines, " "+mut.Render("Press Enter in Spec -> Read first"))
+		lines = append(lines, " "+mut.Render("Press Ent in Spec -> Read first"))
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 	avail := h - 1
@@ -855,9 +932,9 @@ func (v SubGHzView) renderSpec(w, h int, pal theme.Palette, focused bool) []stri
 	if v.SpecZoom > 0 {
 		zoomTag = " " + v.SpecZoomLabel()
 	}
-	title := fmt.Sprintf("Sub-GHz %s%s", preset.Name, zoomTag)
+	title := fmt.Sprintf("Sub %s %s%s", v.Frontend.SKU, preset.Name, zoomTag)
 	if v.SpecActive && v.SpecCycle > 0 {
-		title = fmt.Sprintf("Sub-GHz %s%s c%d", preset.Name, zoomTag, v.SpecCycle+1)
+		title = fmt.Sprintf("Sub %s %s%s c%d", v.Frontend.SKU, preset.Name, zoomTag, v.SpecCycle+1)
 	}
 	selMHz := v.SelectedFreqMHz()
 	curRSSIStr := "--"
@@ -885,15 +962,15 @@ func (v SubGHzView) renderSpec(w, h int, pal theme.Palette, focused bool) []stri
 	}
 	if v.SpecActive && len(v.SpecPts) == 0 {
 		lines = append(lines, warn.Render(v.Marquee.FitLine(fmt.Sprintf("Sweeping %.1f-%.1f MHz%s… %.2fM", preset.StartMHz, preset.EndMHz, zoomTag, selMHz), w)))
-		lines = append(lines, mut.Render(v.Marquee.FitLine("Enter:capture  m:wfall  Space:stop", w)))
+		lines = append(lines, mut.Render(v.Marquee.FitLine("Ent:capture  m:wfall  b:band", w)))
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 	if len(v.SpecPts) == 0 {
 		lines = append(lines,
 			lbl.Render("Range ")+txt.Render(fmt.Sprintf("%.1f-%.1f MHz%s  %.2fM", preset.StartMHz, preset.EndMHz, zoomTag, selMHz)),
-			mut.Render(v.Marquee.FitLine("Space: sweep  Enter: capture @cur", w)),
+			mut.Render(v.Marquee.FitLine("Space: sweep  Ent: capture @cur", w)),
 			mut.Render(v.Marquee.FitLine("m: wfall  z/x: zoom  p: preset", w)),
-			mut.Render(v.Marquee.FitLine("SKU matching network: "+v.Frontend.SKU+" ("+v.Frontend.Name+")", w)),
+			mut.Render(v.Marquee.FitLine("b: band "+v.Frontend.SKU+" ("+v.Frontend.Name+")", w)),
 		)
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
@@ -943,7 +1020,7 @@ func (v SubGHzView) renderSpec(w, h int, pal theme.Palette, focused bool) []stri
 		})
 		lines = append(lines, canvasRows...)
 		if !v.SpecFull {
-			modeHint := "⏎:cap f:full"
+			modeHint := "Ent:cap f:full"
 			if !usedSixel {
 				modeHint = fmt.Sprintf("pk %.1fM", peak.FreqMHz)
 			}
@@ -965,9 +1042,9 @@ func (v SubGHzView) renderSpec(w, h int, pal theme.Palette, focused bool) []stri
 	rows := clampInt(h-len(lines)-2, 2, 8)
 	bars := renderSpectrumBars(vals, max(8, w), rows, cur, v.ASCII, pal)
 	lines = append(lines, bars...)
-	hint := "←→/a d cur  ⏎ capture  m wfall"
+	hint := "a/d cur  Ent cap  m wfall  b band"
 	if !v.SpecActive {
-		hint = "←→/a d cur  ⏎ capture  Space go"
+		hint = "a/d cur  Ent cap  Space sweep"
 	}
 	lines = append(lines,
 		lbl.Render("Curs ")+txt.Render(v.Marquee.FitLine(fmt.Sprintf("%.2f MHz %.0f dBm %s", selMHz, v.SpecPts[cur].RSSIdBm, v.SpecZoomLabel()), max(1, w-5))),
@@ -985,6 +1062,7 @@ func (v SubGHzView) renderJam(w, h int, pal theme.Palette, focused bool) []strin
 	rng := v.currentJamRange()
 	pwr := v.currentJamPower()
 	modeName := subghz.SubJamModeName(v.JamMode)
+	hopMS := v.JamHopMS()
 	rangeDesc := fmt.Sprintf("%.2f-%.2fM", rng.StartMHz, rng.EndMHz)
 	if rng.StartMHz == rng.EndMHz {
 		rangeDesc = fmt.Sprintf("%.2f MHz", rng.StartMHz)
@@ -994,7 +1072,7 @@ func (v SubGHzView) renderJam(w, h int, pal theme.Palette, focused bool) []strin
 		return RenderConfirm(ConfirmOpts{
 			Title:   "Start Sub-GHz Jam",
 			Warning: "Transmit RF interference on " + rangeDesc,
-			Detail:  fmt.Sprintf("%s · %s · %s", modeName, pwr.Label, v.Mod),
+			Detail:  fmt.Sprintf("%s · %s · hop %dms", modeName, pwr.Label, hopMS),
 			Safety:  "Antenna attached · Authorized testing only",
 			Verb:    "Jam",
 			Focused: focused,
@@ -1013,8 +1091,8 @@ func (v SubGHzView) renderJam(w, h int, pal theme.Palette, focused bool) []strin
 		lines = append(lines,
 			warn.Render(fmt.Sprintf(" Jamming %s (%ds)", modeName, elapsed)),
 			PaneRow("Freq", fmt.Sprintf("%.2f MHz  (%s)", curMHz, rng.Name), labelW, w, pal),
-			PaneRowStyled("Power", warn.Render(pwr.Label+" · "+v.Mod.String()), labelW, w, pal),
-			PaneRow("TX", fmt.Sprintf("%d bursts", v.JamCycles), labelW, w, pal),
+			PaneRowStyled("Power", warn.Render(fmt.Sprintf("%s · hop %dms", pwr.Label, hopMS)), labelW, w, pal),
+			PaneRow("TX", fmt.Sprintf("%d frames", v.JamCycles), labelW, w, pal),
 			SelectableRow(SelectionMarker(true, v.ASCII)+"[Esc] Stop jammer", true, focused, w, pal),
 		)
 		return v.Marquee.SplitLinesPadded(lines, w, h)
@@ -1034,41 +1112,19 @@ func (v SubGHzView) renderJam(w, h int, pal theme.Palette, focused bool) []strin
 	}{
 		{"Mode", modeName, txt},
 		{"Range", rng.Name + " (" + rng.Note + ")", txt},
+		{"Freq", fmt.Sprintf("%.2f MHz [Ent]", v.EffectiveJamFreqMHz()), txt},
+		{"Hop", fmt.Sprintf("%d ms", hopMS), txt},
 		{"Power", pwr.Label, pwrSty},
 		{"Mod", v.Mod.String(), txt},
-		{"Action", "Start jammer [Enter]", ok},
+		{"Band", fmt.Sprintf("%s (%s)", v.Frontend.SKU, v.Frontend.Name), txt},
+		{"Action", "Start jammer [Ent]", ok},
 	}
 	avail := h - len(lines)
-	start, end := ScrollWindow(len(rows), v.JamCursor, avail)
+	cur := clampInt(v.JamCursor, 0, len(rows)-1)
+	start, end := ScrollWindow(len(rows), cur, avail)
 	for i := start; i < end; i++ {
 		r := rows[i]
-		lines = append(lines, FormRow(r.lbl, r.val, labelW, i == v.JamCursor, focused, v.ASCII, r.sty, w, pal))
-	}
-	return v.Marquee.SplitLinesPadded(lines, w, h)
-}
-
-func (v SubGHzView) renderFreq(w, h int, pal theme.Palette, focused bool) []string {
-	txt := styleText(pal)
-	ok := styleSuccess(pal)
-
-	rows := []struct{ K, V string }{
-		{"Band", v.Frontend.SKU + " (" + v.Frontend.Name + ")"},
-		{"Frequency", fmt.Sprintf("%.2f MHz", v.FreqMHz())},
-		{"Modulation", v.Mod.String()},
-		{"Preset", v.currentPreset().Preset},
-		{"Safe TX", subghz.CC1101PowerPresets[0].Label + " (replay default)"},
-	}
-	lines := []string{subHeader("Sub-GHz Settings", v.badge(false, pal), w, pal)}
-	avail := h - 1
-	start, end := ScrollWindow(len(rows)+1, v.FreqRow, avail)
-	const labelW = 10
-	for i := start; i < end; i++ {
-		if i == len(rows) {
-			lines = append(lines, FormRow("Cycle", "< Prev / Next >", labelW, i == v.FreqRow, focused, v.ASCII, ok, w, pal))
-			continue
-		}
-		r := rows[i]
-		lines = append(lines, FormRow(r.K, r.V, labelW, i == v.FreqRow, focused, v.ASCII, txt, w, pal))
+		lines = append(lines, FormRow(r.lbl, r.val, labelW, i == cur, focused, v.ASCII, r.sty, w, pal))
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }

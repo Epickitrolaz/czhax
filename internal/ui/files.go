@@ -948,7 +948,7 @@ func (v FilesView) renderPlay(w, h int, pal theme.Palette, focused bool) []strin
 	}
 	boxLines = append(boxLines, " "+sec.Render(fmt.Sprintf("%s %s", MiniBar(ratio, barW, v.ASCII), clock)))
 
-	controls := "⏎ Pause   ← -5s   → +5s"
+	controls := "Ent Pause   ← -5s   → +5s"
 	if !v.Player.Controllable() {
 		controls = "Esc Stop"
 	}

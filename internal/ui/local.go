@@ -724,7 +724,7 @@ func (v LocalView) renderResults(w, h int, pal theme.Palette, focused bool) []st
 	case v.ScanErr != "" && len(v.Result.Hosts) == 0:
 		lines = append(lines, " "+danger.Render("Scan failed:"))
 		lines = append(lines, " "+muted.Render(v.Marquee.Truncate(v.ScanErr, max(6, w-1))))
-		lines = append(lines, " "+muted.Render("⏎: retry  Esc: back"))
+		lines = append(lines, " "+muted.Render("Ent: retry  Esc: back"))
 
 	case len(v.Result.Hosts) == 0:
 		msg := "No live hosts found"
@@ -732,7 +732,7 @@ func (v LocalView) renderResults(w, h int, pal theme.Palette, focused bool) []st
 			msg = "Scan stopped (0 hosts)"
 		}
 		lines = append(lines, " "+muted.Render(msg))
-		lines = append(lines, " "+muted.Render("⏎: rescan  Esc: back"))
+		lines = append(lines, " "+muted.Render("Ent: rescan  Esc: back"))
 
 	default:
 		cursor := clampIndex(v.HostCursor, len(v.Result.Hosts))
@@ -819,7 +819,7 @@ func (v LocalView) buildHostRows(w int, pal theme.Palette, host localscan.Host) 
 	case host.PortsScanned:
 		rows = append(rows, PaneRowStyled("Ports", muted.Render("0 open (scanned)"), labelW, w, pal))
 	default:
-		rows = append(rows, PaneRowStyled("Ports", muted.Render("not scanned (⏎/s:scan)"), labelW, w, pal))
+		rows = append(rows, PaneRowStyled("Ports", muted.Render("not scanned (Ent/s:scan)"), labelW, w, pal))
 	}
 	return rows
 }

@@ -128,7 +128,7 @@ func (m AppModel) localDHCPHints() []Hint {
 		{Key: "↑↓", Desc: "sel"},
 		{Key: "←→", Desc: "chg"},
 		{Key: "m", Desc: "probe/flood"},
-		{Key: "⏎", Desc: "run"},
+		{Key: "Ent", Desc: "run"},
 		{Key: "Esc", Desc: "tabs"},
 	}
 }

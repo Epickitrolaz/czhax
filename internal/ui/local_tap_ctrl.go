@@ -119,7 +119,7 @@ func (m AppModel) localTapHints() []Hint {
 	return []Hint{
 		{Key: "↑↓", Desc: "sel"},
 		{Key: "←→", Desc: "chg"},
-		{Key: "⏎", Desc: "start"},
+		{Key: "Ent", Desc: "start"},
 		{Key: "Esc", Desc: "tabs"},
 	}
 }

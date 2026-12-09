@@ -58,7 +58,7 @@ Every screen is composed of:
 │ ...     │ content rows                        │
 │         │                                     │
 ├─────────┴─────────────────────────────────────┤
-│ ↑↓:view ←→:tab ⏎:enter r:ref ?:help q:quit     │
+│ ↑↓:view ←→:tab Ent:enter r:ref ?:help q:quit     │
 └───────────────────────────────────────────────┘
 ```
 

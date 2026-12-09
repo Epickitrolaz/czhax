@@ -952,7 +952,7 @@ func (v BluetoothScanView) renderList(w, h int, pal theme.Palette, focused bool)
 	case len(v.Devices) == 0:
 		if !v.HasScanned {
 			lines = append(lines, " "+muted.Render("No scan yet"))
-			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("s / ⏎: scan "+hci, max(6, w-1))))
+			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("s / Ent: scan "+hci, max(6, w-1))))
 		} else {
 			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("No devices on "+hci, max(6, w-1))))
 			lines = append(lines, " "+muted.Render("s: rescan"))

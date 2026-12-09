@@ -1866,6 +1866,9 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	}
+	if m.Focus == FocusContent && m.ActiveView == ViewSubGHz && m.SubGHz.IsTextInput() {
+		return m.handleSubGHzTextKey(k, msg)
+	}
 
 	if m.Focus == FocusContent && m.ActiveView == ViewIR {
 		m.IR.Tab = IRTab(m.ActiveTabs[ViewIR])
@@ -3921,7 +3924,7 @@ func (m AppModel) finishScreen(screen string, w, h int, pal theme.Palette, bezel
 	label := styleMuted(pal).
 		Render(fmt.Sprintf("M5Stack Cardputer Zero · %dx%d (320x170 ST7789)", w, h))
 	fnLegend := styleMuted(pal).
-		Render("↑↓ view · ←→ tab · ⏎ enter · Esc tabs · r refresh · ? help")
+		Render("↑↓ view · ←→ tab · Ent enter · Esc tabs · r refresh · ? help")
 
 	composed := lipgloss.JoinVertical(lipgloss.Center, label, frame, fnLegend)
 	return lipgloss.Place(m.TermW, m.TermH, lipgloss.Center, lipgloss.Center, composed), overflow
@@ -3973,7 +3976,7 @@ func (m AppModel) currentHints() []Hint {
 		return []Hint{
 			{Key: "↑↓", Desc: "view"},
 			{Key: "←→", Desc: "tab"},
-			{Key: "⏎", Desc: "enter"},
+			{Key: "Ent", Desc: "enter"},
 			{Key: "r", Desc: "ref"},
 			{Key: "?", Desc: "help"},
 			{Key: "q", Desc: "quit"},
@@ -3987,30 +3990,30 @@ func (m AppModel) currentHints() []Hint {
 		case scanModeActions:
 			return []Hint{
 				{Key: "↑↓", Desc: "sel"},
-				{Key: "⏎", Desc: "run"},
+				{Key: "Ent", Desc: "run"},
 				{Key: "Esc", Desc: "back"},
 			}
 		case scanModeDetail:
 			return []Hint{
 				{Key: "↑↓", Desc: "scr"},
-				{Key: "⏎", Desc: "conn"},
+				{Key: "Ent", Desc: "conn"},
 				{Key: "Esc", Desc: "back"},
 			}
 		case scanModePickIface:
 			return []Hint{
 				{Key: "↑↓", Desc: "if"},
-				{Key: "⏎", Desc: "use"},
+				{Key: "Ent", Desc: "use"},
 				{Key: "Esc", Desc: "back"},
 				{Key: "q", Desc: "quit"},
 			}
 		case scanModeSSID:
 			return []Hint{
-				{Key: "⏎", Desc: "next"},
+				{Key: "Ent", Desc: "next"},
 				{Key: "Esc", Desc: "back"},
 			}
 		case scanModePassword:
 			return []Hint{
-				{Key: "⏎", Desc: "conn"},
+				{Key: "Ent", Desc: "conn"},
 				{Key: "Tab", Desc: "vis"},
 				{Key: "Esc", Desc: "back"},
 			}
@@ -4023,9 +4026,9 @@ func (m AppModel) currentHints() []Hint {
 			}
 			return []Hint{{Key: "Esc", Desc: "back"}, {Key: "q", Desc: "quit"}}
 		case scanModeWPSMenu:
-			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "⏎", Desc: "run"}, {Key: "Esc", Desc: "back"}}
+			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "run"}, {Key: "Esc", Desc: "back"}}
 		case scanModeWPSPin:
-			return []Hint{{Key: "⏎", Desc: "run"}, {Key: "Esc", Desc: "back"}}
+			return []Hint{{Key: "Ent", Desc: "run"}, {Key: "Esc", Desc: "back"}}
 		case scanModeWPSRun:
 			if m.WifiScan.WPSActive {
 				return []Hint{{Key: "Esc", Desc: "stop"}, {Key: "q", Desc: "stop"}}
@@ -4043,7 +4046,7 @@ func (m AppModel) currentHints() []Hint {
 				{Key: "←→", Desc: "if"},
 				{Key: "s", Desc: "scan"},
 				{Key: "o", Desc: "color"},
-				{Key: "⏎", Desc: "act"},
+				{Key: "Ent", Desc: "act"},
 				{Key: "Esc", Desc: "tabs"},
 			}
 		}
@@ -4057,61 +4060,61 @@ func (m AppModel) currentHints() []Hint {
 		}
 		switch m.Local.Mode {
 		case localModeOptions:
-			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "⏎", Desc: "scan"}, {Key: "Esc", Desc: "back"}}
+			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "scan"}, {Key: "Esc", Desc: "back"}}
 		case localModeRunning:
 			return []Hint{{Key: "Esc", Desc: "stop"}, {Key: "q", Desc: "stop"}}
 		case localModeResults:
 			if len(m.Local.Result.Hosts) > 0 {
-				return []Hint{{Key: "↑↓", Desc: "host"}, {Key: "⏎", Desc: "ports"}, {Key: "s", Desc: "scan"}, {Key: "Esc", Desc: "opts"}}
+				return []Hint{{Key: "↑↓", Desc: "host"}, {Key: "Ent", Desc: "ports"}, {Key: "s", Desc: "scan"}, {Key: "Esc", Desc: "opts"}}
 			}
-			return []Hint{{Key: "⏎", Desc: "rescan"}, {Key: "Esc", Desc: "back"}}
+			return []Hint{{Key: "Ent", Desc: "rescan"}, {Key: "Esc", Desc: "back"}}
 		case localModeHostDetail:
 			return []Hint{{Key: "↑↓", Desc: "scr"}, {Key: "s", Desc: "scan"}, {Key: "Esc", Desc: "back"}}
 		default:
-			return []Hint{{Key: "↑↓", Desc: "if"}, {Key: "⏎", Desc: "next"}, {Key: "r", Desc: "ref"}, {Key: "Esc", Desc: "tabs"}}
+			return []Hint{{Key: "↑↓", Desc: "if"}, {Key: "Ent", Desc: "next"}, {Key: "r", Desc: "ref"}, {Key: "Esc", Desc: "tabs"}}
 		}
 	}
 	if m.ActiveView == ViewBluetooth {
 		if m.ActiveTabs[ViewBluetooth] == BTTabEmu {
 			switch m.BluetoothEmu.Mode {
 			case btEmuEditName, btEmuEditCoD, btEmuEditUUID:
-				return []Hint{{Key: "⏎", Desc: "save"}, {Key: "Esc", Desc: "cancel"}}
+				return []Hint{{Key: "Ent", Desc: "save"}, {Key: "Esc", Desc: "cancel"}}
 			case btEmuPlayWAV:
-				return []Hint{{Key: "Esc", Desc: "stop"}, {Key: "⏎", Desc: "stop"}}
+				return []Hint{{Key: "Esc", Desc: "stop"}, {Key: "Ent", Desc: "stop"}}
 			case btEmuActive:
 				switch m.BluetoothEmu.SubMode {
 				case btEmuCtrlLiveKB:
 					return []Hint{{Key: "key", Desc: "type"}, {Key: "Esc", Desc: "menu"}}
 				case btEmuCtrlSendText:
-					return []Hint{{Key: "⏎", Desc: "send"}, {Key: "Esc", Desc: "menu"}}
+					return []Hint{{Key: "Ent", Desc: "send"}, {Key: "Esc", Desc: "menu"}}
 				case btEmuCtrlMacros:
-					return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "⏎", Desc: "send"}, {Key: "Esc", Desc: "menu"}}
+					return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "send"}, {Key: "Esc", Desc: "menu"}}
 				case btEmuCtrlMouse:
-					return []Hint{{Key: "↑↓←→", Desc: "move"}, {Key: "⏎/r", Desc: "click"}, {Key: "+/-", Desc: "spd"}, {Key: "Esc", Desc: "menu"}}
+					return []Hint{{Key: "↑↓←→", Desc: "move"}, {Key: "Ent/r", Desc: "click"}, {Key: "+/-", Desc: "spd"}, {Key: "Esc", Desc: "menu"}}
 				case btEmuCtrlGamepad:
 					return []Hint{{Key: "↑↓←→", Desc: "pad"}, {Key: "zxcv", Desc: "btn"}, {Key: "Esc", Desc: "menu"}}
 				case btEmuCtrlMedia:
-					return []Hint{{Key: "⏎", Desc: "play"}, {Key: "←→", Desc: "trk"}, {Key: "↑↓", Desc: "vol"}, {Key: "Esc", Desc: "menu"}}
+					return []Hint{{Key: "Ent", Desc: "play"}, {Key: "←→", Desc: "trk"}, {Key: "↑↓", Desc: "vol"}, {Key: "Esc", Desc: "menu"}}
 				case btEmuCtrlLog:
 					return []Hint{{Key: "↑↓", Desc: "scr"}, {Key: "Esc", Desc: "menu"}}
 				default:
-					return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "⏎", Desc: "run"}, {Key: "Esc", Desc: "stop"}}
+					return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "run"}, {Key: "Esc", Desc: "stop"}}
 				}
 			default:
-				return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "←→", Desc: "chg"}, {Key: "⏎", Desc: "ok"}, {Key: "Esc", Desc: "tabs"}}
+				return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "←→", Desc: "chg"}, {Key: "Ent", Desc: "ok"}, {Key: "Esc", Desc: "tabs"}}
 			}
 		}
 		switch m.BluetoothScan.Mode {
 		case btModeActions:
-			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "⏎", Desc: "run"}, {Key: "Esc", Desc: "back"}}
+			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "run"}, {Key: "Esc", Desc: "back"}}
 		case btModeCWMenu:
-			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "⏎", Desc: "run"}, {Key: "Esc", Desc: "back"}}
+			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "run"}, {Key: "Esc", Desc: "back"}}
 		case btModeCWAudio:
-			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "⏎", Desc: "play"}, {Key: "Esc", Desc: "back"}}
+			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "play"}, {Key: "Esc", Desc: "back"}}
 		case btModeCWRecord:
-			return []Hint{{Key: "Esc", Desc: "stop"}, {Key: "⏎", Desc: "stop"}}
+			return []Hint{{Key: "Esc", Desc: "stop"}, {Key: "Ent", Desc: "stop"}}
 		case btModeCWTarget:
-			return []Hint{{Key: "⏎", Desc: "save"}, {Key: "Esc", Desc: "cancel"}}
+			return []Hint{{Key: "Ent", Desc: "save"}, {Key: "Esc", Desc: "cancel"}}
 		case btModeDetail:
 			return []Hint{{Key: "↑↓", Desc: "scr"}, {Key: "Esc", Desc: "back"}}
 		case btModeRunning:
@@ -4125,7 +4128,7 @@ func (m AppModel) currentHints() []Hint {
 				{Key: "←→", Desc: "if"},
 				{Key: "s", Desc: "scan"},
 				{Key: "m", Desc: "mode"},
-				{Key: "⏎", Desc: "act"},
+				{Key: "Ent", Desc: "act"},
 				{Key: "Esc", Desc: "tabs"},
 			}
 		}
@@ -4135,18 +4138,18 @@ func (m AppModel) currentHints() []Hint {
 		case filesModeText:
 			return []Hint{{Key: "Ctrl+S", Desc: "save"}, {Key: "Esc", Desc: "back"}}
 		case filesModeInput:
-			return []Hint{{Key: "⏎", Desc: "ok"}, {Key: "Esc", Desc: "cancel"}}
+			return []Hint{{Key: "Ent", Desc: "ok"}, {Key: "Esc", Desc: "cancel"}}
 		case filesModeDelete:
 			return []Hint{{Key: "y", Desc: "delete"}, {Key: "n", Desc: "cancel"}}
 		case filesModeImage:
 			return []Hint{{Key: "Esc", Desc: "back"}}
 		case filesModeRecord:
-			return []Hint{{Key: "Esc", Desc: "stop"}, {Key: "⏎", Desc: "stop"}}
+			return []Hint{{Key: "Esc", Desc: "stop"}, {Key: "Ent", Desc: "stop"}}
 		case filesModePlay:
-			return []Hint{{Key: "⏎", Desc: "pause"}, {Key: "←→", Desc: "±5s"}, {Key: "Esc", Desc: "stop"}}
+			return []Hint{{Key: "Ent", Desc: "pause"}, {Key: "←→", Desc: "±5s"}, {Key: "Esc", Desc: "stop"}}
 		default:
 			return []Hint{
-				{Key: "⏎", Desc: "open"},
+				{Key: "Ent", Desc: "open"},
 				{Key: "n", Desc: "file"},
 				{Key: "m", Desc: "dir"},
 				{Key: "a", Desc: "rec"},
@@ -4169,7 +4172,7 @@ func (m AppModel) currentHints() []Hint {
 		switch m.IR.Tab {
 		case IRTabLearn:
 			if m.IR.NewRemoteInput || m.IR.AwaitBindLabel {
-				return []Hint{{Key: "⏎", Desc: "save"}, {Key: "Esc", Desc: "back"}}
+				return []Hint{{Key: "Ent", Desc: "save"}, {Key: "Esc", Desc: "back"}}
 			}
 			if m.IR.Capturing {
 				return []Hint{{Key: "Esc", Desc: "cancel"}, {Key: "q", Desc: "stop"}}
@@ -4178,9 +4181,9 @@ func (m AppModel) currentHints() []Hint {
 				return []Hint{{Key: "key", Desc: "bind"}, {Key: "Esc", Desc: "back"}}
 			}
 			if m.IR.AwaitBinding {
-				return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "⏎", Desc: "run"}, {Key: "Esc", Desc: "discard"}}
+				return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "run"}, {Key: "Esc", Desc: "discard"}}
 			}
-			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "⏎", Desc: "run"}, {Key: "Esc", Desc: "tabs"}}
+			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "run"}, {Key: "Esc", Desc: "tabs"}}
 		case IRTabBrowse:
 			if m.IR.Remote != nil {
 				if m.IR.GridMode {
@@ -4190,44 +4193,44 @@ func (m AppModel) currentHints() []Hint {
 			}
 			switch m.IR.BrowseMode {
 			case browseModeMatchType:
-				return []Hint{{Key: "↑↓", Desc: "type"}, {Key: "⏎", Desc: "brands"}, {Key: "Esc", Desc: "back"}}
+				return []Hint{{Key: "↑↓", Desc: "type"}, {Key: "Ent", Desc: "brands"}, {Key: "Esc", Desc: "back"}}
 			case browseModeMatchBrand:
 				if m.IR.MatchBrandSearching {
-					return []Hint{{Key: "⏎", Desc: "done"}, {Key: "Esc", Desc: "clear"}}
+					return []Hint{{Key: "Ent", Desc: "done"}, {Key: "Esc", Desc: "clear"}}
 				}
-				return []Hint{{Key: "↑↓", Desc: "brand"}, {Key: "/", Desc: "find"}, {Key: "⏎", Desc: "test"}, {Key: "Esc", Desc: "back"}}
+				return []Hint{{Key: "↑↓", Desc: "brand"}, {Key: "/", Desc: "find"}, {Key: "Ent", Desc: "test"}, {Key: "Esc", Desc: "back"}}
 			case browseModeMatchTest:
-				return []Hint{{Key: "⏎", Desc: "run"}, {Key: "←→", Desc: "step"}, {Key: "y", Desc: "save"}, {Key: "Esc", Desc: "back"}}
+				return []Hint{{Key: "Ent", Desc: "run"}, {Key: "←→", Desc: "step"}, {Key: "y", Desc: "save"}, {Key: "Esc", Desc: "back"}}
 			case browseModeUnivType:
-				return []Hint{{Key: "↑↓", Desc: "type"}, {Key: "⏎", Desc: "open"}, {Key: "Esc", Desc: "back"}}
+				return []Hint{{Key: "↑↓", Desc: "type"}, {Key: "Ent", Desc: "open"}, {Key: "Esc", Desc: "back"}}
 			case browseModeUnivRemote:
 				if m.IR.UnivBlasting {
 					return []Hint{{Key: "Esc", Desc: "stop"}, {Key: "Space", Desc: "stop"}}
 				}
-				return []Hint{{Key: "key/⏎", Desc: "blast"}, {Key: "↑↓", Desc: "sel"}, {Key: "Esc", Desc: "back"}}
+				return []Hint{{Key: "key/Ent", Desc: "blast"}, {Key: "↑↓", Desc: "sel"}, {Key: "Esc", Desc: "back"}}
 			}
 			if m.IR.BrowseSearching {
-				return []Hint{{Key: "⏎", Desc: "done"}, {Key: "Esc", Desc: "clear"}}
+				return []Hint{{Key: "Ent", Desc: "done"}, {Key: "Esc", Desc: "clear"}}
 			}
-			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "m", Desc: "match"}, {Key: "u", Desc: "univ"}, {Key: "/", Desc: "find"}, {Key: "⏎", Desc: "open"}}
+			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "m", Desc: "match"}, {Key: "u", Desc: "univ"}, {Key: "/", Desc: "find"}, {Key: "Ent", Desc: "open"}}
 		default:
 			if m.IR.RemoteMode == remoteModeRemap {
 				if m.IR.RemapAwaitLabel {
-					return []Hint{{Key: "⏎", Desc: "save"}, {Key: "Esc", Desc: "cancel"}}
+					return []Hint{{Key: "Ent", Desc: "save"}, {Key: "Esc", Desc: "cancel"}}
 				}
 				if m.IR.RemapAwaitKey {
 					return []Hint{{Key: "key", Desc: "bind"}, {Key: "Esc", Desc: "cancel"}}
 				}
-				return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "⏎", Desc: "remap"}, {Key: "n", Desc: "name"}, {Key: "x", Desc: "del"}, {Key: "Esc", Desc: "done"}}
+				return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "remap"}, {Key: "n", Desc: "name"}, {Key: "x", Desc: "del"}, {Key: "Esc", Desc: "done"}}
 			}
 			if m.IR.RemoteMode == remoteModeNew {
-				return []Hint{{Key: "⏎", Desc: "create"}, {Key: "Esc", Desc: "cancel"}}
+				return []Hint{{Key: "Ent", Desc: "create"}, {Key: "Esc", Desc: "cancel"}}
 			}
 			if m.IR.RemoteMode == remoteModeList {
-				return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "⏎", Desc: "use"}, {Key: "e", Desc: "map"}, {Key: "l", Desc: "learn"}, {Key: "x", Desc: "del"}}
+				return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "use"}, {Key: "e", Desc: "map"}, {Key: "l", Desc: "learn"}, {Key: "x", Desc: "del"}}
 			}
 			if len(m.IR.Store.Profiles) == 0 {
-				return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "⏎", Desc: "open"}, {Key: "Esc", Desc: "tabs"}}
+				return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "open"}, {Key: "Esc", Desc: "tabs"}}
 			}
 			return []Hint{{Key: "key", Desc: "send"}, {Key: "←→", Desc: "rem"}, {Key: "=", Desc: "remap"}, {Key: "Tab", Desc: "list"}}
 		}
@@ -4235,24 +4238,24 @@ func (m AppModel) currentHints() []Hint {
 	if m.ActiveView == ViewSystem {
 		if m.ActiveTabs[ViewSystem] == SystemTabConfig {
 			if m.SystemConfig.ConfirmReset {
-				return []Hint{{Key: "y/⏎", Desc: "reset"}, {Key: "n/Esc", Desc: "cancel"}}
+				return []Hint{{Key: "y/Ent", Desc: "reset"}, {Key: "n/Esc", Desc: "cancel"}}
 			}
 			if m.SystemConfig.IsTextInput() {
-				return []Hint{{Key: "⏎", Desc: "save"}, {Key: "Esc", Desc: "cancel"}}
+				return []Hint{{Key: "Ent", Desc: "save"}, {Key: "Esc", Desc: "cancel"}}
 			}
 			return []Hint{
 				{Key: "↑↓", Desc: "sel"},
 				{Key: "←→", Desc: "chg"},
-				{Key: "⏎", Desc: "edit"},
+				{Key: "Ent", Desc: "edit"},
 				{Key: "Esc", Desc: "tabs"},
 			}
 		}
 		if m.System.Confirm != "" {
-			return []Hint{{Key: "y/⏎", Desc: m.System.Confirm}, {Key: "n/Esc", Desc: "cancel"}}
+			return []Hint{{Key: "y/Ent", Desc: m.System.Confirm}, {Key: "n/Esc", Desc: "cancel"}}
 		}
 		return []Hint{
 			{Key: "↑↓", Desc: "sel"},
-			{Key: "⏎", Desc: "run"},
+			{Key: "Ent", Desc: "run"},
 			{Key: "Esc", Desc: "tabs"},
 			{Key: "q", Desc: "quit"},
 		}

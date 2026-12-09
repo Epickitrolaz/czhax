@@ -105,7 +105,7 @@ func TestRunCC1101JamStopsCleanly(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
 	defer cancel()
 	var seenCycles int64
-	err := RunCC1101Jam(ctx, bus, CCModOOK, 0, SubJamSweep, 433.0, 434.0, 0.5, func(cycles int64, curMHz float64) {
+	err := RunCC1101Jam(ctx, bus, CCModOOK, 0, SubJamSweep, 433.0, 434.0, 0.5, 15, func(cycles int64, curMHz float64) {
 		seenCycles = cycles
 	})
 	if err != nil {

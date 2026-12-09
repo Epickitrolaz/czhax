@@ -810,7 +810,7 @@ func TestRadioViewsStatesFit(t *testing.T) {
 			{FreqMHz: 868.35, RSSIdBm: -93},
 			{FreqMHz: 915, RSSIdBm: -101},
 		}
-		for tab := SubTabSpec; tab <= SubTabFreq; tab++ {
+		for tab := SubTabSpec; tab <= SubTabJam; tab++ {
 			m.ActiveTabs[ViewSubGHz] = int(tab)
 			m.ActiveView = ViewSubGHz
 			m.Focus = FocusContent
@@ -1390,6 +1390,24 @@ func TestWASDNavigationAndSubGHzWorkflow(t *testing.T) {
 		t.Fatalf("expected ReadRawMode=false after second 'm'")
 	}
 
+	// Verify RF controls live directly inside Read (Band row index 4) with no separate Freq tab.
+	if len(TopViews[ViewSubGHz].Tabs) != 4 {
+		t.Fatalf("expected 4 SubGHz tabs (Spec/Read/Play/Jam), got %v", TopViews[ViewSubGHz].Tabs)
+	}
+	m.ActiveTabs[ViewSubGHz] = int(SubTabRead)
+	m.SubGHz.HasSignal = false
+	m.SubGHz.ReadCursor = 4 // Band
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	m = next.(AppModel)
+	if m.SubGHz.Frontend.SKU != "824" {
+		t.Fatalf("expected SKU cycled to 824 inside Read Band row, got %q", m.SubGHz.Frontend.SKU)
+	}
+	// Restore 424
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	m = next.(AppModel)
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	m = next.(AppModel)
+
 	// Rolling-code detection displays algorithm without decoding.
 	m.SubGHz.HasSignal = true
 	m.SubGHz.LastFreq = 433.92
@@ -1443,8 +1461,33 @@ func TestWASDNavigationAndSubGHzWorkflow(t *testing.T) {
 		m.TermW, m.TermH = sz.w, sz.h
 		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/SubGHz/Jam")
 	}
-	// Move down with WASD 's' through Mode(0) -> Range(1) -> Power(2) -> Mod(3) -> Action(4) and trigger Confirm.
+	// Move through Mode(0) -> Range(1) -> Freq(2) -> test manual Freq edit & Hop(3) interval -> Action(7).
 	m.TermW, m.TermH = 53, 14
+	for i := 0; i < 2; i++ {
+		next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+		m = next.(AppModel)
+	}
+	if m.SubGHz.JamCursor != 2 {
+		t.Fatalf("expected JamCursor=2 (Freq), got %d", m.SubGHz.JamCursor)
+	}
+	m = sendKey(m, "enter")
+	if !m.SubGHz.EditingFreq {
+		t.Fatalf("expected EditingFreq=true after Enter on Jam Freq row")
+	}
+	m.SubGHz.FreqInput = "433.42"
+	m = sendKey(m, "enter")
+	if m.SubGHz.EditingFreq || m.SubGHz.EffectiveJamFreqMHz() != 433.42 {
+		t.Fatalf("expected manual Jam freq 433.42, got %.2f (editing=%v)", m.SubGHz.EffectiveJamFreqMHz(), m.SubGHz.EditingFreq)
+	}
+	// Move to Hop(3) and step interval 25ms -> 50ms.
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	m = next.(AppModel)
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	m = next.(AppModel)
+	if m.SubGHz.JamHopMS() != 50 {
+		t.Fatalf("expected Hop interval 50ms after step, got %dms", m.SubGHz.JamHopMS())
+	}
+	// Move down to Action(7) and trigger Confirm.
 	for i := 0; i < 4; i++ {
 		next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
 		m = next.(AppModel)
@@ -1455,7 +1498,7 @@ func TestWASDNavigationAndSubGHzWorkflow(t *testing.T) {
 	}
 	jamConfirmOut := m.View()
 	assertFitsBounds(t, jamConfirmOut, 53, 14, "53x14/SubGHz/JamConfirm")
-	if !strings.Contains(jamConfirmOut, "-30 dBm") {
-		t.Fatalf("expected lowest power -30 dBm shown in JamConfirm:\n%s", jamConfirmOut)
+	if !strings.Contains(jamConfirmOut, "-30 dBm") || !strings.Contains(jamConfirmOut, "Ent") {
+		t.Fatalf("expected lowest power -30 dBm and crisp Ent keycap shown in JamConfirm:\n%s", jamConfirmOut)
 	}
 }

@@ -87,13 +87,12 @@ Sidebar order: **Status, WiFi, Local, BT, IR, SubGHz, 2.4GHz, SDR, Files, System
 - **Probe** (`p`/`v`/`m` candidates, `a` accepts) and **grid** (`g`) modes.
 
 ### SubGHz — Flipper-style (CC1101)
-- `Spec`: **entry tab** showing full-height Sub-GHz Bars or Waterfall (`m` view, `f` fullscreen, `z/x` zoom, `p` preset, `Space` sweep/pause). Move the cursor with `←→`/`A,D` and press **`Enter`** on any frequency to jump straight to `Read` tuned there.
-- `Read`: unified capture tab with `m` toggling **Classic read** (thresholded burst capture, `Enter` replay, `s` save) and **Raw read** (continuous `.sub` edge recording in `~/czhax/subghz/`). Automatically detects common rolling-code algorithms (`KeeLoq`, `Nice FloR-S`, `Somfy RTS`, `FAAC SLH`, `CAME Atomo`, etc.) and flags them without attempting hop-frame decryption yet.
-- `Play`: browse saved `.sub` captures and key files, inspect rolling-code/encoding classification, decode structure/key metadata (`d` / `Enter` on key files), trigger confirmation-gated raw replay (`Enter`), or delete (`x`).
-- `Jam`: CC1101 interference jammer with **TX power defaulting to lowest (`-30 dBm`)** up to `+10 dBm`, SKU-safe frequency ranges (`Spot`, narrow ISM, wide, full band), and selectable modes (**CW carrier**, **Noise flood**, **Band sweep**, **Burst pulse**), always gated by a TX confirmation screen.
-- `Freq`: **RF front-end setting** — `424` (433 MHz), `824` (868 MHz) or `924` (915 MHz), default **424** (persisted to `~/.config/czhax/config.json`).
+- `Spec`: **entry tab** showing full-height Sub-GHz Bars or Waterfall (`m` view, `f` fullscreen, `z/x` zoom, `p` preset, `b` SKU band `424`/`824`/`924`, `Space` sweep/pause). Move the cursor with `←→`/`A,D` and press **`Enter`** on any frequency to jump straight to `Read` tuned there.
+- `Read`: unified capture tab with **Classic read** ↔ **Raw read** (`m`), rolling-code detection (`KeeLoq`, `Nice FloR-S`, `Somfy RTS`, `FAAC SLH`, `CAME Atomo`, etc., detection-only without hop decryption), plus inline `Freq` (preset step or manual MHz input), `Mod` (`OOK`/`2-FSK`/`GFSK`), and `Band` (`424`/`824`/`924`) controls.
+- `Play`: browse saved `.sub` captures and key files, inspect rolling-code/encoding classification, decode structure/key metadata (`d` / `Enter` on key files), trigger confirmation-gated raw replay (`Enter`), switch band (`b`), or delete (`x`).
+- `Jam`: CC1101 continuous / hopping RF jammer using infinite TXFIFO streaming with **manual `Freq` (spot or exact MHz)**, configurable **`Hop` interval** (`10–500 ms`), **TX power defaulting to lowest (`-30 dBm`)** up to `+10 dBm`, SKU-safe frequency ranges, `Mod`/`Band` controls, and 4 modes (**CW carrier**, **Noise flood**, **Band sweep**, **Burst pulse**), gated by TX confirmation.
 - Capture uses the CC1101 GDO0 edge stream; replay quantises raw timings onto an OOK bit clock through the TX FIFO.
-- **The Hydra RF Sub-GHz front-end is per-SKU**: 424 = 433 MHz, 824 = 868 MHz, 924 = 915 MHz. Use the preset matching the silkscreen.
+- **The Hydra RF Sub-GHz front-end is per-SKU**: 424 = 433 MHz, 824 = 868 MHz, 924 = 915 MHz (persisted to `~/.config/czhax/config.json`). Use the band setting matching the silkscreen.
 
 ### 2.4GHz — Bruce-style (nRF24)
 - `Scan`: full-height RPD spectrum covering the **entire 0–125 band by default**, auto-sweeping on entry with peak hold/decay. Presets for WiFi (1–14, 1–11), BLE, Zigbee, HID, ISM and Full (`p`). RPD is a 1-bit “stronger than −64 dBm” flag, not an RSSI, so averaging/hold is what makes occupied channels readable.
