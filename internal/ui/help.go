@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"github.com/charmbracelet/lipgloss"
 	"github.com/czhax/czhax/internal/theme"
 )
 
@@ -18,8 +17,8 @@ func (v *HelpView) Move(delta int) {
 }
 
 func (v HelpView) RenderLines(w, h int, pal theme.Palette) []string {
-	sec := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
+	sec := styleSecondaryBold(pal)
+	txt := styleText(pal)
 	descW := max(6, w-11)
 
 	rows := []string{

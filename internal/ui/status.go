@@ -26,12 +26,12 @@ func (v *StatusView) Move(delta int, totalRows, visibleH int) {
 }
 
 func (v StatusView) BuildRows(w int, pal theme.Palette, cfg config.Config, snap sysinfo.Snapshot) []string {
-	sec := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	danger := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
+	sec := styleSecondaryBold(pal)
+	ok := styleSuccessBold(pal)
+	warn := styleWarningBold(pal)
+	danger := styleDangerBold(pal)
+	muted := styleMuted(pal)
+	txt := styleText(pal)
 	ascii := cfg.Border == config.BorderAscii
 
 	hw := "Linux " + snap.Arch
@@ -117,7 +117,7 @@ func (v StatusView) RenderLines(w, h int, pal theme.Palette, cfg config.Config, 
 	visible := rows[sc:end]
 	if focused && len(visible) > 0 && maxS > 0 {
 		// Show compact scroll position on last visible line when scrollable
-		muted := lipgloss.NewStyle().Foreground(pal.Muted)
+		muted := styleMuted(pal)
 		indicator := muted.Render(fmt.Sprintf(" %d-%d/%d", sc+1, end, len(rows)))
 		if lipgloss.Width(visible[len(visible)-1])+lipgloss.Width(indicator) <= w {
 			visible[len(visible)-1] += indicator

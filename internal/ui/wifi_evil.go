@@ -523,14 +523,14 @@ func (v *WifiEvilView) Finish(seq int, err error) {
 
 // RenderLines draws the evil tab strictly inside w x h.
 func (v WifiEvilView) RenderLines(w, h int, pal theme.Palette, focused bool) []string {
-	hdr := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	mut := lipgloss.NewStyle().Foreground(pal.Muted)
-	sec := lipgloss.NewStyle().Foreground(pal.Secondary)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	bad := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
+	hdr := styleAccent(pal)
+	mut := styleMuted(pal)
+	sec := styleSecondary(pal)
+	sel := styleSelected(pal)
+	txt := styleText(pal)
+	ok := styleSuccessBold(pal)
+	warn := styleWarningBold(pal)
+	bad := styleDangerBold(pal)
 
 	if v.Mode == evilModeDNS || v.Mode == evilModeDNSEdit {
 		return v.renderDNS(w, h, pal, focused)
@@ -677,13 +677,13 @@ func evilFlags(v WifiEvilView) string {
 // renderDNS draws the DNS redirect editor: one line per rule plus an input box
 // while a new rule is being typed.
 func (v WifiEvilView) renderDNS(w, h int, pal theme.Palette, focused bool) []string {
-	hdr := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	mut := lipgloss.NewStyle().Foreground(pal.Muted)
-	sec := lipgloss.NewStyle().Foreground(pal.Secondary)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	bad := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
+	hdr := styleAccent(pal)
+	mut := styleMuted(pal)
+	sec := styleSecondary(pal)
+	sel := styleSelected(pal)
+	txt := styleText(pal)
+	ok := styleSuccessBold(pal)
+	bad := styleDangerBold(pal)
 
 	wild := wifi.EvilGateway
 	lines := []string{hdr.Render(v.Marquee.FitLine(fmt.Sprintf("DNS redirects (%d)", len(v.DNSRules)), w))}

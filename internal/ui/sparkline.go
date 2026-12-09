@@ -3,7 +3,6 @@ package ui
 import (
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
 	"github.com/czhax/czhax/internal/theme"
 )
 
@@ -21,8 +20,8 @@ func renderSparkline(vals []int, cols int, curIdx int, ascii bool, pal theme.Pal
 	if curCol >= cols {
 		curCol = cols - 1
 	}
-	curStyle := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.Accent)
-	barStyle := lipgloss.NewStyle().Foreground(pal.Success)
+	curStyle := styleCursor(pal)
+	barStyle := styleSuccess(pal)
 	var b strings.Builder
 	for c := 0; c < cols; c++ {
 		start := c * len(vals) / cols
@@ -69,8 +68,8 @@ func renderSpectrumBars(vals []int, cols, rows, curIdx int, ascii bool, pal them
 		blocks = nil
 		fillCh = "#"
 	}
-	barStyle := lipgloss.NewStyle().Foreground(pal.Success)
-	curStyle := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
+	barStyle := styleSuccess(pal)
+	curStyle := styleAccent(pal)
 
 	colVals := make([]int, cols)
 	for c := 0; c < cols; c++ {

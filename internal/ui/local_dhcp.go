@@ -245,14 +245,14 @@ func (v *LocalDHCPView) Finish(seq int, err error) {
 }
 
 func (v LocalDHCPView) RenderLines(w, h int, pal theme.Palette, focused bool) []string {
-	hdr := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	mut := lipgloss.NewStyle().Foreground(pal.Muted)
-	sec := lipgloss.NewStyle().Foreground(pal.Secondary)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	bad := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
+	hdr := styleAccent(pal)
+	mut := styleMuted(pal)
+	sec := styleSecondary(pal)
+	sel := styleSelected(pal)
+	txt := styleText(pal)
+	ok := styleSuccessBold(pal)
+	warn := styleWarningBold(pal)
+	bad := styleDangerBold(pal)
 
 	if v.Mode == dhcpModeRunning {
 		kind := "Probe"

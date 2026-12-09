@@ -207,3 +207,62 @@ func TestSweepCC1101RangeMock(t *testing.T) {
 		t.Fatalf("rssi = %.1f, want -103", pts[0].RSSIdBm)
 	}
 }
+
+func TestRunCC1101SweepStreamsAndStops(t *testing.T) {
+	bus := &MockBus{OnXfer: func(radio RadioID, _ uint32, tx []byte) ([]byte, error) {
+		rx := make([]byte, len(tx))
+		if radio != RadioCC1101 {
+			return rx, nil
+		}
+		switch tx[0] {
+		case 0xC0 | ccStatPARTNUM:
+			rx[1] = 0x00
+		case 0xC0 | ccStatVERSION:
+			rx[1] = 0x14
+		case 0xC0 | ccStatMARCSTATE:
+			rx[1] = 0x0D
+		case 0xC0 | ccStatRSSI:
+			rx[1] = 0xC6
+		case 0x80 | ccRegFREQ2:
+			rx[1] = 0x1E
+		case 0x80 | ccRegFREQ1:
+			rx[1] = 0xC4
+		case 0x80 | ccRegFREQ0:
+			rx[1] = 0xEC
+		case 0x80 | ccRegPKTCTRL1:
+			rx[1] = 0x04
+		case 0x80 | ccRegPKTCTRL0:
+			rx[1] = 0x45
+		}
+		return rx, nil
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	frames := make(chan int, 4)
+	done := make(chan error, 1)
+	go func() {
+		done <- RunCC1101Sweep(ctx, bus, CC1101SweepPreset{Name: "test", StartMHz: 300, EndMHz: 300.5, StepMHz: 0.25}, CCModOOK, 2, func(pts []CC1101SweepPoint, cycle int) {
+			select {
+			case frames <- len(pts):
+			default:
+			}
+		})
+	}()
+	select {
+	case n := <-frames:
+		if n != 3 {
+			t.Fatalf("frame points = %d, want 3", n)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no streaming frame")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("sweep returned %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("sweep did not stop after cancel")
+	}
+}

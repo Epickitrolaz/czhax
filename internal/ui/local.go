@@ -511,14 +511,14 @@ func (v LocalView) RenderLines(w, h int, pal theme.Palette, focused bool) []stri
 }
 
 func (v LocalView) renderIfaces(w, h int, pal theme.Palette, focused bool) []string {
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	sec := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	danger := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
+	accent := styleAccent(pal)
+	sec := styleSecondaryBold(pal)
+	ok := styleSuccessBold(pal)
+	warn := styleWarningBold(pal)
+	danger := styleDangerBold(pal)
+	muted := styleMuted(pal)
+	txt := styleText(pal)
+	sel := styleSelected(pal)
 
 	var badge string
 	switch {
@@ -610,14 +610,14 @@ func (v LocalView) renderIfaces(w, h int, pal theme.Palette, focused bool) []str
 }
 
 func (v LocalView) renderOptions(w, h int, pal theme.Palette, focused bool) []string {
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	sec := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	danger := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
+	accent := styleAccent(pal)
+	sec := styleSecondaryBold(pal)
+	ok := styleSuccessBold(pal)
+	warn := styleWarningBold(pal)
+	danger := styleDangerBold(pal)
+	muted := styleMuted(pal)
+	txt := styleText(pal)
+	sel := styleSelected(pal)
 
 	ifName := v.SelectedIface.Name
 	if ifName == "" {
@@ -694,11 +694,11 @@ func (v LocalView) renderOptions(w, h int, pal theme.Palette, focused bool) []st
 }
 
 func (v LocalView) renderRunning(w, h int, pal theme.Palette) []string {
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	sec := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
+	accent := styleAccent(pal)
+	sec := styleSecondaryBold(pal)
+	warn := styleWarningBold(pal)
+	muted := styleMuted(pal)
+	txt := styleText(pal)
 
 	elapsed := v.ScanElapsed
 	if v.Scanning && !v.ScanStarted.IsZero() {
@@ -744,13 +744,13 @@ func (v LocalView) renderRunning(w, h int, pal theme.Palette) []string {
 }
 
 func (v LocalView) renderResults(w, h int, pal theme.Palette, focused bool) []string {
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	danger := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
+	accent := styleAccent(pal)
+	ok := styleSuccessBold(pal)
+	warn := styleWarningBold(pal)
+	danger := styleDangerBold(pal)
+	muted := styleMuted(pal)
+	txt := styleText(pal)
+	sel := styleSelected(pal)
 
 	var badge string
 	switch {
@@ -872,12 +872,12 @@ func formatPortList(ports []localscan.Port) string {
 }
 
 func (v LocalView) buildHostRows(w int, pal theme.Palette, host localscan.Host) []string {
-	sec := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	danger := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
+	sec := styleSecondaryBold(pal)
+	ok := styleSuccessBold(pal)
+	warn := styleWarningBold(pal)
+	danger := styleDangerBold(pal)
+	muted := styleMuted(pal)
+	txt := styleText(pal)
 
 	valW := max(6, w-9)
 	var rows []string
@@ -919,10 +919,10 @@ func (v LocalView) renderHostDetail(w, h int, pal theme.Palette, focused bool) [
 	if !ok {
 		return v.renderResults(w, h, pal, focused)
 	}
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	sec := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary)
-	okSty := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
+	accent := styleAccent(pal)
+	sec := styleSecondaryBold(pal)
+	okSty := styleSuccessBold(pal)
+	muted := styleMuted(pal)
 
 	rightPill := sec.Render("[s]") + okSty.Render("Scan")
 	titleW := max(6, w-lipgloss.Width(rightPill)-3)

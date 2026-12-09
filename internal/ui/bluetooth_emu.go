@@ -9,7 +9,6 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 	"github.com/czhax/czhax/internal/bluetooth"
 	"github.com/czhax/czhax/internal/theme"
 	"github.com/czhax/czhax/internal/workdir"
@@ -667,10 +666,10 @@ func (v BluetoothEmuView) RenderLines(w, h int, pal theme.Palette, focused bool)
 }
 
 func renderEmuInputBox(buf string, w int, pal theme.Palette, focused bool) string {
-	txt := lipgloss.NewStyle().Bold(true).Foreground(pal.Text)
-	mut := lipgloss.NewStyle().Foreground(pal.Muted)
+	txt := styleTextBold(pal)
+	mut := styleMuted(pal)
 	if focused {
-		txt = lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
+		txt = styleSelected(pal)
 	}
 	fieldW := max(6, w-4)
 	content := tailWindow(buf, fieldW-1) + "_"
@@ -678,9 +677,9 @@ func renderEmuInputBox(buf string, w int, pal theme.Palette, focused bool) strin
 }
 
 func (v BluetoothEmuView) renderTextPrompt(w, h int, pal theme.Palette, title, subtitle, buf string, focused bool) []string {
-	hdr := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	sec := lipgloss.NewStyle().Foreground(pal.Secondary)
-	mut := lipgloss.NewStyle().Foreground(pal.Muted)
+	hdr := styleAccent(pal)
+	sec := styleSecondary(pal)
+	mut := styleMuted(pal)
 	lines := []string{
 		hdr.Render(v.Marquee.FitLine("BT Emu · "+title, w)),
 		sec.Render(v.Marquee.FitLine(subtitle, w)),
@@ -691,10 +690,10 @@ func (v BluetoothEmuView) renderTextPrompt(w, h int, pal theme.Palette, title, s
 }
 
 func (v BluetoothEmuView) renderPlayWAV(w, h int, pal theme.Palette) []string {
-	hdr := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	bad := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
-	mut := lipgloss.NewStyle().Foreground(pal.Muted)
+	hdr := styleAccent(pal)
+	ok := styleSuccessBold(pal)
+	bad := styleDangerBold(pal)
+	mut := styleMuted(pal)
 
 	lines := []string{
 		hdr.Render(v.Marquee.FitLine("Speaker Capture Playback", w)),
@@ -710,13 +709,13 @@ func (v BluetoothEmuView) renderPlayWAV(w, h int, pal theme.Palette) []string {
 }
 
 func (v BluetoothEmuView) renderSetup(w, h int, pal theme.Palette, focused bool) []string {
-	hdr := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	mut := lipgloss.NewStyle().Foreground(pal.Muted)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	bad := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
-	sec := lipgloss.NewStyle().Foreground(pal.Secondary)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
+	hdr := styleAccent(pal)
+	mut := styleMuted(pal)
+	ok := styleSuccessBold(pal)
+	warn := styleWarningBold(pal)
+	bad := styleDangerBold(pal)
+	sec := styleSecondary(pal)
+	sel := styleSelected(pal)
 
 	hci := v.EffectiveHCI()
 	headText := "BT Emu · " + hci
@@ -738,13 +737,13 @@ func (v BluetoothEmuView) renderSetup(w, h int, pal theme.Palette, focused bool)
 		f := fields[i]
 		isSel := i == cur && focused
 		var lbl, val string
-		var valStyle = lipgloss.NewStyle().Foreground(pal.Text)
+		var valStyle = styleText(pal)
 
 		switch f {
 		case emuFieldProfile:
 			lbl = "Type"
 			val = "< " + p.Label + " >"
-			valStyle = lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
+			valStyle = styleAccent(pal)
 		case emuFieldName:
 			lbl = "Name"
 			name := strings.TrimSpace(v.CustomName)
@@ -808,7 +807,7 @@ func (v BluetoothEmuView) renderSetup(w, h int, pal theme.Palette, focused bool)
 		case emuFieldPlayLast:
 			lbl = "Audio"
 			val = "Play " + filepath.Base(v.LastRecordPath)
-			valStyle = lipgloss.NewStyle().Foreground(pal.Accent)
+			valStyle = styleAccentPlain(pal)
 		}
 
 		prefix := "  "
@@ -830,12 +829,12 @@ func (v BluetoothEmuView) renderSetup(w, h int, pal theme.Palette, focused bool)
 }
 
 func (v BluetoothEmuView) renderActive(w, h int, pal theme.Palette, focused bool) []string {
-	hdr := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	mut := lipgloss.NewStyle().Foreground(pal.Muted)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
+	hdr := styleAccent(pal)
+	ok := styleSuccessBold(pal)
+	warn := styleWarningBold(pal)
+	mut := styleMuted(pal)
+	txt := styleText(pal)
+	sel := styleSelected(pal)
 
 	dot := warn.Render("◌")
 	if v.Connected {
@@ -848,7 +847,7 @@ func (v BluetoothEmuView) renderActive(w, h int, pal theme.Palette, focused bool
 	if v.Stopping {
 		sub = warn.Render(v.Marquee.FitLine("Stopping emulator...", w))
 	} else if v.ErrMsg != "" {
-		sub = lipgloss.NewStyle().Bold(true).Foreground(pal.Danger).Render(v.Marquee.FitLine(v.ErrMsg, w))
+		sub = styleDangerBold(pal).Render(v.Marquee.FitLine(v.ErrMsg, w))
 	} else if v.Spec.IsAudio {
 		peer := "Waiting audio host..."
 		if v.Connected {
@@ -1021,7 +1020,7 @@ func (v BluetoothEmuView) renderActive(w, h int, pal theme.Palette, focused bool
 				label = fmt.Sprintf("Event Log (%d)", len(v.Logs))
 			case emuActStop:
 				label = "Stop Emulation"
-				style = lipgloss.NewStyle().Foreground(pal.Danger)
+				style = styleDanger(pal)
 			}
 			prefix := "  "
 			if i == cur {

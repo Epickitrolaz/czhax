@@ -865,12 +865,57 @@ func TestSpectrumDefaultsAndMessages(t *testing.T) {
 	// A completed Sub-GHz sweep fills the spectrum and clears the running flag.
 	m.SubGHz.SpecActive = true
 	m.SubGHz.SpecSeq = 3
-	next, _ = m.Update(subSpecDoneMsg{seq: 3, pts: []subghz.CC1101SweepPoint{
+	next, _ = m.Update(subSpecUpdateMsg{seq: 3, u: subSpecUpdate{cycle: 1, pts: []subghz.CC1101SweepPoint{
 		{FreqMHz: 433.92, RSSIdBm: -55},
 		{FreqMHz: 868.35, RSSIdBm: -88},
-	}})
+	}}})
 	m = next.(AppModel)
-	if m.SubGHz.SpecActive || len(m.SubGHz.SpecPts) != 2 {
-		t.Fatalf("spec points = %d active=%v", len(m.SubGHz.SpecPts), m.SubGHz.SpecActive)
+	if !m.SubGHz.SpecActive || len(m.SubGHz.SpecPts) != 2 || m.SubGHz.SpecCycle != 1 {
+		t.Fatalf("spec points = %d active=%v cycle=%d", len(m.SubGHz.SpecPts), m.SubGHz.SpecActive, m.SubGHz.SpecCycle)
+	}
+	next, _ = m.Update(subSpecDoneMsg{seq: 3})
+	m = next.(AppModel)
+	if m.SubGHz.SpecActive {
+		t.Fatal("expected sweep to stop after done message")
+	}
+}
+
+func TestDesignLanguagePrimitives(t *testing.T) {
+	pal := theme.HighContrast
+	h := PaneHeader("2.4G WiFi 2412-2484 MHz", RenderBadge(BadgeReady, pal), 45, pal)
+	if lipgloss.Width(h) != 45 {
+		t.Fatalf("header width = %d, want 45", lipgloss.Width(h))
+	}
+	if !strings.Contains(h, "RDY") {
+		t.Fatalf("header missing badge: %q", h)
+	}
+	row := SelectableRow(" saved.sub 433.92", true, true, 40, pal)
+	if lipgloss.Width(row) != 40 || !strings.Contains(row, "saved.sub") {
+		t.Fatalf("selection row width=%d %q", lipgloss.Width(row), row)
+	}
+	if styleSelected(pal).GetBackground() != pal.SelectBg || styleSelected(pal).GetForeground() != pal.SelectFg {
+		t.Fatal("focused selection must use the SelectBg/SelectFg roles")
+	}
+	if styleAccent(pal).GetForeground() != pal.Accent {
+		t.Fatal("accent style must use the Accent role")
+	}
+}
+
+func TestSubGHzSpecAutoStartAndStopOnLeave(t *testing.T) {
+	cfg := config.Default()
+	m := NewAppModel(cfg, filepath.Join(t.TempDir(), "config.json"), "v0.6.1")
+	m.ActiveView = ViewSubGHz
+	m.ActiveTabs[ViewSubGHz] = int(SubTabSpec)
+	m.SubGHz.ProbeOK = true
+	m.Focus = FocusTabs
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(AppModel)
+	if m.Focus != FocusContent || !m.SubGHz.SpecActive || cmd == nil {
+		t.Fatalf("expected auto sweep on Spec enter, focus=%v active=%v cmd=%v", m.Focus, m.SubGHz.SpecActive, cmd)
+	}
+	m.ActiveView = View24GHz
+	m.stopSpectrumIfAway()
+	if m.SubGHz.SpecActive {
+		t.Fatal("expected sweep to stop when leaving SubGHz")
 	}
 }

@@ -65,12 +65,12 @@ func (v *WifiView) MoveScroll(delta int, w, h int, pal theme.Palette) {
 }
 
 func (v WifiView) BuildRows(w int, pal theme.Palette, inf wifi.Interface) []string {
-	sec := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	danger := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
+	sec := styleSecondaryBold(pal)
+	ok := styleSuccessBold(pal)
+	warn := styleWarningBold(pal)
+	danger := styleDangerBold(pal)
+	muted := styleMuted(pal)
+	txt := styleText(pal)
 
 	valW := max(6, w-8)
 
@@ -158,7 +158,7 @@ func (v WifiView) BuildRows(w int, pal theme.Palette, inf wifi.Interface) []stri
 }
 
 func (v WifiView) RenderLines(w, h int, pal theme.Palette, focused bool) []string {
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
+	muted := styleMuted(pal)
 
 	if len(v.Interfaces) == 0 {
 		var out []string
@@ -205,9 +205,9 @@ func (v WifiView) RenderLines(w, h int, pal theme.Palette, focused bool) []strin
 }
 
 func renderSelectorBar(names []string, selected, w int, pal theme.Palette, focused bool) string {
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
+	accent := styleAccent(pal)
+	muted := styleMuted(pal)
+	sel := styleSelected(pal)
 
 	badge := fmt.Sprintf("%d/%d", selected+1, len(names))
 	badgeStr := muted.Render(badge)

@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
 	"github.com/czhax/czhax/internal/subghz"
 	"github.com/czhax/czhax/internal/theme"
 )
@@ -70,10 +69,13 @@ type SubGHzView struct {
 
 	SpecActive bool
 	SpecSeq    int
+	SpecCycle  int
 	SpecPts    []subghz.CC1101SweepPoint
 	SpecCursor int
 	SpecPreset int
 	SpecErr    string
+	SpecCancel context.CancelFunc
+	SpecCh     chan subSpecUpdate
 
 	FreqRow int
 }
@@ -83,6 +85,11 @@ type subReadUpdate struct {
 	raw    []int32
 	pulses int
 	err    error
+}
+
+type subSpecUpdate struct {
+	pts   []subghz.CC1101SweepPoint
+	cycle int
 }
 
 // NewSubGHzView creates a Sub-GHz view with safe OOK / lowest-power defaults.
@@ -131,7 +138,18 @@ func (v *SubGHzView) StopAll() {
 	}
 	v.Recording = false
 	v.Playing = false
+	v.StopSpec()
+}
+
+// StopSpec cancels a running streaming spectrum sweep. The next start uses a
+// fresh sequence number so late frames from the old run are ignored.
+func (v *SubGHzView) StopSpec() {
+	if v.SpecCancel != nil {
+		v.SpecCancel()
+		v.SpecCancel = nil
+	}
 	v.SpecActive = false
+	v.SpecCh = nil
 	v.SpecSeq++
 }
 
@@ -163,8 +181,7 @@ func (v *SubGHzView) HandleEsc() bool {
 		return true
 	}
 	if v.SpecActive {
-		v.SpecActive = false
-		v.SpecSeq++
+		v.StopSpec()
 		return true
 	}
 	if v.SavedDetail {
@@ -191,31 +208,29 @@ func (v SubGHzView) RenderLines(w, h int, pal theme.Palette, tab SubGHzTab, focu
 
 func (v SubGHzView) badge(running bool, pal theme.Palette) string {
 	if running {
-		return lipgloss.NewStyle().Bold(true).Foreground(pal.Warning).Render("RUN")
+		return RenderBadge(BadgeRun, pal)
 	}
 	if v.ProbeOK {
-		return lipgloss.NewStyle().Bold(true).Foreground(pal.Success).Render("RDY")
+		return RenderBadge(BadgeReady, pal)
 	}
 	if v.ProbeErr != "" {
-		return lipgloss.NewStyle().Bold(true).Foreground(pal.Danger).Render("ERR")
+		return RenderBadge(BadgeErr, pal)
 	}
-	return lipgloss.NewStyle().Foreground(pal.Muted).Render("IDLE")
+	return RenderBadge(BadgeIdle, pal)
 }
 
 func subHeader(title, badge string, w int, pal theme.Palette) string {
-	hdr := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent).Render(title)
-	gap := max(1, w-lipgloss.Width(hdr)-lipgloss.Width(badge))
-	return hdr + strings.Repeat(" ", gap) + badge
+	return PaneHeader(title, badge, w, pal)
 }
 
 func (v SubGHzView) renderRead(w, h int, pal theme.Palette, focused bool) []string {
-	lbl := lipgloss.NewStyle().Foreground(pal.Secondary)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	mut := lipgloss.NewStyle().Foreground(pal.Muted)
-	ok := lipgloss.NewStyle().Foreground(pal.Success)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	errSt := lipgloss.NewStyle().Foreground(pal.Danger)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
+	lbl := styleSecondary(pal)
+	txt := styleText(pal)
+	mut := styleMuted(pal)
+	ok := styleSuccess(pal)
+	warn := styleWarningBold(pal)
+	errSt := styleDanger(pal)
+	sel := styleSelected(pal)
 
 	freq := v.FreqMHz()
 	lines := []string{subHeader(fmt.Sprintf("Read %.2f MHz", freq), v.badge(v.Listening, pal), w, pal)}
@@ -285,12 +300,12 @@ func (v SubGHzView) renderRead(w, h int, pal theme.Palette, focused bool) []stri
 }
 
 func (v SubGHzView) renderRaw(w, h int, pal theme.Palette, focused bool) []string {
-	lbl := lipgloss.NewStyle().Foreground(pal.Secondary)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	mut := lipgloss.NewStyle().Foreground(pal.Muted)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	ok := lipgloss.NewStyle().Foreground(pal.Success)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
+	lbl := styleSecondary(pal)
+	txt := styleText(pal)
+	mut := styleMuted(pal)
+	warn := styleWarningBold(pal)
+	ok := styleSuccess(pal)
+	sel := styleSelected(pal)
 
 	lines := []string{subHeader(fmt.Sprintf("Read Raw %.2f MHz", v.FreqMHz()), v.badge(v.Recording, pal), w, pal)}
 	if v.Recording {
@@ -325,12 +340,12 @@ func (v SubGHzView) renderRaw(w, h int, pal theme.Palette, focused bool) []strin
 }
 
 func (v SubGHzView) renderSaved(w, h int, pal theme.Palette, focused bool) []string {
-	lbl := lipgloss.NewStyle().Foreground(pal.Secondary)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	mut := lipgloss.NewStyle().Foreground(pal.Muted)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
-	ok := lipgloss.NewStyle().Foreground(pal.Success)
-	errSt := lipgloss.NewStyle().Foreground(pal.Danger)
+	lbl := styleSecondary(pal)
+	txt := styleText(pal)
+	mut := styleMuted(pal)
+	sel := styleSelected(pal)
+	ok := styleSuccess(pal)
+	errSt := styleDanger(pal)
 
 	if v.SavedDetail && v.SavedIdx < len(v.Files) {
 		f := v.Files[v.SavedIdx]
@@ -391,27 +406,32 @@ func (v SubGHzView) renderSaved(w, h int, pal theme.Palette, focused bool) []str
 }
 
 func (v SubGHzView) renderSpec(w, h int, pal theme.Palette, focused bool) []string {
-	lbl := lipgloss.NewStyle().Foreground(pal.Secondary)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	mut := lipgloss.NewStyle().Foreground(pal.Muted)
-	ok := lipgloss.NewStyle().Foreground(pal.Success)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	errSt := lipgloss.NewStyle().Foreground(pal.Danger)
+	lbl := styleSecondary(pal)
+	txt := styleText(pal)
+	mut := styleMuted(pal)
+	ok := styleSuccess(pal)
+	warn := styleWarningBold(pal)
+	errSt := styleDanger(pal)
 
 	preset := subghz.CC1101SweepPresetByIndex(v.SpecPreset)
-	lines := []string{subHeader(fmt.Sprintf("Sub-GHz %s", preset.Name), v.badge(v.SpecActive, pal), w, pal)}
-	if v.SpecActive {
-		lines = append(lines, warn.Render(fmt.Sprintf("Sweeping %.0f-%.0f MHz...", preset.StartMHz, preset.EndMHz)))
-		return v.Marquee.SplitLinesPadded(lines, w, h)
+	title := fmt.Sprintf("Sub-GHz %s", preset.Name)
+	if v.SpecActive && v.SpecCycle > 0 {
+		title = fmt.Sprintf("Sub-GHz %s cycle %d", preset.Name, v.SpecCycle+1)
 	}
+	lines := []string{subHeader(title, v.badge(v.SpecActive, pal), w, pal)}
 	if v.SpecErr != "" {
 		lines = append(lines, errSt.Render(Truncate(v.SpecErr, w)))
+	}
+	if v.SpecActive && len(v.SpecPts) == 0 {
+		lines = append(lines, warn.Render(fmt.Sprintf("Sweeping %.0f-%.0f MHz...", preset.StartMHz, preset.EndMHz)))
+		lines = append(lines, mut.Render("Space: stop  p: preset"))
+		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 	if len(v.SpecPts) == 0 {
 		lines = append(lines,
 			lbl.Render("Range ")+txt.Render(fmt.Sprintf("%.0f-%.0f MHz", preset.StartMHz, preset.EndMHz)),
-			mut.Render("Space: full-range sweep"),
-			mut.Render("b: preset  ←→: cursor"),
+			mut.Render("Enter/Space: start auto sweep"),
+			mut.Render("p: preset  ←→: cursor"),
 		)
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
@@ -436,18 +456,22 @@ func (v SubGHzView) renderSpec(w, h int, pal theme.Palette, focused bool) []stri
 	peak := v.SpecPts[peakIdx]
 	lines = append(lines, lbl.Render("Peak ")+ok.Render(fmt.Sprintf("%.2fM %.0fdBm", peak.FreqMHz, peak.RSSIdBm)))
 	lines = append(lines, bars...)
+	hint := "←→ cur  p preset  Space stop"
+	if !v.SpecActive {
+		hint = "←→ cur  p preset  Space sweep"
+	}
 	lines = append(lines,
 		lbl.Render("Curs ")+txt.Render(fmt.Sprintf("%.2f MHz %.0f dBm", v.SpecPts[cur].FreqMHz, v.SpecPts[cur].RSSIdBm)),
-		mut.Render("←→ cur  b preset  Space sweep"),
+		mut.Render(hint),
 	)
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
 func (v SubGHzView) renderFreq(w, h int, pal theme.Palette, focused bool) []string {
-	lbl := lipgloss.NewStyle().Foreground(pal.Secondary)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	mut := lipgloss.NewStyle().Foreground(pal.Muted)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
+	lbl := styleSecondary(pal)
+	txt := styleText(pal)
+	mut := styleMuted(pal)
+	sel := styleSelected(pal)
 
 	rows := []struct{ K, V string }{
 		{"Frequency", fmt.Sprintf("%.2f MHz", v.FreqMHz())},

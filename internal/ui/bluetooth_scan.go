@@ -896,13 +896,13 @@ func (v BluetoothScanView) RenderLines(w, h int, pal theme.Palette, focused bool
 }
 
 func (v BluetoothScanView) renderList(w, h int, pal theme.Palette, focused bool) []string {
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	sec := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	danger := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
+	accent := styleAccent(pal)
+	sec := styleSecondaryBold(pal)
+	ok := styleSuccessBold(pal)
+	warn := styleWarningBold(pal)
+	danger := styleDangerBold(pal)
+	muted := styleMuted(pal)
+	sel := styleSelected(pal)
 
 	hci := v.EffectiveHCI()
 	ifacePart := sec.Render("If:") + accent.Render(v.Marquee.Truncate(hci, max(5, w-22)))
@@ -1041,14 +1041,14 @@ func (v BluetoothScanView) renderActions(w, h int, pal theme.Palette, focused bo
 		return v.renderList(w, h, pal, focused)
 	}
 
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	sec := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	danger := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
+	accent := styleAccent(pal)
+	sec := styleSecondaryBold(pal)
+	ok := styleSuccessBold(pal)
+	warn := styleWarningBold(pal)
+	danger := styleDangerBold(pal)
+	muted := styleMuted(pal)
+	txt := styleText(pal)
+	sel := styleSelected(pal)
 
 	rightPlain := sec.Render("Esc")
 	titleW := max(6, w-lipgloss.Width(rightPlain)-4)
@@ -1121,11 +1121,11 @@ func (v BluetoothScanView) renderActions(w, h int, pal theme.Palette, focused bo
 }
 
 func (v BluetoothScanView) buildDetailRows(w int, pal theme.Palette, d bluetooth.Device) []string {
-	sec := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
+	sec := styleSecondaryBold(pal)
+	ok := styleSuccessBold(pal)
+	warn := styleWarningBold(pal)
+	muted := styleMuted(pal)
+	txt := styleText(pal)
 
 	valW := max(6, w-9)
 	val := func(s string) string {
@@ -1200,14 +1200,14 @@ func (v BluetoothScanView) renderCWMenu(w, h int, pal theme.Palette, focused boo
 	if !okDev {
 		return v.renderList(w, h, pal, focused)
 	}
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	sec := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	danger := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
+	accent := styleAccent(pal)
+	sec := styleSecondaryBold(pal)
+	ok := styleSuccessBold(pal)
+	warn := styleWarningBold(pal)
+	danger := styleDangerBold(pal)
+	muted := styleMuted(pal)
+	txt := styleText(pal)
+	sel := styleSelected(pal)
 
 	header := " " + muted.Render("◂ ") + accent.Render(v.Marquee.Truncate("Carwhisperer · "+dev.DisplayName(), max(6, w-4)))
 	if h <= 1 {
@@ -1298,12 +1298,12 @@ func checkbox(on bool) string {
 }
 
 func (v BluetoothScanView) renderCWAudio(w, h int, pal theme.Palette, focused bool) []string {
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	sec := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
-	danger := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
+	accent := styleAccent(pal)
+	sec := styleSecondaryBold(pal)
+	muted := styleMuted(pal)
+	danger := styleDangerBold(pal)
+	txt := styleText(pal)
+	sel := styleSelected(pal)
 
 	lines := []string{" " + accent.Render("Play audio")}
 	if h <= 1 {
@@ -1356,11 +1356,11 @@ func (v BluetoothScanView) renderCWAudio(w, h int, pal theme.Palette, focused bo
 }
 
 func (v BluetoothScanView) renderCWTarget(w, h int, pal theme.Palette) []string {
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	sec := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	danger := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
+	accent := styleAccent(pal)
+	sec := styleSecondaryBold(pal)
+	muted := styleMuted(pal)
+	txt := styleText(pal)
+	danger := styleDangerBold(pal)
 	lines := []string{" " + accent.Render("Carwhisperer target address")}
 	lines = append(lines, " "+sec.Render("AA:BB:CC:DD:EE:FF"))
 	fieldW := max(6, w-5)
@@ -1380,10 +1380,10 @@ func (v BluetoothScanView) renderCWTarget(w, h int, pal theme.Palette) []string 
 }
 
 func (v BluetoothScanView) renderCWRecord(w, h int, pal theme.Palette) []string {
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	sec := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
+	accent := styleAccent(pal)
+	sec := styleSecondaryBold(pal)
+	warn := styleWarningBold(pal)
+	muted := styleMuted(pal)
 	lines := []string{" " + accent.Render("Record message")}
 	lines = append(lines, " "+sec.Render("Target ")+muted.Render(v.Marquee.Truncate(v.CWTarget, max(6, w-8))))
 	lines = append(lines, " "+warn.Render(fmt.Sprintf("● REC %s", formatClock(int(v.CWRecordFor.Seconds())))))
@@ -1404,10 +1404,10 @@ func (v BluetoothScanView) renderDetail(w, h int, pal theme.Palette, focused boo
 		return v.renderList(w, h, pal, focused)
 	}
 
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	okStyle := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	danger := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
+	accent := styleAccent(pal)
+	okStyle := styleSuccessBold(pal)
+	danger := styleDangerBold(pal)
+	muted := styleMuted(pal)
 
 	action := muted.Render("[Esc]") + okStyle.Render("Back")
 	actionW := lipgloss.Width(action)
@@ -1450,13 +1450,13 @@ func (v BluetoothScanView) renderDetail(w, h int, pal theme.Palette, focused boo
 }
 
 func (v BluetoothScanView) renderRunning(w, h int, pal theme.Palette) []string {
-	accent := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	sec := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	danger := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
-	muted := lipgloss.NewStyle().Foreground(pal.Muted)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
+	accent := styleAccent(pal)
+	sec := styleSecondaryBold(pal)
+	ok := styleSuccessBold(pal)
+	warn := styleWarningBold(pal)
+	danger := styleDangerBold(pal)
+	muted := styleMuted(pal)
+	txt := styleText(pal)
 
 	label := v.attackLabel()
 	lines := []string{

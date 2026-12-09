@@ -1414,10 +1414,10 @@ func (v SDRView) RenderLines(w, h int, pal theme.Palette, focused bool) []string
 }
 
 func (v SDRView) dongleHeader(w int, pal theme.Palette) string {
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	bad := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	mut := lipgloss.NewStyle().Foreground(pal.Muted)
+	ok := styleSuccessBold(pal)
+	bad := styleDangerBold(pal)
+	warn := styleWarningBold(pal)
+	mut := styleMuted(pal)
 
 	if v.Probing && len(v.Probe.Devices) == 0 {
 		return warn.Render(v.Marquee.FitLine("Probing RTL-SDR...", w))
@@ -1458,14 +1458,14 @@ func fieldRow(w int, focused bool, active bool, lbl, val string, valStyle, sec, 
 }
 
 func (v SDRView) renderRadio(w, h int, pal theme.Palette, focused bool) []string {
-	hdr := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	mut := lipgloss.NewStyle().Foreground(pal.Muted)
-	sec := lipgloss.NewStyle().Foreground(pal.Secondary)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	bad := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
+	hdr := styleAccent(pal)
+	mut := styleMuted(pal)
+	sec := styleSecondary(pal)
+	sel := styleSelected(pal)
+	txt := styleText(pal)
+	ok := styleSuccessBold(pal)
+	warn := styleWarningBold(pal)
+	bad := styleDangerBold(pal)
 
 	if v.RadioMode == sdrRadioEditFreq || v.RadioMode == sdrRadioSaveName {
 		title := "Tune frequency (MHz)"
@@ -1611,14 +1611,14 @@ func (v SDRView) renderRadio(w, h int, pal theme.Palette, focused bool) []string
 }
 
 func (v SDRView) renderSpec(w, h int, pal theme.Palette, focused bool) []string {
-	hdr := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	mut := lipgloss.NewStyle().Foreground(pal.Muted)
-	sec := lipgloss.NewStyle().Foreground(pal.Secondary)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	bad := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
+	hdr := styleAccent(pal)
+	mut := styleMuted(pal)
+	sec := styleSecondary(pal)
+	txt := styleText(pal)
+	ok := styleSuccessBold(pal)
+	warn := styleWarningBold(pal)
+	bad := styleDangerBold(pal)
+	sel := styleSelected(pal)
 
 	// Frequency input overlay (start/end editor).
 	if v.SpecEdit != sdrSpecEditNone {
@@ -1782,7 +1782,7 @@ func (v SDRView) renderSpec(w, h int, pal theme.Palette, focused bool) []string 
 	if v.ASCII {
 		curCh = "|"
 	}
-	cursorStyle := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
+	cursorStyle := styleAccent(pal)
 
 	// Styling is applied to whole runs of identical cells instead of one
 	// lipgloss.Render per cell: on the CM0 the per-cell path cost more than the
@@ -1848,9 +1848,9 @@ func (v SDRView) renderSpec(w, h int, pal theme.Palette, focused bool) []string 
 }
 
 func (v SDRView) renderWaterfall(headLine string, w, h int, pal theme.Palette) []string {
-	hdr := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	sec := lipgloss.NewStyle().Foreground(pal.Secondary)
-	bad := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
+	hdr := styleAccent(pal)
+	sec := styleSecondary(pal)
+	bad := styleDangerBold(pal)
 
 	lines := []string{headLine}
 	sixel := v.Caps.Sixel && v.SixelRow1 > 0 && v.SixelCol1 > 0
@@ -2163,14 +2163,14 @@ func resampleBins(bins []float64, w int) []float64 {
 }
 
 func (v SDRView) renderISM(w, h int, pal theme.Palette, focused bool) []string {
-	hdr := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	mut := lipgloss.NewStyle().Foreground(pal.Muted)
-	sec := lipgloss.NewStyle().Foreground(pal.Secondary)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	bad := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
+	hdr := styleAccent(pal)
+	mut := styleMuted(pal)
+	sec := styleSecondary(pal)
+	sel := styleSelected(pal)
+	txt := styleText(pal)
+	ok := styleSuccessBold(pal)
+	warn := styleWarningBold(pal)
+	bad := styleDangerBold(pal)
 
 	if v.ISMMode == sdrISMDetail && len(v.ISMPackets) > 0 {
 		pkt := v.ISMPackets[clampIndex(v.ISMPktCursor, len(v.ISMPackets))]
@@ -2281,13 +2281,13 @@ func (v SDRView) renderISM(w, h int, pal theme.Palette, focused bool) []string {
 }
 
 func (v SDRView) renderServer(w, h int, pal theme.Palette, focused bool) []string {
-	hdr := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	mut := lipgloss.NewStyle().Foreground(pal.Muted)
-	sec := lipgloss.NewStyle().Foreground(pal.Secondary)
-	sel := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
-	txt := lipgloss.NewStyle().Foreground(pal.Text)
-	ok := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	bad := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
+	hdr := styleAccent(pal)
+	mut := styleMuted(pal)
+	sec := styleSecondary(pal)
+	sel := styleSelected(pal)
+	txt := styleText(pal)
+	ok := styleSuccessBold(pal)
+	bad := styleDangerBold(pal)
 
 	if v.SrvEdit != sdrSrvEditNone {
 		title, hint := "rtl_tcp port", "1024-65535"

@@ -63,6 +63,7 @@ internal/
   ir/library.go            # Provider directory index and remote metadata
   subghz/                  # Hydra RF pure-Go spidev + GPIO v2 drivers (CC1101, nRF24L01+)
   ui/
+    design.go              # Shared palette/style tokens, PaneHeader, PaneRow, SelectableRow, Badge
     layout.go              # TopViews registry, viewport/sidebar sizing, FitLine, SplitLinesPadded, MiniBar
     shell.go               # Top horizontal tab bar, left vertical sidebar, pane divider
     footer.go              # Context-sensitive bottom keyhint bar
@@ -121,6 +122,11 @@ Maintain two explicit focus states in `AppModel`:
 ---
 
 ## 4. Visual Styling & Palette Rules
+
+**The design language is [DESIGN.md](DESIGN.md).** Use the helpers in
+`internal/ui/design.go` (`PaneHeader`, `PaneRow`, `SelectableRow`, `RenderBadge`,
+`styleAccent`, …) rather than constructing colours or selection blocks locally.
+New tabs must follow the checklist in DESIGN.md.
 
 - **Palette**: Always use `theme.HighContrast` from `internal/theme/theme.go`. Do not hardcode ANSI colors or introduce rainbow/per-button coloring.
 - **4-Role Color Hierarchy**:

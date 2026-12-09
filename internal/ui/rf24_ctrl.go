@@ -577,7 +577,7 @@ func (m AppModel) handleG24Key(k string) (tea.Model, tea.Cmd) {
 			if v.ScanCursor < len(v.ScanHits)-1 {
 				v.ScanCursor++
 			}
-		case k == "b":
+		case k == "p":
 			v.ScanPreset = (v.ScanPreset + 1) % len(subghz.NRF24BandPresets)
 			v.ScanHits = nil
 			v.ScanCursor = 0
@@ -758,7 +758,7 @@ func (m AppModel) g24Hints() []Hint {
 		if v.Scanning {
 			return []Hint{{Key: "Space", Desc: "stop"}, {Key: "b", Desc: "band"}}
 		}
-		return []Hint{{Key: "Space", Desc: "scan"}, {Key: "b", Desc: "preset"}, {Key: "a", Desc: "auto"}, {Key: "Esc", Desc: "tabs"}}
+		return []Hint{{Key: "Space", Desc: "scan"}, {Key: "p", Desc: "preset"}, {Key: "a", Desc: "auto"}, {Key: "Esc", Desc: "tabs"}}
 	case G24TabJam:
 		if v.JamActive {
 			return []Hint{{Key: "Esc", Desc: "stop"}}

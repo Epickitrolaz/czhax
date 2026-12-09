@@ -82,10 +82,10 @@ func (o OSDState) Overlay(screen string, w, h int, pal theme.Palette, cfg config
 	bg := pal.HeaderBg
 	bdrSty := lipgloss.NewStyle().Foreground(pal.Accent).Background(bg)
 	padSty := lipgloss.NewStyle().Background(bg)
-	titleSty := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent).Background(bg)
-	secSty := lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary).Background(bg)
-	mutedSty := lipgloss.NewStyle().Foreground(pal.Muted).Background(bg)
-	dangerSty := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger).Background(bg)
+	titleSty := styleAccent(pal).Background(bg)
+	secSty := styleSecondaryBold(pal).Background(bg)
+	mutedSty := styleMuted(pal).Background(bg)
+	dangerSty := styleDangerBold(pal).Background(bg)
 
 	var titlePlain, titleStyled string
 	if o.Kind == OSDBrightness {

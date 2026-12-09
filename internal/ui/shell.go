@@ -21,14 +21,14 @@ func RenderTopRow(sideW, mainW int, pal theme.Palette, cfg config.Config, active
 		vbar = "|"
 	}
 
-	brandStyle := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.Accent)
-	divStyle := lipgloss.NewStyle().Foreground(pal.Border)
-	activeTabFocused := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
-	activeTabPassive := lipgloss.NewStyle().Bold(true).Underline(true).Foreground(pal.Accent)
-	tabStyle := lipgloss.NewStyle().Foreground(pal.Muted)
-	okStyle := lipgloss.NewStyle().Bold(true).Foreground(pal.Success)
-	warnStyle := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
-	dangerStyle := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
+	brandStyle := styleCursor(pal)
+	divStyle := styleBorder(pal)
+	activeTabFocused := styleSelected(pal)
+	activeTabPassive := styleAccentUnderline(pal)
+	tabStyle := styleMuted(pal)
+	okStyle := styleSuccessBold(pal)
+	warnStyle := styleWarningBold(pal)
+	dangerStyle := styleDangerBold(pal)
 
 	brandTxt := "CZHAX"
 	if sideW >= 8 {
@@ -55,7 +55,7 @@ func RenderTopRow(sideW, mainW int, pal theme.Palette, cfg config.Config, active
 		if snap.WifiUp {
 			stParts = append(stParts, okStyle.Render("W"))
 		} else {
-			stParts = append(stParts, lipgloss.NewStyle().Bold(true).Foreground(pal.Secondary).Render("N"))
+			stParts = append(stParts, styleSecondaryBold(pal).Render("N"))
 		}
 	}
 	statusStr := strings.Join(stParts, " ")
@@ -104,7 +104,7 @@ func RenderDividerRow(sideW, mainW int, pal theme.Palette, cfg config.Config) st
 	if ascii {
 		h, cross = "-", "+"
 	}
-	divStyle := lipgloss.NewStyle().Foreground(pal.Border)
+	divStyle := styleBorder(pal)
 	return divStyle.Render(strings.Repeat(h, sideW) + cross + strings.Repeat(h, mainW))
 }
 
@@ -115,9 +115,9 @@ func RenderSidebarColumn(sideW, bodyH int, pal theme.Palette, cfg config.Config,
 		marker = ">"
 	}
 
-	selFocused := lipgloss.NewStyle().Bold(true).Foreground(pal.SelectFg).Background(pal.SelectBg)
-	selPassive := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
-	itemStyle := lipgloss.NewStyle().Foreground(pal.Text)
+	selFocused := styleSelected(pal)
+	selPassive := styleAccent(pal)
+	itemStyle := styleText(pal)
 
 	start, end := ScrollWindow(len(TopViews), int(active), bodyH)
 	lines := make([]string, 0, bodyH)
@@ -150,7 +150,7 @@ func JoinPaneColumns(sideLines []string, mainLines []string, sideW, mainW, bodyH
 	if ascii {
 		vbar = "|"
 	}
-	div := lipgloss.NewStyle().Foreground(pal.Border).Render(vbar)
+	div := styleBorder(pal).Render(vbar)
 
 	paddedMain := SplitLinesPadded(mainLines, mainW, bodyH)
 	rows := make([]string, 0, bodyH)
