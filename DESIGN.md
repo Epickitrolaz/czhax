@@ -77,6 +77,8 @@ Every screen is composed of:
     across shell chrome, rows, and overlays.
   - `nav_mode=fn_soft` binds `Alt+F/X/Z/C` everywhere (and `f/x/z/c` inside
     `FocusTabs`) alongside arrow keys for keyboards without dedicated arrows.
+  - `nav_mode=wasd` enables `W/S/A/D` everywhere alongside arrows (`W/S/A/D`
+    also work in `FocusTabs` and `SubGHz Spec` under default settings).
 - The **pane** owns its own header; do not repeat the view name in the header
   unless it adds context (`2.4G Full`, `Sub-GHz 433`).
 
@@ -195,6 +197,9 @@ footer and the on-screen hints agree.
   text header row and gives the rest to the canvas (`318×156` on 53×14).
 - Emit one Sixel DCS per frame, positioned with `WrapSixelAt`; never paint over
   the sidebar or header.
+- Whenever switching tabs/views away from Sixel, toggling fullscreen, or
+  showing Help/OSD over Sixel, issue `tea.ClearScreen` so no stale Sixel pixels
+  remain in the terminal framebuffer.
 - The cursor is part of the image (crosshair); do not add a duplicate marker
   row.
 - Suppress Sixel while an OSD/help overlay is visible.

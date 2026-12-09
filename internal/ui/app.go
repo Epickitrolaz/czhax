@@ -887,7 +887,69 @@ func (m *AppModel) setStatus(msg string) tea.Cmd {
 	})
 }
 
+func (m AppModel) usesSixelGraphics() bool {
+	if !m.TermCaps.Sixel || m.ShowHelp || m.OSD.Visible {
+		return false
+	}
+	_, _, bezel := ResolveViewport(m.TermW, m.TermH, m.Cfg.Viewport)
+	if bezel {
+		return false
+	}
+	switch {
+	case m.ActiveView == ViewSubGHz &&
+		SubGHzTab(m.ActiveTabs[ViewSubGHz]) == SubTabSpec &&
+		m.SubGHz.SpecView == subSpecViewWaterfall &&
+		(m.SubGHz.SpecActive || len(m.SubGHz.SpecPts) > 0):
+		return true
+	case m.ActiveView == ViewSDR &&
+		SDRTab(m.ActiveTabs[ViewSDR]) == SDRTabSpec &&
+		m.SDR.SpecView == sdrSpecViewWaterfall &&
+		(m.SDR.SpecActive || m.SDR.SpecHasFrame):
+		return true
+	case m.ActiveView == ViewFiles &&
+		m.Files.Mode == filesModeImage &&
+		m.Files.Image != nil:
+		return true
+	}
+	return false
+}
+
+func (m AppModel) isFullscreenWaterfall() bool {
+	if m.ActiveView == ViewSubGHz && SubGHzTab(m.ActiveTabs[ViewSubGHz]) == SubTabSpec {
+		return m.SubGHz.SpecFull && m.SubGHz.SpecView == subSpecViewWaterfall
+	}
+	if m.ActiveView == ViewSDR && SDRTab(m.ActiveTabs[ViewSDR]) == SDRTabSpec {
+		return m.SDR.SpecFull && m.SDR.SpecView == sdrSpecViewWaterfall
+	}
+	return false
+}
+
 func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	wasSixel := m.usesSixelGraphics()
+	wasFull := m.isFullscreenWaterfall()
+	oldView := m.ActiveView
+	oldTab := m.ActiveTabs[oldView]
+
+	next, cmd := m.updateInner(msg)
+	nm, ok := next.(AppModel)
+	if !ok {
+		return next, cmd
+	}
+	if wasSixel {
+		isSixel := nm.usesSixelGraphics()
+		isFull := nm.isFullscreenWaterfall()
+		if !isSixel || wasFull != isFull || nm.ActiveView != oldView || nm.ActiveTabs[nm.ActiveView] != oldTab {
+			if cmd == nil {
+				cmd = tea.ClearScreen
+			} else {
+				cmd = tea.Batch(tea.ClearScreen, cmd)
+			}
+		}
+	}
+	return nm, cmd
+}
+
+func (m AppModel) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.TermW = msg.Width
@@ -1944,6 +2006,9 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			m.SDR.Probing = true
 			return m, tea.Batch(m.setStatus("Probing RTL-SDR..."), probeSDRCmd(false))
+		}
+		if m.ActiveView == ViewSubGHz && m.Focus == FocusContent {
+			return m.handleSubGHzKey(k)
 		}
 		m.Snap = sysinfo.Collect()
 		m.System.RefreshBootState()
@@ -3511,6 +3576,14 @@ func (m *AppModel) cycleTab(delta int) {
 	if m.ActiveView == ViewSDR {
 		m.SDR.Tab = SDRTab(m.ActiveTabs[ViewSDR])
 	}
+	if m.ActiveView == ViewSubGHz {
+		if SubGHzTab(m.ActiveTabs[ViewSubGHz]) == SubTabSaved {
+			m.SubGHz.RefreshFiles()
+		}
+		if SubGHzTab(m.ActiveTabs[ViewSubGHz]) != SubTabSpec {
+			m.SubGHz.SpecFull = false
+		}
+	}
 	m.stopSpectrumIfAway()
 }
 
@@ -3521,6 +3594,14 @@ func (m *AppModel) stopSpectrumIfAway() {
 	if m.SubGHz.SpecActive &&
 		(m.ActiveView != ViewSubGHz || SubGHzTab(m.ActiveTabs[ViewSubGHz]) != SubTabSpec) {
 		m.SubGHz.StopSpec()
+	}
+	if m.SubGHz.SpecFull &&
+		(m.ActiveView != ViewSubGHz || SubGHzTab(m.ActiveTabs[ViewSubGHz]) != SubTabSpec) {
+		m.SubGHz.SpecFull = false
+	}
+	if m.SDR.SpecFull &&
+		(m.ActiveView != ViewSDR || SDRTab(m.ActiveTabs[ViewSDR]) != SDRTabSpec) {
+		m.SDR.SpecFull = false
 	}
 	if m.G24GHz.Scanning &&
 		(m.ActiveView != View24GHz || G24Tab(m.ActiveTabs[View24GHz]) != G24TabScan) {
@@ -3535,6 +3616,11 @@ func (m AppModel) isUp(k string) bool {
 	if m.Cfg.NavMode == config.NavFnSoft {
 		return k == "alt+f" || (m.Focus == FocusTabs && k == "f")
 	}
+	if m.Cfg.NavMode == config.NavWASD || m.Focus == FocusTabs {
+		if k == "w" {
+			return true
+		}
+	}
 	return m.Cfg.NavMode == config.NavArrowsVim && k == "k"
 }
 
@@ -3544,6 +3630,11 @@ func (m AppModel) isDown(k string) bool {
 	}
 	if m.Cfg.NavMode == config.NavFnSoft {
 		return k == "alt+x" || (m.Focus == FocusTabs && k == "x")
+	}
+	if m.Cfg.NavMode == config.NavWASD || m.Focus == FocusTabs {
+		if k == "s" {
+			return true
+		}
 	}
 	return m.Cfg.NavMode == config.NavArrowsVim && k == "j"
 }
@@ -3555,6 +3646,11 @@ func (m AppModel) isLeft(k string) bool {
 	if m.Cfg.NavMode == config.NavFnSoft {
 		return k == "alt+z" || (m.Focus == FocusTabs && k == "z")
 	}
+	if m.Cfg.NavMode == config.NavWASD || m.Focus == FocusTabs {
+		if k == "a" {
+			return true
+		}
+	}
 	return m.Cfg.NavMode == config.NavArrowsVim && k == "h"
 }
 
@@ -3564,6 +3660,11 @@ func (m AppModel) isRight(k string) bool {
 	}
 	if m.Cfg.NavMode == config.NavFnSoft {
 		return k == "alt+c" || (m.Focus == FocusTabs && k == "c")
+	}
+	if m.Cfg.NavMode == config.NavWASD || m.Focus == FocusTabs {
+		if k == "d" {
+			return true
+		}
 	}
 	return m.Cfg.NavMode == config.NavArrowsVim && k == "l"
 }

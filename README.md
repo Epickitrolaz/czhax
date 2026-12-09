@@ -48,9 +48,9 @@ czhax --cz45        # 45×10 preview
 
 Sidebar order: **Status, WiFi, Local, BT, IR, SubGHz, 2.4GHz, SDR, Files, System**.
 
-- `↑↓` (`Fn+F/X`) move views; `←→` (`Fn+Z/C`) move tabs; `Enter` enters content; `Esc` backs out (all arrows stay inside content; `q` stops an active run before quitting).
+- `↑↓` (`W/S`, `Fn+F/X`) move views; `←→` (`A/D`, `Fn+Z/C`) move tabs; `Enter` enters content; `Esc` backs out (all arrows stay inside content; `q` stops an active run before quitting).
 - `r` refreshes/probes, `?` toggles help, `q`/`Ctrl+C` quits. Brightness (`Fn+U/I`) and volume (`Fn+S/D/A`) show auto-dismissing OSDs.
-- Configure viewport preset, sidebar width, border style (`compact`/`minimal`/`ascii`), navigation key mode (`arrows_vim`/`arrows`/`fn_soft`), hints, refresh rate, working directory, Wi-Fi color mode, and Sub-GHz band live in **System → Config** (`~/.config/czhax/config.json`).
+- Configure viewport preset, sidebar width, border style (`compact`/`minimal`/`ascii`), navigation key mode (`arrows_vim`/`wasd`/`arrows`/`fn_soft`), hints, refresh rate, working directory, Wi-Fi color mode, and Sub-GHz band live in **System → Config** (`~/.config/czhax/config.json`).
 - **KMS display:** `--cardputer` installs `cage` + `foot` on the 1.9" panel with 6×12 px cells, Sixel and 24-bit color. CZHax detects Sixel/TrueColor at startup; plain `tty1`/`TERM=linux` keeps the high-contrast 16-color fallback.
 
 ## Features
@@ -87,13 +87,13 @@ Sidebar order: **Status, WiFi, Local, BT, IR, SubGHz, 2.4GHz, SDR, Files, System
 - **Probe** (`p`/`v`/`m` candidates, `a` accepts) and **grid** (`g`) modes.
 
 ### SubGHz — Flipper-style (CC1101)
-- `Read`: press Enter to listen, live RSSI + edge counter, auto-captures a burst above the noise floor, shows pulse count / duration / OOK estimate. `Enter` replays, `s` saves.
-- `Raw`: continuous capture to Flipper-format `.sub` files in `~/czhax/subghz/`.
-- `Saved`: browse `.sub` files, inspect details, confirmation-gated raw replay, delete. Key files are view-only.
-- `Spec`: full-height Sub-GHz spectrum with a **full 300–928 MHz** sweep (`Space`), plus 315/433/868/915 and CC1101 band presets (`p`), cursor and peak readout.
-- `Freq`: **RF front-end setting** — `424` (433 MHz), `824` (868 MHz) or `924` (915 MHz), default **424**. The choice is saved in `~/.config/czhax/config.json` and limits the manual frequency list and every spectrum sweep to that SKU's band. Also shows the Flipper frequency preset, OOK/2-FSK/GFSK and the TX power; TX is locked to **−30 dBm (PATABLE 0x03)** and gated by an antenna/interference confirmation.
+- `Spec`: **entry tab** showing full-height Sub-GHz Bars or Waterfall (`m` view, `f` fullscreen, `z/x` zoom, `p` preset, `Space` sweep/pause). Move the cursor with `←→`/`A,D` and press **`Enter`** on any frequency to jump straight to `Read` tuned there.
+- `Read`: unified capture tab with `m` toggling **Classic read** (thresholded burst capture, `Enter` replay, `s` save) and **Raw read** (continuous `.sub` edge recording in `~/czhax/subghz/`). Automatically detects common rolling-code algorithms (`KeeLoq`, `Nice FloR-S`, `Somfy RTS`, `FAAC SLH`, `CAME Atomo`, etc.) and flags them without attempting hop-frame decryption yet.
+- `Play`: browse saved `.sub` captures and key files, inspect rolling-code/encoding classification, decode structure/key metadata (`d` / `Enter` on key files), trigger confirmation-gated raw replay (`Enter`), or delete (`x`).
+- `Jam`: CC1101 interference jammer with **TX power defaulting to lowest (`-30 dBm`)** up to `+10 dBm`, SKU-safe frequency ranges (`Spot`, narrow ISM, wide, full band), and selectable modes (**CW carrier**, **Noise flood**, **Band sweep**, **Burst pulse**), always gated by a TX confirmation screen.
+- `Freq`: **RF front-end setting** — `424` (433 MHz), `824` (868 MHz) or `924` (915 MHz), default **424** (persisted to `~/.config/czhax/config.json`).
 - Capture uses the CC1101 GDO0 edge stream; replay quantises raw timings onto an OOK bit clock through the TX FIFO.
-- **The Hydra RF Sub-GHz front-end is per-SKU**: 424 = 433 MHz, 824 = 868 MHz, 924 = 915 MHz. The matching network/antenna is not software-switchable, so a 424 cannot receive 868/915 (and the full 300–928 sweep shows the matching response, not a calibrated spectrum). Use the preset matching the silkscreen.
+- **The Hydra RF Sub-GHz front-end is per-SKU**: 424 = 433 MHz, 824 = 868 MHz, 924 = 915 MHz. Use the preset matching the silkscreen.
 
 ### 2.4GHz — Bruce-style (nRF24)
 - `Scan`: full-height RPD spectrum covering the **entire 0–125 band by default**, auto-sweeping on entry with peak hold/decay. Presets for WiFi (1–14, 1–11), BLE, Zigbee, HID, ISM and Full (`p`). RPD is a 1-bit “stronger than −64 dBm” flag, not an RSSI, so averaging/hold is what makes occupied channels readable.

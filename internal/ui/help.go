@@ -24,8 +24,8 @@ func (v HelpView) RenderLines(w, h int, pal theme.Palette) []string {
 		desc string
 	}
 	items := []helpItem{
-		{"↑↓/Fn+F,X", "Sidebar views / scroll list"},
-		{"←→/Fn+Z,C", "Top tabs / adjust value"},
+		{"↑↓ / W,S", "Sidebar views / scroll list"},
+		{"←→ / A,D", "Top tabs / adjust value"},
 		{"Enter", "Enter tab / primary action"},
 		{"Esc", "Back / stop / return to tabs"},
 		{"Space", "Start or pause scan/listen"},
@@ -38,11 +38,11 @@ func (v HelpView) RenderLines(w, h int, pal theme.Palette) []string {
 		{"BT Scan", "s:scan m:mode ⏎:actions"},
 		{"BT Emu", "HID/speaker/custom emulation"},
 		{"IR", "Remote / Learn / Browse (m,u,/)"},
-		{"SubGHz", "Spec:m wfall f:full z/x p c"},
+		{"SubGHz", "Spec(⏎:cap) Read(m:raw) Play(d) Jam"},
 		{"2.4GHz", "Scan:p,a  Jam:p,m  Mouse:f,c"},
 		{"SDR", "Radio:p  Spec:m,f,z/x,c  433/Srv"},
 		{"Files", "⏎:open n:file m:dir a:rec x:del"},
-		{"Sys Config", "Viewport, borders, keys, band"},
+		{"Sys Config", "Viewport, borders, WASD/hjkl, band"},
 	}
 
 	if h <= 1 {

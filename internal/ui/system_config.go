@@ -228,6 +228,8 @@ func borderLabel(m config.BorderMode) string {
 
 func navLabel(m config.NavKeyMode) string {
 	switch m {
+	case config.NavWASD:
+		return "Arrows+WASD"
 	case config.NavArrows:
 		return "Arrows"
 	case config.NavFnSoft:
@@ -259,6 +261,7 @@ var borderOrder = []config.BorderMode{
 
 var navOrder = []config.NavKeyMode{
 	config.NavArrowsVim,
+	config.NavWASD,
 	config.NavArrows,
 	config.NavFnSoft,
 }

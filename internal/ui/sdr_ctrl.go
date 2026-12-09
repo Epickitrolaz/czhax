@@ -331,12 +331,36 @@ func (m AppModel) handleSDRKey(k string) (tea.Model, tea.Cmd) {
 				}
 				return m, nil
 			case m.isLeft(k):
+				w, mainW, _ := m.dimensions()
+				if v.SpecFull {
+					v.SpecLastWidth = max(16, w)
+				} else {
+					v.SpecLastWidth = max(16, mainW)
+				}
 				v.MoveSpecMarker(-1)
 			case m.isRight(k):
+				w, mainW, _ := m.dimensions()
+				if v.SpecFull {
+					v.SpecLastWidth = max(16, w)
+				} else {
+					v.SpecLastWidth = max(16, mainW)
+				}
 				v.MoveSpecMarker(1)
 			case m.isUp(k):
+				w, mainW, _ := m.dimensions()
+				if v.SpecFull {
+					v.SpecLastWidth = max(16, w)
+				} else {
+					v.SpecLastWidth = max(16, mainW)
+				}
 				v.JumpSpecMarker(-1)
 			case m.isDown(k):
+				w, mainW, _ := m.dimensions()
+				if v.SpecFull {
+					v.SpecLastWidth = max(16, w)
+				} else {
+					v.SpecLastWidth = max(16, mainW)
+				}
 				v.JumpSpecMarker(1)
 			case k == "s" || k == " ":
 				v.StopSpec()
@@ -377,12 +401,36 @@ func (m AppModel) handleSDRKey(k string) (tea.Model, tea.Cmd) {
 					}
 					return m, nil
 				case m.isLeft(k):
+					w, mainW, _ := m.dimensions()
+					if v.SpecFull {
+						v.SpecLastWidth = max(16, w)
+					} else {
+						v.SpecLastWidth = max(16, mainW)
+					}
 					v.MoveSpecMarker(-1)
 				case m.isRight(k):
+					w, mainW, _ := m.dimensions()
+					if v.SpecFull {
+						v.SpecLastWidth = max(16, w)
+					} else {
+						v.SpecLastWidth = max(16, mainW)
+					}
 					v.MoveSpecMarker(1)
 				case m.isUp(k):
+					w, mainW, _ := m.dimensions()
+					if v.SpecFull {
+						v.SpecLastWidth = max(16, w)
+					} else {
+						v.SpecLastWidth = max(16, mainW)
+					}
 					v.JumpSpecMarker(-1)
 				case m.isDown(k):
+					w, mainW, _ := m.dimensions()
+					if v.SpecFull {
+						v.SpecLastWidth = max(16, w)
+					} else {
+						v.SpecLastWidth = max(16, mainW)
+					}
 					v.JumpSpecMarker(1)
 				case k == "s" || k == " ":
 					return m.startSDRSweep()

@@ -1017,20 +1017,29 @@ func (v SDRView) cursorPixel(pxW int) int {
 	return clampIndex(col, pxW)
 }
 
-// specBinWidthHz is the frequency covered by one chart column.
+// specBinWidthHz is the frequency covered by one chart column on the active pane.
 func (v SDRView) specBinWidthHz() int64 {
-	span := v.ZoomedSpanHz()
+	lo, hi := v.sweepWindow()
+	span := hi - lo
+	if span <= 0 {
+		span = v.ZoomedSpanHz()
+	}
 	if span <= 0 {
 		span = v.SpecSpanHz()
 	}
-	bins := v.SpecLastWidth
-	if len(v.SpecFrame.Bins) > 0 {
-		bins = min(len(v.SpecFrame.Bins), max(v.SpecLastWidth, 44))
+	cols := v.SpecLastWidth
+	if cols <= 0 {
+		cols = 34
 	}
-	if bins <= 0 {
-		bins = 34
+	if len(v.SpecFrame.Bins) > 0 && len(v.SpecFrame.Bins) < cols {
+		cols = len(v.SpecFrame.Bins)
 	}
-	step := span / int64(bins)
+	if cols <= 1 {
+		cols = 1
+	} else {
+		cols-- // match cursorColumn/cursorPixel denominator (cols - 1) so 1 step = >= 1 column
+	}
+	step := (span + int64(cols) - 1) / int64(cols)
 	if step < 1 {
 		step = 1
 	}

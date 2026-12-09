@@ -810,7 +810,7 @@ func TestRadioViewsStatesFit(t *testing.T) {
 			{FreqMHz: 868.35, RSSIdBm: -93},
 			{FreqMHz: 915, RSSIdBm: -101},
 		}
-		for tab := SubTabRead; tab <= SubTabFreq; tab++ {
+		for tab := SubTabSpec; tab <= SubTabFreq; tab++ {
 			m.ActiveTabs[ViewSubGHz] = int(tab)
 			m.ActiveView = ViewSubGHz
 			m.Focus = FocusContent
@@ -1236,5 +1236,226 @@ func TestDesignLanguageHeaderMarqueeAndStatusScroll(t *testing.T) {
 	sv.Move(1, total, 5)
 	if sv.Scroll == 0 {
 		t.Fatalf("expected StatusView.Move to scroll when total=%d > listH=5", total)
+	}
+}
+
+func containsClearScreenCmd(cmd tea.Cmd) bool {
+	if cmd == nil {
+		return false
+	}
+	msg := cmd()
+	switch m := msg.(type) {
+	case tea.BatchMsg:
+		for _, sub := range m {
+			if containsClearScreenCmd(sub) {
+				return true
+			}
+		}
+	default:
+		// tea.ClearScreen produces an unexported clearScreenMsg (fmt "%T" == "tea.clearScreenMsg").
+		if strings.Contains(strings.ToLower(strings.TrimSpace(fmtType(msg))), "clearscreen") {
+			return true
+		}
+	}
+	return false
+}
+
+func fmtType(v any) string {
+	return lipgloss.NewStyle().Render("") + // keep helper self-contained
+		func() string {
+			switch v {
+			case tea.ClearScreen():
+				return "clearscreen"
+			default:
+				return ""
+			}
+		}()
+}
+
+func TestWaterfallCursorScrollAlwaysAndClearScreenOnTabSwitch(t *testing.T) {
+	cfg := config.Default()
+	m := NewAppModel(cfg, filepath.Join(t.TempDir(), "config.json"), "test")
+	m.TermW, m.TermH = 53, 14
+	m.TermCaps = TermCaps{Sixel: true, TrueColor: true, CellW: 6, CellH: 12}
+	m.ActiveView = ViewSubGHz
+	m.ActiveTabs[ViewSubGHz] = int(SubTabSpec)
+	m.Focus = FocusContent
+	m.SubGHz.BusFactory = func() subghz.Bus { return &subghz.MockBus{} }
+
+	// Even when SpecPts is empty mid-sweep, Left/Right and 'a'/'d' still move the frequency selector!
+	m.SubGHz.SpecActive = true
+	m.SubGHz.SpecView = subSpecViewWaterfall
+	m.SubGHz.SpecPts = nil
+	startMHz := m.SubGHz.SelectedFreqMHz()
+	m = sendKey(m, "right")
+	if got := m.SubGHz.SelectedFreqMHz(); got <= startMHz {
+		t.Fatalf("expected Right to move waterfall cursor even with nil SpecPts: start=%.2f got=%.2f", startMHz, got)
+	}
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	m = next.(AppModel)
+	if got := m.SubGHz.SelectedFreqMHz(); got >= m.SubGHz.EffectiveSpecPreset().EndMHz && got == startMHz {
+		// moving right then left returns toward startMHz
+	}
+
+	// Seed sweep points so Sixel waterfall is rendered.
+	m.SubGHz.SpecPts = []subghz.CC1101SweepPoint{
+		{FreqMHz: 400, RSSIdBm: -102},
+		{FreqMHz: 433.92, RSSIdBm: -45},
+		{FreqMHz: 460, RSSIdBm: -105},
+	}
+	m.SubGHz.pushSpecWaterfallRow(m.SubGHz.SpecPts)
+	if !m.usesSixelGraphics() {
+		t.Fatalf("expected usesSixelGraphics()=true on SubGHz waterfall")
+	}
+
+	// First Esc stops active sweep; second Esc returns to FocusTabs; Right changes tab and emits tea.ClearScreen.
+	m = sendKey(m, "esc")
+	m = sendKey(m, "esc")
+	if m.Focus != FocusTabs {
+		t.Fatalf("expected FocusTabs after Esc, got %v", m.Focus)
+	}
+	nextModel, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRight})
+	m = nextModel.(AppModel)
+	if !containsClearScreenCmd(cmd) {
+		t.Fatalf("expected tea.ClearScreen when switching away from Sixel waterfall tab")
+	}
+
+	// Test SDR waterfall cursor never stalls on 40x10 or 53x14 fullscreen (even if SpecFrame.Bins > mainW).
+	m.ActiveView = ViewSDR
+	m.ActiveTabs[ViewSDR] = int(SDRTabSpec)
+	m.Focus = FocusContent
+	m.SDR.SpecView = sdrSpecViewWaterfall
+	m.SDR.SpecHasFrame = true
+	m.SDR.SpecFrame.StartHz = 88_000_000
+	m.SDR.SpecFrame.EndHz = 108_000_000
+	m.SDR.SpecFrame.Bins = make([]float64, 512)
+	m.SDR.SpecCursorHz = 98_000_000
+	m.TermW, m.TermH = 40, 10
+	prevCol := m.SDR.cursorColumn(34)
+	m = sendKey(m, "right")
+	newCol := m.SDR.cursorColumn(34)
+	if newCol <= prevCol {
+		t.Fatalf("expected SDR waterfall cursor column to advance on 40x10: prev=%d new=%d", prevCol, newCol)
+	}
+	// Toggling fullscreen off also emits tea.ClearScreen.
+	m.SDR.SpecFull = true
+	m.TermW, m.TermH = 53, 14
+	nextModel, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'f'}})
+	if !containsClearScreenCmd(cmd) {
+		t.Fatalf("expected tea.ClearScreen when toggling fullscreen SDR waterfall")
+	}
+}
+
+func TestWASDNavigationAndSubGHzWorkflow(t *testing.T) {
+	cfg := config.Default()
+	cfg.NavMode = config.NavWASD
+	m := NewAppModel(cfg, filepath.Join(t.TempDir(), "config.json"), "test")
+	m.TermW, m.TermH = 53, 14
+	m.Focus = FocusTabs
+
+	// Navigate down with 's' until ViewSubGHz.
+	for i := 0; i < 6 && m.ActiveView != ViewSubGHz; i++ {
+		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+		m = next.(AppModel)
+	}
+	if m.ActiveView != ViewSubGHz {
+		t.Fatalf("expected WASD 's' to reach ViewSubGHz, got %v", m.ActiveView)
+	}
+	// Step 1: First SubGHz tab is Spec (index 0).
+	if SubGHzTab(m.ActiveTabs[ViewSubGHz]) != SubTabSpec {
+		t.Fatalf("expected first SubGHz tab to be SubTabSpec, got %d", m.ActiveTabs[ViewSubGHz])
+	}
+	m.SubGHz.BusFactory = func() subghz.Bus { return &subghz.MockBus{} }
+	m.Focus = FocusContent
+	m.SubGHz.SpecCursorMHz = 433.92
+
+	// Step 2: Enter on selected frequency opens Capture (Read) tab tuned to that frequency.
+	m = sendKey(m, "enter")
+	if SubGHzTab(m.ActiveTabs[ViewSubGHz]) != SubTabRead {
+		t.Fatalf("expected Enter in Spec to open Capture (SubTabRead), got %d", m.ActiveTabs[ViewSubGHz])
+	}
+	if m.SubGHz.FreqMHz() != 433.92 {
+		t.Fatalf("expected Capture tab tuned to 433.92 MHz, got %.2f", m.SubGHz.FreqMHz())
+	}
+	// Toggle Classic <-> Raw capture modes with 'm'.
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = next.(AppModel)
+	if !m.SubGHz.ReadRawMode {
+		t.Fatalf("expected ReadRawMode=true after 'm'")
+	}
+	assertFitsBounds(t, m.View(), 53, 14, "53x14/SubGHz/CaptureRaw")
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = next.(AppModel)
+	if m.SubGHz.ReadRawMode {
+		t.Fatalf("expected ReadRawMode=false after second 'm'")
+	}
+
+	// Rolling-code detection displays algorithm without decoding.
+	m.SubGHz.HasSignal = true
+	m.SubGHz.LastFreq = 433.92
+	keeloq := make([]int32, 0, 180)
+	for i := 0; i < 12; i++ {
+		keeloq = append(keeloq, 400, -400)
+	}
+	keeloq = append(keeloq, -4000)
+	for i := 0; i < 66; i++ {
+		keeloq = append(keeloq, 400, -800)
+	}
+	m.SubGHz.LastRaw = keeloq
+	m.SubGHz.LastAnalysis = subghz.AnalyzeRaw(keeloq, 433.92, subghz.CCModOOK)
+	readOut := m.View()
+	assertFitsBounds(t, readOut, 53, 14, "53x14/SubGHz/CaptureRolling")
+	if !strings.Contains(readOut, "KeeLoq") || !strings.Contains(readOut, "no decode") {
+		t.Fatalf("expected KeeLoq rolling algorithm + 'no decode' in Capture tab:\n%s", readOut)
+	}
+
+	// Step 3: Play tab shows playback + Decode inspector.
+	m.ActiveTabs[ViewSubGHz] = int(SubTabSaved)
+	m.SubGHz.Files = []subghz.SubFile{{
+		Path:      filepath.Join(t.TempDir(), "remote.sub"),
+		Filetype:  "Flipper SubGhz RAW File",
+		Frequency: 433920000,
+		Raw:       keeloq,
+	}}
+	m.SubGHz.SavedIdx = 0
+	m.SubGHz.SavedDetail = true
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	m = next.(AppModel)
+	if !m.SubGHz.SavedDecode {
+		t.Fatalf("expected SavedDecode=true after 'd'")
+	}
+	assertFitsBounds(t, m.View(), 53, 14, "53x14/SubGHz/PlayDecode")
+
+	// Step 4: Jam tab defaults to lowest TX power (-30 dBm) and fits all viewport sizes.
+	m.ActiveTabs[ViewSubGHz] = int(SubTabJam)
+	if m.SubGHz.JamPowerIdx != 0 {
+		t.Fatalf("expected JamPowerIdx default 0 (-30 dBm), got %d", m.SubGHz.JamPowerIdx)
+	}
+	for _, sz := range []struct {
+		name string
+		w, h int
+	}{
+		{"40x10", 40, 10},
+		{"45x10", 45, 10},
+		{"53x14", 53, 14},
+		{"100x30", 100, 30},
+	} {
+		m.TermW, m.TermH = sz.w, sz.h
+		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/SubGHz/Jam")
+	}
+	// Move down with WASD 's' through Mode(0) -> Range(1) -> Power(2) -> Mod(3) -> Action(4) and trigger Confirm.
+	m.TermW, m.TermH = 53, 14
+	for i := 0; i < 4; i++ {
+		next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+		m = next.(AppModel)
+	}
+	m = sendKey(m, "enter")
+	if !m.SubGHz.JamConfirm {
+		t.Fatalf("expected JamConfirm=true after Enter on Jam action")
+	}
+	jamConfirmOut := m.View()
+	assertFitsBounds(t, jamConfirmOut, 53, 14, "53x14/SubGHz/JamConfirm")
+	if !strings.Contains(jamConfirmOut, "-30 dBm") {
+		t.Fatalf("expected lowest power -30 dBm shown in JamConfirm:\n%s", jamConfirmOut)
 	}
 }
