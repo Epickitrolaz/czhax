@@ -38,6 +38,8 @@ func TestRenderKMSServiceUnit(t *testing.T) {
 		"WorkingDirectory=/home/pi",
 		"PAMName=czhax-kms",
 		"Environment=XDG_SEAT=seat-cardputer-zero",
+		"Environment=XDG_SESSION_CLASS=user",
+		"Environment=XDG_SESSION_TYPE=wayland",
 		"Environment=HOME=/home/pi",
 		"Conflicts=cardputer-kms-terminal.service",
 		"ExecStart=/usr/local/bin/czhax-kms /usr/local/bin/czhax",

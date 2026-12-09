@@ -213,6 +213,13 @@ install_czhax() {
   fi
   rm -rf "$tmp"
   log "installed ${target}"
+  if [[ -f /etc/systemd/system/czhax.service ]]; then
+    if [[ "$(id -u)" -eq 0 ]]; then
+      "$target" boot sync >/dev/null 2>&1 || true
+    elif have sudo; then
+      sudo "$target" boot sync >/dev/null 2>&1 || true
+    fi
+  fi
 }
 
 # ------------------------------------------------------- cardputer setup ---

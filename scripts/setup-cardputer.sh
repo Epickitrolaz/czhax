@@ -622,6 +622,8 @@ User=${kms_user}
 WorkingDirectory=${target_home}
 PAMName=czhax-kms
 Environment=XDG_SEAT=seat-cardputer-zero
+Environment=XDG_SESSION_CLASS=user
+Environment=XDG_SESSION_TYPE=wayland
 Environment=HOME=${target_home}
 ExecStartPre=+/bin/sh -c 'printf "0 4 0 7\n" >/proc/sys/kernel/printk 2>/dev/null || dmesg -n 1 >/dev/null 2>&1 || true; dmesg -D >/dev/null 2>&1 || true'
 ExecStart=${kms_exec}

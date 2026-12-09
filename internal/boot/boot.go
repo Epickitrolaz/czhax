@@ -98,6 +98,8 @@ User=%s
 WorkingDirectory=%s
 PAMName=czhax-kms
 Environment=XDG_SEAT=seat-cardputer-zero
+Environment=XDG_SESSION_CLASS=user
+Environment=XDG_SESSION_TYPE=wayland
 Environment=HOME=%s
 Environment=USER=%s
 Environment=LOGNAME=%s
