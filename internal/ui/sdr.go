@@ -1705,7 +1705,8 @@ func (v SDRView) renderSpec(w, h int, pal theme.Palette, focused bool) []string 
 		mf, mdb := v.cursorReadout()
 		head = fmt.Sprintf("%s %s%s %s %.0fdB",
 			map[bool]string{true: "●", false: "■"}[v.SpecActive],
-			spanTxt, zoomTag, mf, mdb)
+			spanTxt, zoomTag, mf, mdb) + " f:pane Esc"
+
 	}
 	headStyle := ok
 	if !v.SpecActive {
@@ -1852,11 +1853,22 @@ func (v SDRView) renderWaterfall(headLine string, w, h int, pal theme.Palette) [
 	bad := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
 
 	lines := []string{headLine}
-	footerRows := 2
+	sixel := v.Caps.Sixel && v.SixelRow1 > 0 && v.SixelCol1 > 0
+
+	// Fullscreen keeps one header row for the frequency/level readout and gives
+	// every remaining row to the pixel canvas. Pane mode keeps a readout row.
+	canvasH := max(2, h-2)
 	if v.SpecFull {
-		footerRows = 1
+		canvasH = max(2, h-1)
 	}
-	canvasH := max(2, h-1-footerRows)
+	if !sixel {
+		// Cell-based fallbacks draw a separate cursor marker row.
+		if v.SpecFull {
+			canvasH = max(2, h-2)
+		} else {
+			canvasH = max(2, h-3)
+		}
+	}
 	marker := v.cursorColumn(w)
 
 	loDB, hiDB, gamma := contrastWindow(v.SpecFrame.Bins, v.SpecContrast)
@@ -1874,59 +1886,33 @@ func (v SDRView) renderWaterfall(headLine string, w, h int, pal theme.Palette) [
 		return norm
 	}
 
-	if v.Caps.Sixel && v.SixelRow1 > 0 && v.SixelCol1 > 0 {
+	if sixel {
 		cellW := max(3, v.Caps.CellW)
 		cellH := max(6, v.Caps.CellH)
 		pxW := w * cellW
 		pxH := canvasH * cellH
 		pix := v.rasterizeWaterfallPixels(pxW, pxH, normOf)
 
-		if cellH%6 == 0 {
-			strips := EncodeSixelStrips(pix, pxW, pxH, cellH, WaterfallPalette)
-			for r := 0; r < canvasH; r++ {
-				rowStr := strings.Repeat(" ", w)
-				if r < len(strips) {
-					rowStr += WrapSixelAt(v.SixelRow1+1+r, v.SixelCol1, strips[r])
-				}
-				lines = append(lines, rowStr)
-			}
-		} else {
-			for r := 0; r < canvasH; r++ {
-				lines = append(lines, strings.Repeat(" ", w))
-			}
+		// Reserve the text grid first, then paint the whole KMS pixel surface
+		// with one DCS on the final canvas row. A single DCS avoids re-defining
+		// the palette once per text row and lets the canvas span the full height
+		// even when the terminal cell height is not a multiple of 6 pixels.
+		for r := 0; r < canvasH; r++ {
+			lines = append(lines, strings.Repeat(" ", w))
 		}
+		seq := EncodeSixelIndexed(pix, pxW, pxH, WaterfallPalette)
+		lines[len(lines)-1] += WrapSixelAt(v.SixelRow1+1, v.SixelCol1, seq)
 
-		markChar := "▲"
-		if v.ASCII {
-			markChar = "^"
-		}
 		if v.SpecFull {
-			hint := " f:pane m:view Esc:back"
-			row := strings.Repeat(" ", marker) + hdr.Render(markChar)
-			if marker+1+len(hint) < w {
-				row += sec.Render(hint)
-			}
-			last := FitLine(row, w)
-			if cellH%6 != 0 {
-				last += WrapSixelAt(v.SixelRow1+1, v.SixelCol1, EncodeSixelIndexed(pix, pxW, pxH, WaterfallPalette))
-			}
-			lines = append(lines, last)
 			return v.Marquee.SplitLinesPadded(lines, w, h)
 		}
-
-		lines = append(lines, FitLine(strings.Repeat(" ", marker)+hdr.Render(markChar), w))
 		mf, mdb := v.cursorReadout()
 		readout := fmt.Sprintf("%s %.0fdB · f:full", mf, mdb)
-		var foot string
 		if v.SpecErr != "" {
-			foot = bad.Render(v.Marquee.FitLine(v.SpecErr, w))
+			lines = append(lines, bad.Render(v.Marquee.FitLine(v.SpecErr, w)))
 		} else {
-			foot = sec.Render(v.Marquee.FitLine(readout, w))
+			lines = append(lines, sec.Render(v.Marquee.FitLine(readout, w)))
 		}
-		if cellH%6 != 0 {
-			foot += WrapSixelAt(v.SixelRow1+1, v.SixelCol1, EncodeSixelIndexed(pix, pxW, pxH, WaterfallPalette))
-		}
-		lines = append(lines, foot)
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 
@@ -1998,11 +1984,10 @@ func (v SDRView) renderWaterfall(headLine string, w, h int, pal theme.Palette) [
 	if v.ASCII {
 		markChar = "^"
 	}
+	lines = append(lines, FitLine(strings.Repeat(" ", marker)+hdr.Render(markChar), w))
 	if v.SpecFull {
-		lines = append(lines, FitLine(strings.Repeat(" ", marker)+hdr.Render(markChar), w))
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
-	lines = append(lines, FitLine(strings.Repeat(" ", marker)+hdr.Render(markChar), w))
 	mf, mdb := v.cursorReadout()
 	readout := fmt.Sprintf("%s %.0fdB · pk %d", mf, mdb, len(v.SpecFrame.TopSignals))
 	if v.SpecErr != "" {

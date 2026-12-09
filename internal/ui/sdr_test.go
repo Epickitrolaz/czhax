@@ -786,6 +786,9 @@ func TestSDRWaterfallSixelAndTrueColor(t *testing.T) {
 	if !strings.Contains(paneOut, "\x1bP0;0;0q") {
 		t.Fatalf("expected Sixel DCS payload in pane waterfall view")
 	}
+	if got := strings.Count(paneOut, "\x1bP0;0;0q"); got != 1 {
+		t.Fatalf("expected exactly one KMS Sixel DCS in pane view, got %d", got)
+	}
 
 	// Fullscreen mode uses the entire 53x14 screen (318x168 pixels).
 	m = sendKey(m, "f")
@@ -796,6 +799,13 @@ func TestSDRWaterfallSixelAndTrueColor(t *testing.T) {
 	assertFitsBounds(t, fullOut, 53, 14, "53x14/Waterfall/SixelFull")
 	if !strings.Contains(fullOut, "\x1bP0;0;0q") {
 		t.Fatalf("expected Sixel DCS payload in fullscreen waterfall view")
+	}
+	if got := strings.Count(fullOut, "\x1bP0;0;0q"); got != 1 {
+		t.Fatalf("expected exactly one full-screen KMS Sixel DCS, got %d", got)
+	}
+	// Full screen devotes every row except the header to the pixel canvas.
+	if !strings.Contains(fullOut, "1;1;318;156") {
+		t.Fatalf("expected a 318x156 KMS canvas in fullscreen view")
 	}
 
 	// OSD overlay temporarily suppresses Sixel so popup stays readable.

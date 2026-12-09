@@ -12,11 +12,12 @@ type ViewID int
 const (
 	ViewStatus ViewID = iota
 	ViewWiFi
+	ViewLocal
 	ViewBluetooth
 	ViewIR
+	ViewSubGHz
+	View24GHz
 	ViewSDR
-	ViewRF
-	ViewLocal
 	ViewFiles
 	ViewSystem
 	viewCount
@@ -45,11 +46,24 @@ const (
 	LocalTabTap
 )
 
-type RFTab int
+// SubGHzTab selects a Sub-GHz sub-tab.
+type SubGHzTab int
 
 const (
-	RFTabNRF24 RFTab = iota
-	RFTabCC1101
+	SubTabRead SubGHzTab = iota
+	SubTabRaw
+	SubTabSaved
+	SubTabFreq
+)
+
+// G24Tab selects a 2.4 GHz sub-tab.
+type G24Tab int
+
+const (
+	G24TabScan G24Tab = iota
+	G24TabJam
+	G24TabSniff
+	G24TabMouse
 )
 
 // SidebarLabelMax is the widest label a left sidebar entry may render.
@@ -71,11 +85,12 @@ func SidebarLabel(name string) string {
 var TopViews = []ViewDef{
 	{ID: ViewStatus, Name: "Status", Short3: "Sts", Tabs: []string{"Device", "WiFi", "BT"}},
 	{ID: ViewWiFi, Name: "WiFi", Short3: "WiF", Tabs: []string{"Scan", "Spam", "Evil"}},
+	{ID: ViewLocal, Name: "Local", Short3: "Loc", Tabs: []string{"Scan", "DHCP", "Tap"}},
 	{ID: ViewBluetooth, Name: "BT", Short3: "BT", Tabs: []string{"Scan", "Emu"}},
 	{ID: ViewIR, Name: "IR", Short3: "IR", Tabs: []string{"Remote", "Learn", "Browse"}},
+	{ID: ViewSubGHz, Name: "SubGHz", Short3: "Sub", Tabs: []string{"Read", "Raw", "Saved", "Freq"}},
+	{ID: View24GHz, Name: "2.4GHz", Short3: "2.4", Tabs: []string{"Scan", "Jam", "Sniff", "Mouse"}},
 	{ID: ViewSDR, Name: "SDR", Short3: "SDR", Tabs: []string{"Radio", "Spec", "433", "Srv"}},
-	{ID: ViewRF, Name: "RF", Short3: "RF", Tabs: []string{"nRF24", "CC1101"}},
-	{ID: ViewLocal, Name: "Local", Short3: "Loc", Tabs: []string{"Scan", "DHCP", "Tap"}},
 	{ID: ViewFiles, Name: "Files", Short3: "Fil", Tabs: []string{"Files"}},
 	{ID: ViewSystem, Name: "System", Short3: "Sys", Tabs: []string{"Tools"}},
 }
