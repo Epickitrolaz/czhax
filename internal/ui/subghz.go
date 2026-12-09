@@ -68,6 +68,13 @@ type SubGHzView struct {
 	TXErr     string
 	TXDone    string
 
+	SpecActive bool
+	SpecSeq    int
+	SpecPts    []subghz.CC1101SweepPoint
+	SpecCursor int
+	SpecPreset int
+	SpecErr    string
+
 	FreqRow int
 }
 
@@ -86,6 +93,7 @@ func NewSubGHzView(dir string) SubGHzView {
 		FreqIdx:    subghz.NearestPresetIndex(433.92),
 		Mod:        subghz.CCModOOK,
 		Power:      0,
+		SpecPreset: 0,
 	}
 }
 
@@ -108,7 +116,7 @@ func (v *SubGHzView) currentPreset() subghz.SubFreqPreset {
 func (v *SubGHzView) FreqMHz() float64 { return v.currentPreset().MHz }
 
 func (v *SubGHzView) AnyActive() bool {
-	return v.Listening || v.Recording || v.Playing || v.TXBusy
+	return v.Listening || v.Recording || v.Playing || v.TXBusy || v.SpecActive
 }
 
 func (v *SubGHzView) StopAll() {
@@ -123,6 +131,8 @@ func (v *SubGHzView) StopAll() {
 	}
 	v.Recording = false
 	v.Playing = false
+	v.SpecActive = false
+	v.SpecSeq++
 }
 
 func (v *SubGHzView) RefreshFiles() {
@@ -152,6 +162,11 @@ func (v *SubGHzView) HandleEsc() bool {
 		v.Playing = false
 		return true
 	}
+	if v.SpecActive {
+		v.SpecActive = false
+		v.SpecSeq++
+		return true
+	}
 	if v.SavedDetail {
 		v.SavedDetail = false
 		return true
@@ -165,6 +180,8 @@ func (v SubGHzView) RenderLines(w, h int, pal theme.Palette, tab SubGHzTab, focu
 		return v.renderRaw(w, h, pal, focused)
 	case SubTabSaved:
 		return v.renderSaved(w, h, pal, focused)
+	case SubTabSpec:
+		return v.renderSpec(w, h, pal, focused)
 	case SubTabFreq:
 		return v.renderFreq(w, h, pal, focused)
 	default:
@@ -370,6 +387,59 @@ func (v SubGHzView) renderSaved(w, h int, pal theme.Palette, focused bool) []str
 			lines = append(lines, txt.Render(FitLine(row, w)))
 		}
 	}
+	return v.Marquee.SplitLinesPadded(lines, w, h)
+}
+
+func (v SubGHzView) renderSpec(w, h int, pal theme.Palette, focused bool) []string {
+	lbl := lipgloss.NewStyle().Foreground(pal.Secondary)
+	txt := lipgloss.NewStyle().Foreground(pal.Text)
+	mut := lipgloss.NewStyle().Foreground(pal.Muted)
+	ok := lipgloss.NewStyle().Foreground(pal.Success)
+	warn := lipgloss.NewStyle().Bold(true).Foreground(pal.Warning)
+	errSt := lipgloss.NewStyle().Foreground(pal.Danger)
+
+	preset := subghz.CC1101SweepPresetByIndex(v.SpecPreset)
+	lines := []string{subHeader(fmt.Sprintf("Sub-GHz %s", preset.Name), v.badge(v.SpecActive, pal), w, pal)}
+	if v.SpecActive {
+		lines = append(lines, warn.Render(fmt.Sprintf("Sweeping %.0f-%.0f MHz...", preset.StartMHz, preset.EndMHz)))
+		return v.Marquee.SplitLinesPadded(lines, w, h)
+	}
+	if v.SpecErr != "" {
+		lines = append(lines, errSt.Render(Truncate(v.SpecErr, w)))
+	}
+	if len(v.SpecPts) == 0 {
+		lines = append(lines,
+			lbl.Render("Range ")+txt.Render(fmt.Sprintf("%.0f-%.0f MHz", preset.StartMHz, preset.EndMHz)),
+			mut.Render("Space: full-range sweep"),
+			mut.Render("b: preset  ←→: cursor"),
+		)
+		return v.Marquee.SplitLinesPadded(lines, w, h)
+	}
+	vals := make([]int, len(v.SpecPts))
+	peakIdx := 0
+	for i, pt := range v.SpecPts {
+		pct := int((pt.RSSIdBm + 120.0) + 0.5)
+		if pct < 0 {
+			pct = 0
+		}
+		if pct > 100 {
+			pct = 100
+		}
+		vals[i] = pct
+		if pt.RSSIdBm > v.SpecPts[peakIdx].RSSIdBm {
+			peakIdx = i
+		}
+	}
+	cur := clampInt(v.SpecCursor, 0, len(v.SpecPts)-1)
+	rows := clampInt(h-4, 3, 8)
+	bars := renderSpectrumBars(vals, max(8, w), rows, cur, v.ASCII, pal)
+	peak := v.SpecPts[peakIdx]
+	lines = append(lines, lbl.Render("Peak ")+ok.Render(fmt.Sprintf("%.2fM %.0fdBm", peak.FreqMHz, peak.RSSIdBm)))
+	lines = append(lines, bars...)
+	lines = append(lines,
+		lbl.Render("Curs ")+txt.Render(fmt.Sprintf("%.2f MHz %.0f dBm", v.SpecPts[cur].FreqMHz, v.SpecPts[cur].RSSIdBm)),
+		mut.Render("←→ cur  b preset  Space sweep"),
+	)
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 

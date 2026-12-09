@@ -428,7 +428,7 @@ func TestAllViewsAndSizes(t *testing.T) {
 			t.Fatalf("expected FocusContent on SubGHz enter")
 		}
 		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/SubGHz/Read")
-		for _, label := range []string{"Raw", "Saved", "Freq"} {
+		for _, label := range []string{"Raw", "Saved", "Spec", "Freq"} {
 			m = sendKey(m, "right")
 			if m.Focus != FocusContent {
 				t.Fatalf("expected FocusContent while cycling SubGHz tabs")
@@ -802,6 +802,13 @@ func TestRadioViewsStatesFit(t *testing.T) {
 		m.SubGHz.Files = []subghz.SubFile{{Path: m.SubGHz.LastSaved, Frequency: 433920000, Preset: subghz.SubPresetOOK650, Raw: m.SubGHz.LastRaw}}
 		m.SubGHz.SavedDetail = true
 		m.SubGHz.TXConfirm = true
+		m.SubGHz.SpecPts = []subghz.CC1101SweepPoint{
+			{FreqMHz: 300, RSSIdBm: -104},
+			{FreqMHz: 315, RSSIdBm: -88},
+			{FreqMHz: 433.92, RSSIdBm: -42},
+			{FreqMHz: 868.35, RSSIdBm: -93},
+			{FreqMHz: 915, RSSIdBm: -101},
+		}
 		for tab := SubTabRead; tab <= SubTabFreq; tab++ {
 			m.ActiveTabs[ViewSubGHz] = int(tab)
 			m.ActiveView = ViewSubGHz
@@ -823,5 +830,47 @@ func TestRadioViewsStatesFit(t *testing.T) {
 			m.ActiveTabs[View24GHz] = int(tab)
 			assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/2.4GHzState")
 		}
+	}
+}
+
+func TestSpectrumDefaultsAndMessages(t *testing.T) {
+	cfg := config.Default()
+	m := NewAppModel(cfg, filepath.Join(t.TempDir(), "config.json"), "v0.6.1")
+	if got := subghz.NRF24BandPresetByIndex(m.G24GHz.ScanPreset); got.Name != "Full" {
+		t.Fatalf("default 2.4G scan preset = %q, want Full", got.Name)
+	}
+	if got := subghz.NRF24JamPresetByIndex(m.G24GHz.JamPreset); got.Name != "HID" {
+		t.Fatalf("default jam preset = %q, want HID", got.Name)
+	}
+
+	bars := renderSpectrumBars([]int{0, 25, 50, 75, 100}, 10, 4, 2, false, theme.HighContrast)
+	if len(bars) != 4 {
+		t.Fatalf("bars rows = %d, want 4", len(bars))
+	}
+	for i, row := range bars {
+		if got := lipgloss.Width(row); got != 10 {
+			t.Fatalf("bar row %d width = %d, want 10", i, got)
+		}
+	}
+
+	// A successful nRF24 probe on the Scan tab starts the full-range sweep.
+	m.ActiveView = View24GHz
+	m.ActiveTabs[View24GHz] = int(G24TabScan)
+	next, cmd := m.Update(g24ProbeDoneMsg{nrf: subghz.NRF24Info{Present: true}})
+	m = next.(AppModel)
+	if !m.G24GHz.Scanning || cmd == nil {
+		t.Fatalf("expected auto scan after probe, scanning=%v cmd=%v", m.G24GHz.Scanning, cmd)
+	}
+
+	// A completed Sub-GHz sweep fills the spectrum and clears the running flag.
+	m.SubGHz.SpecActive = true
+	m.SubGHz.SpecSeq = 3
+	next, _ = m.Update(subSpecDoneMsg{seq: 3, pts: []subghz.CC1101SweepPoint{
+		{FreqMHz: 433.92, RSSIdBm: -55},
+		{FreqMHz: 868.35, RSSIdBm: -88},
+	}})
+	m = next.(AppModel)
+	if m.SubGHz.SpecActive || len(m.SubGHz.SpecPts) != 2 {
+		t.Fatalf("spec points = %d active=%v", len(m.SubGHz.SpecPts), m.SubGHz.SpecActive)
 	}
 }

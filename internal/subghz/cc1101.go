@@ -335,8 +335,14 @@ func StopCC1101(bus Bus) {
 	_ = ccStrobe(bus, ccStrobeSRES)
 }
 
-// SweepCC1101 steps across [startMHz, endMHz] and measures RSSI per frequency.
+// SweepCC1101 steps across a named band and measures RSSI per frequency.
 func SweepCC1101(bus Bus, band CC1101Band, mod CC1101Modulation) ([]CC1101SweepPoint, error) {
+	return SweepCC1101Range(bus, band.StartMHz, band.EndMHz, band.StepMHz, mod)
+}
+
+// SweepCC1101Range steps across an arbitrary [startMHz, endMHz] window and
+// measures RSSI per frequency. A 1 MHz stride covers 300-928 MHz in ~2.5 s.
+func SweepCC1101Range(bus Bus, startMHz, endMHz, stepMHz float64, mod CC1101Modulation) ([]CC1101SweepPoint, error) {
 	if err := bus.Open(); err != nil {
 		return nil, err
 	}
@@ -359,12 +365,21 @@ func SweepCC1101(bus Bus, band CC1101Band, mod CC1101Modulation) ([]CC1101SweepP
 		return nil, err
 	}
 
-	step := band.StepMHz
+	if startMHz < 300 {
+		startMHz = 300
+	}
+	if endMHz > 928 {
+		endMHz = 928
+	}
+	if endMHz < startMHz {
+		endMHz = startMHz
+	}
+	step := stepMHz
 	if step <= 0 {
 		step = 0.10
 	}
 	var pts []CC1101SweepPoint
-	for f := band.StartMHz; f <= band.EndMHz+step*0.25; f += step {
+	for f := startMHz; f <= endMHz+step*0.25; f += step {
 		if err := ccStrobe(bus, ccStrobeSIDLE); err != nil {
 			return nil, err
 		}

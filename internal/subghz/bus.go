@@ -128,3 +128,21 @@ func (m *MockBus) Transfer(radio RadioID, speedHz uint32, tx []byte) ([]byte, er
 	}
 	return make([]byte, len(tx)), nil
 }
+
+// ProbeCC1101Radio opens the bus, identifies only the CC1101, and closes it.
+func ProbeCC1101Radio(bus Bus) (CC1101Info, error) {
+	if err := bus.Open(); err != nil {
+		return CC1101Info{}, err
+	}
+	defer func() { _ = bus.Close() }()
+	return ProbeCC1101(bus)
+}
+
+// ProbeNRF24Radio opens the bus, identifies only the nRF24L01+, and closes it.
+func ProbeNRF24Radio(bus Bus) (NRF24Info, error) {
+	if err := bus.Open(); err != nil {
+		return NRF24Info{}, err
+	}
+	defer func() { _ = bus.Close() }()
+	return ProbeNRF24(bus)
+}

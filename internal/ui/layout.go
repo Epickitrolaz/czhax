@@ -53,6 +53,7 @@ const (
 	SubTabRead SubGHzTab = iota
 	SubTabRaw
 	SubTabSaved
+	SubTabSpec
 	SubTabFreq
 )
 
@@ -88,7 +89,7 @@ var TopViews = []ViewDef{
 	{ID: ViewLocal, Name: "Local", Short3: "Loc", Tabs: []string{"Scan", "DHCP", "Tap"}},
 	{ID: ViewBluetooth, Name: "BT", Short3: "BT", Tabs: []string{"Scan", "Emu"}},
 	{ID: ViewIR, Name: "IR", Short3: "IR", Tabs: []string{"Remote", "Learn", "Browse"}},
-	{ID: ViewSubGHz, Name: "SubGHz", Short3: "Sub", Tabs: []string{"Read", "Raw", "Saved", "Freq"}},
+	{ID: ViewSubGHz, Name: "SubGHz", Short3: "Sub", Tabs: []string{"Read", "Raw", "Saved", "Spec", "Freq"}},
 	{ID: View24GHz, Name: "2.4GHz", Short3: "2.4", Tabs: []string{"Scan", "Jam", "Sniff", "Mouse"}},
 	{ID: ViewSDR, Name: "SDR", Short3: "SDR", Tabs: []string{"Radio", "Spec", "433", "Srv"}},
 	{ID: ViewFiles, Name: "Files", Short3: "Fil", Tabs: []string{"Files"}},

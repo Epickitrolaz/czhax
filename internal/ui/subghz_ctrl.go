@@ -10,7 +10,7 @@ import (
 )
 
 type subProbeDoneMsg struct {
-	rep subghz.ProbeReport
+	cc  subghz.CC1101Info
 	err error
 }
 
@@ -34,10 +34,16 @@ type subSaveDoneMsg struct {
 	err  error
 }
 
+type subSpecDoneMsg struct {
+	seq int
+	pts []subghz.CC1101SweepPoint
+	err error
+}
+
 func probeSubCmd(bus subghz.Bus) tea.Cmd {
 	return func() tea.Msg {
-		rep, err := subghz.ProbeAll(bus)
-		return subProbeDoneMsg{rep: rep, err: err}
+		cc, err := subghz.ProbeCC1101Radio(bus)
+		return subProbeDoneMsg{cc: cc, err: err}
 	}
 }
 
@@ -107,6 +113,13 @@ func playSubRawCmd(bus subghz.Bus, preset subghz.SubFreqPreset, raw []int32) tea
 	}
 }
 
+func sweepSubCmd(seq int, bus subghz.Bus, preset subghz.CC1101SweepPreset, mod subghz.CC1101Modulation) tea.Cmd {
+	return func() tea.Msg {
+		pts, err := subghz.SweepCC1101Range(bus, preset.StartMHz, preset.EndMHz, preset.StepMHz, mod)
+		return subSpecDoneMsg{seq: seq, pts: pts, err: err}
+	}
+}
+
 func saveSubRawCmd(dir string, freqHz uint32, preset string, raw []int32) tea.Cmd {
 	return func() tea.Msg {
 		path := subghz.NewSubPath(dir, "sub")
@@ -121,11 +134,11 @@ func (m AppModel) handleSubMsg(msg tea.Msg) (AppModel, tea.Cmd, bool) {
 		m.SubGHz.Probing = false
 		if msg.err != nil {
 			m.SubGHz.ProbeErr = msg.err.Error()
-			m.SubGHz.ProbeOK = msg.rep.CC1101.Present
+			m.SubGHz.ProbeOK = msg.cc.Present
 			return m, m.setStatus("Sub-GHz probe failed"), true
 		}
 		m.SubGHz.ProbeErr = ""
-		m.SubGHz.ProbeOK = msg.rep.CC1101.Present
+		m.SubGHz.ProbeOK = msg.cc.Present
 		if m.SubGHz.ProbeOK {
 			return m, m.setStatus("CC1101 ready"), true
 		}
@@ -218,6 +231,22 @@ func (m AppModel) handleSubMsg(msg tea.Msg) (AppModel, tea.Cmd, bool) {
 		m.SubGHz.TXDone = fmt.Sprintf("Replayed %s at %s", msg.res.Power, subghz.CC1101PowerPresets[0].Label)
 		m.SubGHz.PlayMsg = "Sent at lowest power"
 		return m, m.setStatus("Replayed at -30 dBm"), true
+
+	case subSpecDoneMsg:
+		if msg.seq != m.SubGHz.SpecSeq {
+			return m, nil, true
+		}
+		m.SubGHz.SpecActive = false
+		if msg.err != nil {
+			m.SubGHz.SpecErr = msg.err.Error()
+			return m, m.setStatus("Sub-GHz sweep failed"), true
+		}
+		m.SubGHz.SpecErr = ""
+		m.SubGHz.SpecPts = msg.pts
+		if m.SubGHz.SpecCursor >= len(msg.pts) {
+			m.SubGHz.SpecCursor = max(0, len(msg.pts)-1)
+		}
+		return m, m.setStatus(fmt.Sprintf("Swept %d points", len(msg.pts))), true
 
 	case subSaveDoneMsg:
 		if msg.err != nil {
@@ -388,6 +417,29 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 
+	case SubTabSpec:
+		switch {
+		case k == " " || k == "enter":
+			if m.SubGHz.SpecActive {
+				m.SubGHz.StopAll()
+				return m, m.setStatus("Sweep stopped")
+			}
+			next, cmd := m.startSubSpec()
+			return next, cmd
+		case k == "b":
+			m.SubGHz.SpecPreset = (m.SubGHz.SpecPreset + 1) % len(subghz.CC1101SweepPresets)
+			m.SubGHz.SpecPts = nil
+			m.SubGHz.SpecCursor = 0
+		case m.isLeft(k):
+			if m.SubGHz.SpecCursor > 0 {
+				m.SubGHz.SpecCursor--
+			}
+		case m.isRight(k):
+			if m.SubGHz.SpecCursor < len(m.SubGHz.SpecPts)-1 {
+				m.SubGHz.SpecCursor++
+			}
+		}
+
 	case SubTabFreq:
 		rows := 5
 		switch {
@@ -420,6 +472,22 @@ func (m *AppModel) adjustSubFreq(delta int) {
 	}
 }
 
+func (m AppModel) startSubSpec() (AppModel, tea.Cmd) {
+	if m.SubGHz.AnyActive() || m.SubGHz.Probing {
+		return m, nil
+	}
+	p := subghz.CC1101SweepPresetByIndex(m.SubGHz.SpecPreset)
+	m.SubGHz.SpecSeq++
+	m.SubGHz.SpecActive = true
+	m.SubGHz.SpecErr = ""
+	m.SubGHz.SpecPts = nil
+	m.SubGHz.SpecCursor = 0
+	return m, tea.Batch(
+		m.setStatus(fmt.Sprintf("Sweeping %.0f-%.0f MHz...", p.StartMHz, p.EndMHz)),
+		sweepSubCmd(m.SubGHz.SpecSeq, m.SubGHz.newBus(), p, m.SubGHz.Mod),
+	)
+}
+
 func (m AppModel) startSubProbe() (AppModel, tea.Cmd) {
 	if m.SubGHz.AnyActive() || m.SubGHz.Probing {
 		return m, nil
@@ -448,6 +516,11 @@ func (m AppModel) subHints() []Hint {
 			return []Hint{{Key: "⏎", Desc: "stop+save"}, {Key: "Esc", Desc: "cancel"}}
 		}
 		return []Hint{{Key: "⏎", Desc: "record"}, {Key: "Esc", Desc: "tabs"}}
+	case SubTabSpec:
+		if m.SubGHz.SpecActive {
+			return []Hint{{Key: "Esc", Desc: "stop"}}
+		}
+		return []Hint{{Key: "Space", Desc: "sweep"}, {Key: "b", Desc: "preset"}, {Key: "←→", Desc: "cursor"}, {Key: "Esc", Desc: "tabs"}}
 	case SubTabSaved:
 		if m.SubGHz.SavedDetail {
 			return []Hint{{Key: "⏎", Desc: "play"}, {Key: "x", Desc: "delete"}, {Key: "Esc", Desc: "back"}}

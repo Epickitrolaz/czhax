@@ -89,12 +89,13 @@ Sidebar order: **Status, WiFi, Local, BT, IR, SubGHz, 2.4GHz, SDR, Files, System
 - `Read`: press Enter to listen, live RSSI + edge counter, auto-captures a burst above the noise floor, shows pulse count / duration / OOK estimate. `Enter` replays, `s` saves.
 - `Raw`: continuous capture to Flipper-format `.sub` files in `~/czhax/subghz/`.
 - `Saved`: browse `.sub` files, inspect details, play raw signals, delete. Key files are view-only.
+- `Spec`: full-height Sub-GHz spectrum with a **full 300–928 MHz** sweep (`Space`), plus 315/433/868/915 and CC1101 band presets (`b`), cursor and peak readout.
 - `Freq`: Flipper frequency list (300–925 MHz), OOK/2-FSK/GFSK, preset shown; TX is locked to **−30 dBm (PATABLE 0x03)** and gated by an antenna/interference confirmation.
 - Capture uses the CC1101 GDO0 edge stream; replay quantises raw timings onto an OOK bit clock through the TX FIFO.
 
 ### 2.4GHz — Bruce-style (nRF24)
-- `Scan`: RPD channel spectrum (`0–83` ISM or `0–125`), cursor, auto-repeat.
-- `Jam`: constant-wave carrier or no-ACK packet flood, channel select, live frame counter; always **PA_MIN (−18 dBm)** and confirmation-gated.
+- `Scan`: full-height RPD spectrum covering the **entire 0–125 band by default** and auto-sweeping on entry, with presets for WiFi (1–14, 1–11), BLE, Zigbee, HID, ISM and Full (`b`), cursor and auto-repeat.
+- `Jam`: presets for **HID/mice-keyboards, WiFi, Bluetooth/BLE, Zigbee and Full**, each with carrier sweep, packet flood or single-carrier mode (`p`/`m`); always **PA_MIN (−18 dBm)** and confirmation-gated.
 - `Sniff`: 2-byte-address promiscuous RX, dynamic payload length, CRC off; live packet list + JSONL log in `~/czhax/captures`.
 - `Mouse`: MouseJack-style flow — `f` sweeps 2-byte address prefixes and reconstructs full 5-byte addresses, `c` captures HID frames, `↑↓` selects, `Enter` replays at PA_MIN (confirmation-gated). HID mouse/keyboard reports are decoded inline.
 

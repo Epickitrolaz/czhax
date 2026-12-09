@@ -2028,6 +2028,10 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					m.G24GHz.Probing = true
 					return m, probeG24Cmd(m.G24GHz.newBus())
 				}
+				if m.G24GHz.ProbeOK && G24Tab(m.ActiveTabs[View24GHz]) == G24TabScan &&
+					len(m.G24GHz.ScanHits) == 0 && !m.G24GHz.Scanning {
+					return m.startG24Scan()
+				}
 				return m, nil
 			} else if m.ActiveView == ViewStatus {
 				switch m.ActiveTabs[ViewStatus] {
@@ -2057,20 +2061,6 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.SDR.Tab = SDRTab(m.ActiveTabs[ViewSDR])
 			if !m.SDR.AnyActive() && !m.SDR.Probing {
 				return m, probeSDRCmd(true)
-			}
-			return m, nil
-		}
-		if m.ActiveView == ViewSubGHz {
-			if !m.SubGHz.AnyActive() && !m.SubGHz.Probing && !m.SubGHz.ProbeOK && m.SubGHz.ProbeErr == "" {
-				m.SubGHz.Probing = true
-				return m, probeSubCmd(m.SubGHz.newBus())
-			}
-			return m, nil
-		}
-		if m.ActiveView == View24GHz {
-			if !m.G24GHz.AnyActive() && !m.G24GHz.Probing && !m.G24GHz.ProbeOK && m.G24GHz.ProbeErr == "" {
-				m.G24GHz.Probing = true
-				return m, probeG24Cmd(m.G24GHz.newBus())
 			}
 			return m, nil
 		}

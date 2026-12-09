@@ -257,3 +257,30 @@ func ScanNRF24Prefixes(ctx context.Context, bus Bus, ch int, start, end uint16, 
 	}
 	return hits, nil
 }
+
+// SetNRF24CarrierChannel retunes an active constant-wave carrier.
+func SetNRF24CarrierChannel(bus Bus, ch int) error {
+	if err := bus.SetCE(false); err != nil {
+		return err
+	}
+	if err := nrfWriteReg(bus, nrfRegRFCh, byte(clampNRFCh(ch))); err != nil {
+		return err
+	}
+	return bus.SetCE(true)
+}
+
+// SetNRF24FloodChannel retunes the packet flooder between bursts.
+func SetNRF24FloodChannel(bus Bus, ch int) error {
+	return nrfWriteReg(bus, nrfRegRFCh, byte(clampNRFCh(ch)))
+}
+
+// NextNRF24Channel advances through an inclusive range, wrapping at the end.
+func NextNRF24Channel(ch, start, end int) int {
+	if end < start {
+		start, end = end, start
+	}
+	if ch < start || ch >= end {
+		return start
+	}
+	return ch + 1
+}
