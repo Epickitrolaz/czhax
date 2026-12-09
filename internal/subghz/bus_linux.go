@@ -410,9 +410,86 @@ func (b *LinuxBus) SetCE(high bool) error {
 func (b *LinuxBus) Transfer(radio RadioID, speedHz uint32, tx []byte) ([]byte, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.transferLocked(radio, speedHz, tx)
+}
+
+// TransferBatch submits independent transfers in one SPI_IOC_MESSAGE(N) ioctl
+// when the kernel owns the chip select (spidev0.x). Each transfer gets its own
+// CS frame (CSChange between messages), which is what a register write needs.
+// delayUsecs is applied after each transfer by the SPI core. On the software
+// chip-select path the transfers are issued one at a time.
+func (b *LinuxBus) TransferBatch(radio RadioID, speedHz uint32, txs [][]byte, delayUsecs uint16) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if !b.opened {
-		return nil, errors.New("subghz bus not open")
+		return errors.New("subghz bus not open")
 	}
+	if len(txs) == 0 {
+		return nil
+	}
+	if speedHz == 0 {
+		if radio == RadioCC1101 {
+			speedHz = CC1101SPIHz
+		} else {
+			speedHz = NRF24SPIHz
+		}
+	}
+	if !b.kernelCS {
+		for _, tx := range txs {
+			if _, err := b.transferLocked(radio, speedHz, tx); err != nil {
+				return err
+			}
+			if delayUsecs > 0 {
+				spinWait(time.Duration(delayUsecs) * time.Microsecond)
+			}
+		}
+		return nil
+	}
+
+	fd := b.spiFD
+	if radio == RadioNRF24 {
+		fd = b.nrfSPIFD
+	}
+	totalLen := 0
+	for _, tx := range txs {
+		if len(tx) == 0 {
+			return errors.New("spi batch transfer: empty message")
+		}
+		totalLen += len(tx)
+	}
+	bufs := make([]spiIOCTransfer, len(txs))
+	rxBuf := make([]byte, totalLen)
+	rxOff := 0
+	for i, tx := range txs {
+		cs := uint8(1)
+		if i == len(txs)-1 {
+			cs = 0
+		}
+		bufs[i] = spiIOCTransfer{
+			TXBuf:       uint64(uintptr(unsafe.Pointer(&tx[0]))),
+			RXBuf:       uint64(uintptr(unsafe.Pointer(&rxBuf[rxOff]))),
+			Len:         uint32(len(tx)),
+			SpeedHz:     speedHz,
+			DelayUsecs:  delayUsecs,
+			BitsPerWord: 8,
+			CSChange:    cs,
+		}
+		rxOff += len(tx)
+	}
+	_, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), spiIOCMessageN(len(bufs)), uintptr(unsafe.Pointer(&bufs[0])))
+	if errno != 0 {
+		return fmt.Errorf("spi batch transfer: %w", errno)
+	}
+	return nil
+}
+
+// spiIOCMessageN returns the SPI_IOC_MESSAGE(n) ioctl request number:
+// _IOW('k', 0, char[n*sizeof(spi_ioc_transfer)]).
+func spiIOCMessageN(n int) uintptr {
+	return 0x40000000 | 0x6b00 | uintptr(n*int(unsafe.Sizeof(spiIOCTransfer{})))<<16
+}
+
+func (b *LinuxBus) transferLocked(radio RadioID, speedHz uint32, tx []byte) ([]byte, error) {
 	if len(tx) == 0 {
 		return nil, nil
 	}

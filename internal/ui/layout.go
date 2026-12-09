@@ -68,11 +68,13 @@ const SubTabRaw = SubTabRead
 type G24Tab int
 
 const (
-	G24TabScan G24Tab = iota
-	G24TabJam
-	G24TabSniff
-	G24TabMouse
+	G24TabSpec  G24Tab = iota // Spectrum / Waterfall (entry tab)
+	G24TabMouse               // MouseJack address finder + HID capture & replay
+	G24TabJam                 // 2.4 GHz jammer (mode/range/ch/hop/power/rate)
 )
+
+// G24TabScan is kept as an alias for G24TabSpec.
+const G24TabScan = G24TabSpec
 
 // SidebarLabelMax is the widest label a left sidebar entry may render.
 // Full names are truncated to this width; compact widths use Short3.
@@ -97,7 +99,7 @@ var TopViews = []ViewDef{
 	{ID: ViewBluetooth, Name: "BT", Short3: "BT", Tabs: []string{"Scan", "Emu"}},
 	{ID: ViewIR, Name: "IR", Short3: "IR", Tabs: []string{"Remote", "Learn", "Browse"}},
 	{ID: ViewSubGHz, Name: "SubGHz", Short3: "Sub", Tabs: []string{"Spec", "Read", "Play", "Jam"}},
-	{ID: View24GHz, Name: "2.4GHz", Short3: "2.4", Tabs: []string{"Scan", "Jam", "Sniff", "Mouse"}},
+	{ID: View24GHz, Name: "2.4GHz", Short3: "2.4", Tabs: []string{"Spec", "Mouse", "Jam"}},
 	{ID: ViewSDR, Name: "SDR", Short3: "SDR", Tabs: []string{"Radio", "Spec", "433", "Srv"}},
 	{ID: ViewFiles, Name: "Files", Short3: "Fil", Tabs: []string{"Files"}},
 	{ID: ViewSystem, Name: "System", Short3: "Sys", Tabs: []string{"Tools", "Config"}},

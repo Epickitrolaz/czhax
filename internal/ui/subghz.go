@@ -168,7 +168,7 @@ func NewSubGHzView(dir string) SubGHzView {
 		JamPowerIdx:  0, // lowest possible TX power (-30 dBm)
 		JamMode:      subghz.SubJamCW,
 		JamFreqMHz:   f.DefaultMHz,
-		JamHopIdx:    1, // 25 ms dwell/hop
+		JamHopIdx:    2, // 25 ms dwell/hop
 		SpecPreset:   0,
 		SpecContrast: 0,
 	}
@@ -1063,6 +1063,10 @@ func (v SubGHzView) renderJam(w, h int, pal theme.Palette, focused bool) []strin
 	pwr := v.currentJamPower()
 	modeName := subghz.SubJamModeName(v.JamMode)
 	hopMS := v.JamHopMS()
+	hopStr := fmt.Sprintf("%d ms", hopMS)
+	if hopMS == 0 {
+		hopStr = "0 ms (max)"
+	}
 	rangeDesc := fmt.Sprintf("%.2f-%.2fM", rng.StartMHz, rng.EndMHz)
 	if rng.StartMHz == rng.EndMHz {
 		rangeDesc = fmt.Sprintf("%.2f MHz", rng.StartMHz)
@@ -1113,7 +1117,7 @@ func (v SubGHzView) renderJam(w, h int, pal theme.Palette, focused bool) []strin
 		{"Mode", modeName, txt},
 		{"Range", rng.Name + " (" + rng.Note + ")", txt},
 		{"Freq", fmt.Sprintf("%.2f MHz [Ent]", v.EffectiveJamFreqMHz()), txt},
-		{"Hop", fmt.Sprintf("%d ms", hopMS), txt},
+		{"Hop", hopStr, txt},
 		{"Power", pwr.Label, pwrSty},
 		{"Mod", v.Mod.String(), txt},
 		{"Band", fmt.Sprintf("%s (%s)", v.Frontend.SKU, v.Frontend.Name), txt},

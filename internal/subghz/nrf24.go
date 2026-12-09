@@ -334,6 +334,9 @@ func StartNRF24RX(bus Bus, cfg NRF24Config) error {
 	time.Sleep(2 * time.Millisecond)
 	_ = nrfCmd(bus, nrfCmdFlushRX)
 	_ = nrfWriteReg(bus, nrfRegStatus, 0x70)
+	_ = nrfWriteReg(bus, nrfRegFeature, 0x00)
+	_ = nrfWriteReg(bus, nrfRegDynpd, 0x00)
+	_ = nrfWriteReg(bus, nrfRegSetupRetr, 0x00)
 	enAA := byte(0x00)
 	if cfg.AutoACK {
 		enAA = 0x01
@@ -407,6 +410,8 @@ func StopNRF24(bus Bus) {
 	_ = nrfWriteReg(bus, nrfRegStatus, 0x70)
 	_ = nrfCmd(bus, nrfCmdFlushRX)
 	_ = nrfCmd(bus, nrfCmdFlushTX)
+	_ = nrfWriteReg(bus, nrfRegFeature, 0x00)
+	_ = nrfWriteReg(bus, nrfRegDynpd, 0x00)
 	_ = nrfWriteReg(bus, nrfRegConfig, 0x08)
 }
 
@@ -445,7 +450,10 @@ func SendNRF24Packet(bus Bus, cfg NRF24Config, payload []byte) (NRF24TXResult, e
 	_ = nrfWriteReg(bus, nrfRegConfig, 0x08)
 	time.Sleep(2 * time.Millisecond)
 	_ = nrfCmd(bus, nrfCmdFlushTX)
+	_ = nrfCmd(bus, nrfCmdFlushRX)
 	_ = nrfWriteReg(bus, nrfRegStatus, 0x70)
+	_ = nrfWriteReg(bus, nrfRegFeature, 0x00)
+	_ = nrfWriteReg(bus, nrfRegDynpd, 0x00)
 	_ = nrfWriteReg(bus, nrfRegEnAA, enAA)
 	_ = nrfWriteReg(bus, nrfRegEnRXAddr, 0x3F)
 	_ = nrfWriteReg(bus, nrfRegSetupAW, 0x03)
@@ -470,11 +478,22 @@ func SendNRF24Packet(bus Bus, cfg NRF24Config, payload []byte) (NRF24TXResult, e
 	if err := bus.SetCE(true); err != nil {
 		return res, err
 	}
-	time.Sleep(5 * time.Millisecond)
+	spinWait(20 * time.Microsecond)
 	_ = bus.SetCE(false)
-	time.Sleep(1 * time.Millisecond)
 
-	res.Status, _ = nrfReadReg(bus, nrfRegStatus)
+	deadline := time.Now().Add(15 * time.Millisecond)
+	for {
+		st, err := nrfReadReg(bus, nrfRegStatus)
+		if err == nil && st&0x30 != 0 {
+			res.Status = st
+			break
+		}
+		if !time.Now().Before(deadline) {
+			res.Status = st
+			break
+		}
+		time.Sleep(500 * time.Microsecond)
+	}
 	res.FIFOPost, _ = nrfReadReg(bus, nrfRegFIFOStatus)
 	res.ObserveTX, _ = nrfReadReg(bus, nrfRegObserveTX)
 	res.TXDone = res.Status&0x20 != 0

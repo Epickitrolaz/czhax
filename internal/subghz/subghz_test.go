@@ -1,10 +1,15 @@
 package subghz
 
 import (
+	"bytes"
+	"encoding/hex"
 	"fmt"
 	"math"
 	"os"
+	"os/exec"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestCC1101FreqWordAndDecode(t *testing.T) {
@@ -189,6 +194,21 @@ func TestHardwareLive(t *testing.T) {
 	}
 	t.Logf("nRF24 RPD ch 0..20: %v", hits)
 
+	if err := bus.Open(); err != nil {
+		t.Fatalf("bus.Open nRF24 RX: %v", err)
+	}
+	if err := StartNRF24RX(bus, DefaultNRF24Config()); err != nil {
+		_ = bus.Close()
+		t.Fatalf("StartNRF24RX: %v", err)
+	}
+	_, rxRPD, err := PollNRF24RX(bus, DefaultNRF24Config())
+	StopNRF24(bus)
+	_ = bus.Close()
+	if err != nil {
+		t.Fatalf("PollNRF24RX: %v", err)
+	}
+	t.Logf("nRF24 StartNRF24RX/PollNRF24RX ch75 OK (rpd=%d)", rxRPD)
+
 	pts, err := SweepCC1101RangeDetailed(bus, 433.00, 434.80, 0.10, CCModOOK, CC1101SweepSettle, CC1101SweepSamples)
 	if err != nil {
 		t.Fatalf("SweepCC1101RangeDetailed: %v", err)
@@ -202,8 +222,8 @@ func TestHardwareLive(t *testing.T) {
 	t.Logf("CC1101 433 ISM sweep (%d pts): first=%.2fM/%.1fdBm peak=%.2fM/%.1fdBm", len(pts), pts[0].FreqMHz, pts[0].RSSIdBm, peakPt.FreqMHz, peakPt.RSSIdBm)
 
 	for _, b := range []struct {
-		name             string
-		lo, hi, step     float64
+		name         string
+		lo, hi, step float64
 	}{
 		{"300-348", 300, 348, 4},
 		{"387-464", 387, 464, 4},
@@ -261,13 +281,134 @@ func TestHardwareLive(t *testing.T) {
 	t.Logf("CC1101 AsyncRX 433.92MHz: avg=%.1fdBm peak=%.1fdBm MARC=%s", asyncAvg, asyncPeak, MARCStr(asyncMarc))
 
 	if os.Getenv("CZHAX_HW_TX") == "1" {
-		nrfRes, err := SendNRF24Packet(bus, DefaultNRF24Config(), []byte{0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5})
-		if err != nil {
-			t.Fatalf("SendNRF24Packet: %v", err)
+		for _, rate := range []NRF24Rate{NRFRate1Mbps, NRFRate2Mbps, NRFRate250kbps} {
+			ncfg := DefaultNRF24Config()
+			ncfg.Rate = rate
+			nrfRes, err := SendNRF24Packet(bus, ncfg, []byte{0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5})
+			if err != nil {
+				t.Fatalf("SendNRF24Packet(%s): %v", rate, err)
+			}
+			t.Logf("nRF24 TX (%s, no-ACK): %+v", rate, nrfRes)
+			if !nrfRes.TXDone || nrfRes.FIFOPost != 0x11 {
+				t.Fatalf("expected TXDone & empty FIFO (%s), got %+v", rate, nrfRes)
+			}
 		}
-		t.Logf("nRF24 TX: %+v", nrfRes)
-		if !nrfRes.TXDone || nrfRes.FIFOPost != 0x11 {
-			t.Fatalf("expected TXDone & empty FIFO, got %+v", nrfRes)
+
+		ackCfg := DefaultNRF24Config()
+		ackCfg.AutoACK = true
+		ackRes, err := SendNRF24Packet(bus, ackCfg, []byte{0x5A, 0x5A, 0x5A, 0x5A})
+		if err != nil {
+			t.Fatalf("SendNRF24Packet(AutoACK): %v", err)
+		}
+		t.Logf("nRF24 TX (AutoACK, no peer): %+v", ackRes)
+		if !ackRes.MaxRT {
+			t.Fatalf("expected MAX_RT with AutoACK & no peer, got %+v", ackRes)
+		}
+
+		if err := bus.Open(); err != nil {
+			t.Fatalf("bus.Open nRF24 carrier/flood: %v", err)
+		}
+		if err := StartNRF24Carrier(bus, 75, NRFPowerMin); err != nil {
+			_ = bus.Close()
+			t.Fatalf("StartNRF24Carrier: %v", err)
+		}
+		cCfg, _ := nrfReadReg(bus, nrfRegConfig)
+		cSetup, _ := nrfReadReg(bus, nrfRegRFSetup)
+		StopNRF24Carrier(bus)
+		t.Logf("nRF24 Carrier regs: CONFIG=0x%02X RF_SETUP=0x%02X", cCfg, cSetup)
+		if cCfg&0x02 == 0 || cSetup != (nrfRFSetupCONTWAVE|nrfRFSetupPLLLock) {
+			_ = bus.Close()
+			t.Fatalf("unexpected carrier regs: CONFIG=0x%02X RF_SETUP=0x%02X", cCfg, cSetup)
+		}
+
+		// Constant-wave sweep throughput: midpoint VCO calibration (ch 45) with
+		// CE held continuously high at max speed (settle=0) across 0..125 and 13-ch list.
+		if err := StartNRF24Carrier(bus, 45, NRFPowerMin); err != nil {
+			StopNRF24(bus)
+			_ = bus.Close()
+			t.Fatalf("StartNRF24Carrier sweep: %v", err)
+		}
+		pass := make([]int, 126)
+		for i := range pass {
+			pass[i] = i
+		}
+		for _, settle := range []uint16{0} {
+			hops := 0
+			t0 := time.Now()
+			for time.Since(t0) < 500*time.Millisecond {
+				n, err := SweepNRF24CarrierChannels(bus, pass, settle)
+				if err != nil {
+					StopNRF24Carrier(bus)
+					StopNRF24(bus)
+					_ = bus.Close()
+					t.Fatalf("SweepNRF24CarrierChannels(settle=%dus): %v", settle, err)
+				}
+				hops += n
+			}
+			el := time.Since(t0)
+			t.Logf("nRF24 CW sweep settle=%dus: %d hops / %s = %.0f hops/s, %.1f passes/s (126 ch)",
+				settle, hops, el.Round(time.Millisecond), float64(hops)/el.Seconds(), float64(hops)/126/el.Seconds())
+		}
+
+		// JamList mode: the fixed 13-channel repo list, continuously batched with CE high.
+		list := NRF24JamChannels(JamList, 2, 83)
+		listHops := 0
+		lt0 := time.Now()
+		for time.Since(lt0) < 500*time.Millisecond {
+			n, err := SweepNRF24CarrierChannels(bus, list, 0)
+			if err != nil {
+				StopNRF24(bus)
+				_ = bus.Close()
+				t.Fatalf("JamList sweep: %v", err)
+			}
+			listHops += n
+		}
+		StopNRF24Carrier(bus)
+		lel := time.Since(lt0)
+		t.Logf("nRF24 CW list sweep (%d ch): %d hops / %s = %.0f hops/s, %.0f passes/s",
+			len(list), listHops, lel.Round(time.Millisecond), float64(listHops)/lel.Seconds(),
+			float64(listHops)/float64(len(list))/lel.Seconds())
+
+		// JamWide mode: REUSE_TX_PL 2 Mbps GFSK stepped every 2 MHz across 0..125 (63 ch).
+		wide := NRF24JamChannels(JamWide, 0, 125)
+		if err := StartNRF24Wideband(bus, wide[0], NRFPowerMin); err != nil {
+			StopNRF24(bus)
+			_ = bus.Close()
+			t.Fatalf("StartNRF24Wideband: %v", err)
+		}
+		wideHops := 0
+		wt0 := time.Now()
+		for idx := 0; time.Since(wt0) < 500*time.Millisecond; idx++ {
+			ch := wide[idx%len(wide)]
+			if err := SetNRF24WidebandChannel(bus, ch); err != nil {
+				StopNRF24(bus)
+				_ = bus.Close()
+				t.Fatalf("SetNRF24WidebandChannel(%d): %v", ch, err)
+			}
+			spinWait(280 * time.Microsecond)
+			wideHops++
+		}
+		wel := time.Since(wt0)
+		StopNRF24(bus)
+		t.Logf("nRF24 Wideband 2M (%d ch): %d hops / %s = %.0f hops/s, %.1f passes/s",
+			len(wide), wideHops, wel.Round(time.Millisecond), float64(wideHops)/wel.Seconds(),
+			float64(wideHops)/float64(len(wide))/wel.Seconds())
+
+		if err := StartNRF24Flood(bus, DefaultNRF24Config()); err != nil {
+			_ = bus.Close()
+			t.Fatalf("StartNRF24Flood: %v", err)
+		}
+		if err := BurstNRF24Flood(bus, []byte{0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA}); err != nil {
+			StopNRF24(bus)
+			_ = bus.Close()
+			t.Fatalf("BurstNRF24Flood: %v", err)
+		}
+		fFifo, _ := nrfReadReg(bus, nrfRegFIFOStatus)
+		StopNRF24(bus)
+		_ = bus.Close()
+		t.Logf("nRF24 Flood post-burst FIFO=0x%02X", fFifo)
+		if fFifo&0x10 == 0 {
+			t.Fatalf("expected TX_EMPTY after BurstNRF24Flood, got FIFO=0x%02X", fFifo)
 		}
 
 		ccRes, err := SendCC1101TestPacket(bus, DefaultCC1101Config(), []byte{0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5})
@@ -289,5 +430,194 @@ func TestHardwareLive(t *testing.T) {
 		if rawRes.PreBytes == 0 || rawRes.PostBytes != 0 {
 			t.Fatalf("expected raw TXBYTES >0->0, got %+v", rawRes)
 		}
+	}
+}
+
+func bitRevTest(b byte) byte {
+	var r byte
+	for i := 0; i < 8; i++ {
+		if b&(1<<i) != 0 {
+			r |= 1 << (7 - i)
+		}
+	}
+	return r
+}
+
+func bleCRC24Test(pdu []byte) [3]byte {
+	crc := uint32(0x555555)
+	for _, d := range pdu {
+		for i := 0; i < 8; i++ {
+			inBit := uint32((d >> i) & 1)
+			msb := (crc >> 23) & 1
+			crc = (crc << 1) & 0xFFFFFF
+			if (msb ^ inBit) != 0 {
+				crc ^= 0x00065B
+			}
+		}
+	}
+	return [3]byte{
+		bitRevTest(byte(crc >> 16)),
+		bitRevTest(byte(crc >> 8)),
+		bitRevTest(byte(crc)),
+	}
+}
+
+func bleWhitenTest(buf []byte, ch int) []byte {
+	reg := [7]byte{1, byte((ch >> 5) & 1), byte((ch >> 4) & 1), byte((ch >> 3) & 1), byte((ch >> 2) & 1), byte((ch >> 1) & 1), byte(ch & 1)}
+	out := make([]byte, len(buf))
+	copy(out, buf)
+	for i := range out {
+		var w byte
+		for b := 0; b < 8; b++ {
+			fb := reg[6]
+			w |= fb << b
+			reg[6] = reg[5]
+			reg[5] = reg[4]
+			reg[4] = reg[3] ^ fb
+			reg[3] = reg[2]
+			reg[2] = reg[1]
+			reg[1] = reg[0]
+			reg[0] = fb
+		}
+		out[i] ^= w
+	}
+	return out
+}
+
+func buildBLEBeaconTest(name string, bleCh int) []byte {
+	mac := []byte{0x11, 0x22, 0x33, 0x44, 0x55, 0xC0}
+	ad := []byte{2, 0x01, 0x06, byte(1 + len(name)), 0x09}
+	ad = append(ad, []byte(name)...)
+	pdu := make([]byte, 0, 2+6+len(ad)+3)
+	pdu = append(pdu, 0x42, byte(6+len(ad)))
+	pdu = append(pdu, mac...)
+	pdu = append(pdu, ad...)
+	crc := bleCRC24Test(pdu)
+	pdu = append(pdu, crc[:]...)
+	w := bleWhitenTest(pdu, bleCh)
+	for i := range w {
+		w[i] = bitRevTest(w[i])
+	}
+	return w
+}
+
+// TestNRF24OverTheAirBLE verifies real RF TX and RX over the air on CardputerZero
+// by exchanging BLE advertising frames between the nRF24L01+ and onboard hci0.
+func TestNRF24OverTheAirBLE(t *testing.T) {
+	if os.Getenv("CZHAX_HW_OTA") != "1" {
+		t.Skip("set CZHAX_HW_OTA=1 on CardputerZero hardware to run")
+	}
+	bus := NewLinuxBus()
+	if err := bus.Open(); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() {
+		StopNRF24(bus)
+		_ = bus.Close()
+	}()
+
+	// 1. nRF24 TX -> hci0 RX (BLE ADV_NONCONN_IND on ch 37/38/39 at PA_MIN)
+	_ = bus.SetCE(false)
+	_ = nrfWriteReg(bus, nrfRegConfig, 0x08)
+	time.Sleep(2 * time.Millisecond)
+	_ = nrfCmd(bus, nrfCmdFlushTX)
+	_ = nrfCmd(bus, nrfCmdFlushRX)
+	_ = nrfWriteReg(bus, nrfRegStatus, 0x70)
+	_ = nrfWriteReg(bus, nrfRegFeature, 0x00)
+	_ = nrfWriteReg(bus, nrfRegDynpd, 0x00)
+	_ = nrfWriteReg(bus, nrfRegEnAA, 0x00)
+	_ = nrfWriteReg(bus, nrfRegEnRXAddr, 0x00)
+	_ = nrfWriteReg(bus, nrfRegSetupAW, 0x02)
+	_ = nrfWriteReg(bus, nrfRegSetupRetr, 0x00)
+	_ = nrfWriteReg(bus, nrfRegRFSetup, 0x00)
+	_ = nrfWriteBytes(bus, nrfRegTXAddr, []byte{0x71, 0x91, 0x7D, 0x6B})
+	_ = nrfWriteReg(bus, nrfRegConfig, 0x02)
+	time.Sleep(3 * time.Millisecond)
+
+	advChs := []struct {
+		nrfCh   byte
+		payload []byte
+	}{
+		{2, buildBLEBeaconTest("CZHAX-NRF", 37)},
+		{26, buildBLEBeaconTest("CZHAX-NRF", 38)},
+		{80, buildBLEBeaconTest("CZHAX-NRF", 39)},
+	}
+	scanCmd := exec.Command("bluetoothctl", "--timeout", "4", "scan", "le")
+	var scanOut bytes.Buffer
+	scanCmd.Stdout = &scanOut
+	scanCmd.Stderr = &scanOut
+	if err := scanCmd.Start(); err != nil {
+		t.Fatalf("start bluetoothctl: %v", err)
+	}
+	time.Sleep(500 * time.Millisecond)
+
+	txSent := 0
+	for idx, end := 0, time.Now().Add(3*time.Second); time.Now().Before(end); idx++ {
+		c := advChs[idx%3]
+		_ = nrfWriteReg(bus, nrfRegRFCh, c.nrfCh)
+		_, _ = bus.Transfer(RadioNRF24, NRF24SPIHz, append([]byte{nrfCmdWTXPayload}, c.payload...))
+		_ = bus.SetCE(true)
+		spinWait(20 * time.Microsecond)
+		_ = bus.SetCE(false)
+		spinWait(600 * time.Microsecond)
+		st, _ := nrfReadReg(bus, nrfRegStatus)
+		if st&0x20 != 0 {
+			txSent++
+		}
+		_ = nrfWriteReg(bus, nrfRegStatus, 0x70)
+		time.Sleep(2 * time.Millisecond)
+	}
+	_ = scanCmd.Wait()
+	if !strings.Contains(scanOut.String(), "CZHAX-NRF") {
+		t.Fatalf("hci0 did not receive nRF24 BLE beacon (sent=%d):\n%s", txSent, scanOut.String())
+	}
+	t.Logf("nRF24 TX -> hci0 RX OK (sent=%d packets, CZHAX-NRF received)", txSent)
+
+	// 2. hci0 TX -> nRF24 RX (StartNRF24Sniffer fixed-32B promiscuous capture on ch 2)
+	_ = exec.Command("hcitool", "-i", "hci0", "cmd", "0x08", "0x000a", "00").Run()
+	_ = exec.Command("hcitool", "-i", "hci0", "cmd", "0x08", "0x0006",
+		"20", "00", "20", "00", "03", "00", "00", "00", "00", "00", "00", "00", "00", "01", "00").Run()
+	_ = exec.Command("hcitool", "-i", "hci0", "cmd", "0x08", "0x0008",
+		"0e", "02", "01", "06", "09", "09", "43", "5a", "48", "41", "58", "2d", "50", "49",
+		"00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00", "00").Run()
+	_ = exec.Command("hcitool", "-i", "hci0", "cmd", "0x08", "0x000a", "01").Run()
+	defer func() {
+		_ = exec.Command("hcitool", "-i", "hci0", "cmd", "0x08", "0x000a", "00").Run()
+	}()
+
+	if err := StartNRF24Sniffer(bus, 2, [2]byte{0x7D, 0x6B}); err != nil {
+		t.Fatalf("StartNRF24Sniffer: %v", err)
+	}
+	rxMatched := false
+	rxTotal := 0
+	for end := time.Now().Add(1500 * time.Millisecond); time.Now().Before(end) && !rxMatched; {
+		pkts, _, err := PollNRF24Sniffer(bus, 2)
+		if err != nil {
+			t.Fatalf("PollNRF24Sniffer: %v", err)
+		}
+		for _, p := range pkts {
+			rxTotal++
+			if len(p.Payload) < 25 {
+				continue
+			}
+			rev := make([]byte, len(p.Payload))
+			for i, b := range p.Payload {
+				rev[i] = bitRevTest(b)
+			}
+			dewhitened := bleWhitenTest(rev[2:], 37)
+			if bytes.Contains(dewhitened, []byte("CZHAX-PI")) {
+				gotCRC := [3]byte{dewhitened[22], dewhitened[23], dewhitened[24]}
+				wantCRC := bleCRC24Test(dewhitened[:22])
+				if gotCRC == wantCRC {
+					rxMatched = true
+					t.Logf("hci0 TX -> nRF24 Sniffer RX OK (pkt #%d, CRC=%s)", rxTotal, hex.EncodeToString(gotCRC[:]))
+					break
+				}
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !rxMatched {
+		t.Fatalf("nRF24 Sniffer RX did not capture hci0 BLE beacon (rxTotal=%d)", rxTotal)
 	}
 }
