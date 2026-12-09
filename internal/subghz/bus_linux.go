@@ -206,6 +206,12 @@ func (b *LinuxBus) Close() error {
 	if b.gpioFD >= 0 {
 		// Force CS lines high, CE low before releasing.
 		_ = b.writeLines(0x3)
+	}
+	// Drop the HAT rail *before* releasing the GPIO lines. A follow-up Open can
+	// only acquire the lines after this Close finishes; setting the rail last
+	// would let the new sweep power up and then be turned off by the old Close.
+	_ = setLED(b.RailLED, 0)
+	if b.gpioFD >= 0 {
 		_ = unix.Close(b.gpioFD)
 		b.gpioFD = -1
 	}
@@ -222,7 +228,6 @@ func (b *LinuxBus) Close() error {
 		b.spiFD = -1
 	}
 	b.opened = false
-	_ = setLED(b.RailLED, 0)
 	return nil
 }
 

@@ -454,7 +454,7 @@ func (v SubGHzView) renderSpec(w, h int, pal theme.Palette, focused bool) []stri
 	rows := clampInt(h-4, 3, 8)
 	bars := renderSpectrumBars(vals, max(8, w), rows, cur, v.ASCII, pal)
 	peak := v.SpecPts[peakIdx]
-	win := "span -110/-40"
+	win := "span -135/-40"
 	if v.SpecContrast > 0 {
 		win = fmt.Sprintf("win %.0f/%.0f", lo, hi)
 	}

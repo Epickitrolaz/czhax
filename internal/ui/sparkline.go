@@ -164,7 +164,7 @@ func spectrumCursorStep(bins, cols int) int {
 // the peak and apply a gamma, matching the SDR waterfall behaviour.
 func radioContrastWindow(vals []float64, level int) (lo, hi, gamma float64) {
 	if level <= 0 || len(vals) == 0 {
-		return -110, -40, 1
+		return -135, -40, 1
 	}
 	sorted := append([]float64(nil), vals...)
 	sort.Float64s(sorted)

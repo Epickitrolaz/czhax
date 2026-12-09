@@ -51,16 +51,26 @@ func RunCC1101Sweep(ctx context.Context, bus Bus, preset CC1101SweepPreset, mod 
 		pts[i] = CC1101SweepPoint{FreqMHz: f, RSSIdBm: -120}
 	}
 
-	if err := OpenBusRetry(bus, 15, 100*time.Millisecond); err != nil {
-		return err
+	var probeErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		if err := OpenBusRetry(bus, 15, 100*time.Millisecond); err != nil {
+			probeErr = err
+			continue
+		}
+		if _, probeErr = ProbeCC1101(bus); probeErr == nil {
+			break
+		}
+		StopCC1101(bus)
+		_ = bus.Close()
+		time.Sleep(250 * time.Millisecond)
+	}
+	if probeErr != nil {
+		return probeErr
 	}
 	defer func() {
 		StopCC1101(bus)
 		_ = bus.Close()
 	}()
-	if _, err := ProbeCC1101(bus); err != nil {
-		return err
-	}
 	if err := ccStrobe(bus, ccStrobeSRES); err != nil {
 		return err
 	}

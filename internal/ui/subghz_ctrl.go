@@ -120,6 +120,10 @@ func playSubRawCmd(bus subghz.Bus, preset subghz.SubFreqPreset, raw []int32) tea
 func runSubSpecCmd(ctx context.Context, seq int, bus subghz.Bus, preset subghz.CC1101SweepPreset, mod subghz.CC1101Modulation, ch chan subSpecUpdate) tea.Cmd {
 	return func() tea.Msg {
 		defer close(ch)
+		// A preset change cancels the previous streaming goroutine and starts a
+		// new one immediately. Give the old bus time to drop the HAT rail and
+		// release the GPIO lines before the new sweep probes the CC1101.
+		time.Sleep(150 * time.Millisecond)
 		err := subghz.RunCC1101Sweep(ctx, bus, preset, mod, 16, func(pts []subghz.CC1101SweepPoint, cycle int) {
 			select {
 			case ch <- subSpecUpdate{pts: pts, cycle: cycle}:
