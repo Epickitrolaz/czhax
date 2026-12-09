@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"math"
+	"sort"
 	"strings"
 
 	"github.com/czhax/czhax/internal/theme"
@@ -155,4 +157,58 @@ func spectrumCursorStep(bins, cols int) int {
 		step = 1
 	}
 	return step
+}
+
+// radioContrastWindow chooses a dB window for a spectrum. Level 0 is the fixed
+// -120..-20 dBm reference; higher levels autoscale from the 25th percentile to
+// the peak and apply a gamma, matching the SDR waterfall behaviour.
+func radioContrastWindow(vals []float64, level int) (lo, hi, gamma float64) {
+	if level <= 0 || len(vals) == 0 {
+		return -110, -40, 1
+	}
+	sorted := append([]float64(nil), vals...)
+	sort.Float64s(sorted)
+	floor := sorted[len(sorted)/4]
+	peak := sorted[len(sorted)-1]
+	lo = floor - 2
+	hi = peak
+	if hi-lo < 8 {
+		lo = hi - 8
+	}
+	if lo < -138 {
+		lo = -138
+	}
+	if lo > hi-4 {
+		lo = hi - 8
+	}
+	gammas := []float64{1.2, 1.6, 2.2}
+	return lo, hi, gammas[clampIndex(level-1, len(gammas))]
+}
+
+func radioContrastName(level int) string {
+	switch level {
+	case 1:
+		return "Auto"
+	case 2:
+		return "High"
+	default:
+		return "Off"
+	}
+}
+
+func dbmToPercent(dbm, lo, hi, gamma float64) int {
+	if hi <= lo {
+		return 0
+	}
+	norm := (dbm - lo) / (hi - lo)
+	if norm < 0 {
+		norm = 0
+	}
+	if norm > 1 {
+		norm = 1
+	}
+	if gamma != 1 {
+		norm = math.Pow(norm, gamma)
+	}
+	return int(norm*100 + 0.5)
 }

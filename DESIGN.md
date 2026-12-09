@@ -128,6 +128,7 @@ Focus rules:
 | `p` | cycle preset |
 | `m` | cycle mode / view |
 | `a` | toggle auto-repeat |
+| `c` | cycle chart contrast (Off / Auto / High) |
 | `r` | probe / refresh / rescan |
 | `?` | help |
 | `q` / `Ctrl+C` | quit; if a run is active, the first press stops it |

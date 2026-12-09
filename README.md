@@ -94,7 +94,7 @@ Sidebar order: **Status, WiFi, Local, BT, IR, SubGHz, 2.4GHz, SDR, Files, System
 - Capture uses the CC1101 GDO0 edge stream; replay quantises raw timings onto an OOK bit clock through the TX FIFO.
 
 ### 2.4GHz — Bruce-style (nRF24)
-- `Scan`: full-height RPD spectrum covering the **entire 0–125 band by default** and auto-sweeping on entry, with presets for WiFi (1–14, 1–11), BLE, Zigbee, HID, ISM and Full (`p`), cursor and auto-repeat.
+- `Scan`: full-height RPD spectrum covering the **entire 0–125 band by default**, auto-sweeping on entry with peak hold/decay. Presets for WiFi (1–14, 1–11), BLE, Zigbee, HID, ISM and Full (`p`). RPD is a 1-bit “stronger than −64 dBm” flag, not an RSSI, so averaging/hold is what makes occupied channels readable.
 - `Jam`: presets for **HID/mice-keyboards, WiFi, Bluetooth/BLE, Zigbee and Full**, each with carrier sweep, packet flood or single-carrier mode (`p`/`m`); always **PA_MIN (−18 dBm)** and confirmation-gated.
 - `Sniff`: 2-byte-address promiscuous RX, dynamic payload length, CRC off; live packet list + JSONL log in `~/czhax/captures`.
 - `Mouse`: MouseJack-style flow — `f` sweeps 2-byte address prefixes and reconstructs full 5-byte addresses, `c` captures HID frames, `↑↓` selects, `Enter` replays at PA_MIN (confirmation-gated). HID mouse/keyboard reports are decoded inline.

@@ -66,7 +66,7 @@ func probeG24Cmd(bus subghz.Bus) tea.Cmd {
 
 func scanG24ChannelsCmd(bus subghz.Bus, start, end int) tea.Cmd {
 	return func() tea.Msg {
-		hits, err := subghz.ScanNRF24Channels(bus, start, end, 8)
+		hits, err := subghz.ScanNRF24Channels(bus, start, end, 16)
 		return g24ScanDoneMsg{hits: hits, err: err}
 	}
 }
@@ -306,7 +306,22 @@ func (m AppModel) handleG24Msg(msg tea.Msg) (AppModel, tea.Cmd, bool) {
 		}
 		v.ProbeErr = ""
 		v.ProbeOK = true
-		v.ScanHits = msg.hits
+		// RPD is a 1-bit "strong signal" flag, so a single scan hops between
+		// 0/50/100%. Hold peaks and decay them slowly so occupied channels stay
+		// readable instead of flickering like random data.
+		if len(v.ScanHits) != len(msg.hits) {
+			v.ScanHits = append([]int(nil), msg.hits...)
+		} else {
+			for i, h := range msg.hits {
+				if h >= v.ScanHits[i] {
+					v.ScanHits[i] = h
+				} else if v.ScanHits[i] > 8 {
+					v.ScanHits[i] -= 8
+				} else {
+					v.ScanHits[i] = 0
+				}
+			}
+		}
 		if v.ScanCursor >= len(msg.hits) {
 			v.ScanCursor = max(0, len(msg.hits)-1)
 		}

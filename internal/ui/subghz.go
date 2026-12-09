@@ -67,15 +67,16 @@ type SubGHzView struct {
 	TXErr     string
 	TXDone    string
 
-	SpecActive bool
-	SpecSeq    int
-	SpecCycle  int
-	SpecPts    []subghz.CC1101SweepPoint
-	SpecCursor int
-	SpecPreset int
-	SpecErr    string
-	SpecCancel context.CancelFunc
-	SpecCh     chan subSpecUpdate
+	SpecActive   bool
+	SpecSeq      int
+	SpecCycle    int
+	SpecContrast int
+	SpecPts      []subghz.CC1101SweepPoint
+	SpecCursor   int
+	SpecPreset   int
+	SpecErr      string
+	SpecCancel   context.CancelFunc
+	SpecCh       chan subSpecUpdate
 
 	FreqRow int
 }
@@ -95,12 +96,13 @@ type subSpecUpdate struct {
 // NewSubGHzView creates a Sub-GHz view with safe OOK / lowest-power defaults.
 func NewSubGHzView(dir string) SubGHzView {
 	return SubGHzView{
-		BusFactory: func() subghz.Bus { return subghz.NewLinuxBus() },
-		Dir:        dir,
-		FreqIdx:    subghz.NearestPresetIndex(433.92),
-		Mod:        subghz.CCModOOK,
-		Power:      0,
-		SpecPreset: 0,
+		BusFactory:   func() subghz.Bus { return subghz.NewLinuxBus() },
+		Dir:          dir,
+		FreqIdx:      subghz.NearestPresetIndex(433.92),
+		Mod:          subghz.CCModOOK,
+		Power:        0,
+		SpecPreset:   0,
+		SpecContrast: 0,
 	}
 }
 
@@ -435,26 +437,28 @@ func (v SubGHzView) renderSpec(w, h int, pal theme.Palette, focused bool) []stri
 		)
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
-	vals := make([]int, len(v.SpecPts))
+	raw := make([]float64, len(v.SpecPts))
 	peakIdx := 0
 	for i, pt := range v.SpecPts {
-		pct := int((pt.RSSIdBm + 120.0) + 0.5)
-		if pct < 0 {
-			pct = 0
-		}
-		if pct > 100 {
-			pct = 100
-		}
-		vals[i] = pct
+		raw[i] = pt.RSSIdBm
 		if pt.RSSIdBm > v.SpecPts[peakIdx].RSSIdBm {
 			peakIdx = i
 		}
+	}
+	lo, hi, gamma := radioContrastWindow(raw, v.SpecContrast)
+	vals := make([]int, len(v.SpecPts))
+	for i, pt := range v.SpecPts {
+		vals[i] = dbmToPercent(pt.RSSIdBm, lo, hi, gamma)
 	}
 	cur := clampInt(v.SpecCursor, 0, len(v.SpecPts)-1)
 	rows := clampInt(h-4, 3, 8)
 	bars := renderSpectrumBars(vals, max(8, w), rows, cur, v.ASCII, pal)
 	peak := v.SpecPts[peakIdx]
-	lines = append(lines, lbl.Render("Peak ")+ok.Render(fmt.Sprintf("%.2fM %.0fdBm", peak.FreqMHz, peak.RSSIdBm)))
+	win := "span -110/-40"
+	if v.SpecContrast > 0 {
+		win = fmt.Sprintf("win %.0f/%.0f", lo, hi)
+	}
+	lines = append(lines, lbl.Render("Peak ")+ok.Render(fmt.Sprintf("%.2fM %.0fdBm %s", peak.FreqMHz, peak.RSSIdBm, win)))
 	lines = append(lines, bars...)
 	hint := "←→ cur  p preset  Space stop"
 	if !v.SpecActive {

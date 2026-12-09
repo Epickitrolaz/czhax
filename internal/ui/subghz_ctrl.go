@@ -462,6 +462,9 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 			}
 			next, cmd := m.startSubSpec()
 			return next, cmd
+		case k == "c":
+			m.SubGHz.SpecContrast = (m.SubGHz.SpecContrast + 1) % 3
+			return m, m.setStatus("Contrast " + radioContrastName(m.SubGHz.SpecContrast))
 		case k == "p":
 			wasActive := m.SubGHz.SpecActive
 			m.SubGHz.StopSpec()
@@ -570,9 +573,9 @@ func (m AppModel) subHints() []Hint {
 		return []Hint{{Key: "⏎", Desc: "record"}, {Key: "Esc", Desc: "tabs"}}
 	case SubTabSpec:
 		if m.SubGHz.SpecActive {
-			return []Hint{{Key: "Space", Desc: "pause"}, {Key: "p", Desc: "preset"}, {Key: "←→", Desc: "cursor"}, {Key: "Esc", Desc: "tabs"}}
+			return []Hint{{Key: "Space", Desc: "pause"}, {Key: "p", Desc: "preset"}, {Key: "c", Desc: "contrast"}, {Key: "←→", Desc: "cursor"}}
 		}
-		return []Hint{{Key: "Space", Desc: "sweep"}, {Key: "p", Desc: "preset"}, {Key: "←→", Desc: "cursor"}, {Key: "Esc", Desc: "tabs"}}
+		return []Hint{{Key: "Space", Desc: "sweep"}, {Key: "p", Desc: "preset"}, {Key: "c", Desc: "contrast"}, {Key: "←→", Desc: "cursor"}}
 	case SubTabSaved:
 		if m.SubGHz.SavedDetail {
 			return []Hint{{Key: "⏎", Desc: "play"}, {Key: "x", Desc: "delete"}, {Key: "Esc", Desc: "back"}}

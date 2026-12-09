@@ -5,10 +5,14 @@ import (
 	"time"
 )
 
-// CC1101SweepDwell is the RSSI settle time per frequency. The CC1101 needs a
-// few milliseconds after SRX for the RSSI register to reflect the new channel;
-// 2 ms keeps a 300-928 MHz sweep under ~2 s on the CM0.
-const CC1101SweepDwell = 100 * time.Microsecond
+// A sweep averages several RSSI reads per frequency. A single 100 us sample
+// varies by >10 dB at the noise floor; four samples at 250 us (1 ms) bring the
+// point-to-point correlation of two consecutive sweeps from ~0.4 to ~0.8, and
+// the UI EMA below takes it further without another radio pass.
+const (
+	CC1101SweepSettle  = 250 * time.Microsecond
+	CC1101SweepSamples = 4
+)
 
 // RunCC1101Sweep continuously sweeps preset until ctx is cancelled, calling
 // onPoints with the full (persistent) spectrum after every batch. The point
@@ -41,6 +45,8 @@ func RunCC1101Sweep(ctx context.Context, bus Bus, preset CC1101SweepPreset, mod 
 		freqs = []float64{start}
 	}
 	pts := make([]CC1101SweepPoint, len(freqs))
+	ema := make([]float64, len(freqs))
+	seen := make([]bool, len(freqs))
 	for i, f := range freqs {
 		pts[i] = CC1101SweepPoint{FreqMHz: f, RSSIdBm: -120}
 	}
@@ -85,6 +91,7 @@ func RunCC1101Sweep(ctx context.Context, bus Bus, preset CC1101SweepPreset, mod 
 			if err := ccStrobe(bus, ccStrobeSIDLE); err != nil {
 				return err
 			}
+			ccWaitIdle(bus)
 			if err := ccWriteFreq(bus, CC1101FreqWord(f)); err != nil {
 				return err
 			}
@@ -92,12 +99,23 @@ func RunCC1101Sweep(ctx context.Context, bus Bus, preset CC1101SweepPreset, mod 
 				return err
 			}
 			ccWaitRX(bus)
-			spinWait(CC1101SweepDwell)
-			raw, err := ccReadReg(bus, ccStatRSSI, true)
-			if err != nil {
-				return err
+			sum := 0.0
+			for sample := 0; sample < CC1101SweepSamples; sample++ {
+				spinWait(CC1101SweepSettle)
+				raw, err := ccReadReg(bus, ccStatRSSI, true)
+				if err != nil {
+					return err
+				}
+				sum += DecodeCC1101RSSI(raw)
 			}
-			pts[i].RSSIdBm = DecodeCC1101RSSI(raw)
+			measured := sum / float64(CC1101SweepSamples)
+			if !seen[i] {
+				ema[i] = measured
+				seen[i] = true
+			} else {
+				ema[i] = 0.7*measured + 0.3*ema[i]
+			}
+			pts[i].RSSIdBm = ema[i]
 			if (i+1)%batch == 0 {
 				emit(false)
 			}

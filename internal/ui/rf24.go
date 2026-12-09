@@ -99,6 +99,7 @@ func NewG24View(logDir string) G24View {
 		SniffPrefix: 0x00AA,
 		MouseSel:    -1,
 		ScanPreset:  0,
+		ScanAuto:    true,
 		JamPreset:   0,
 		JamMode:     subghz.JamFlood,
 	}

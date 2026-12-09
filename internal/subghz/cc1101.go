@@ -231,6 +231,23 @@ func ccWriteFreq(bus Bus, fw [3]byte) error {
 	return err
 }
 
+// ccWaitIdle polls MARCSTATE until the chip accepts a new frequency. Writing
+// FREQ registers immediately after SIDLE is racy; without this wait the sweep
+// can keep an old channel or drop into an invalid state.
+func ccWaitIdle(bus Bus) {
+	deadline := time.Now().Add(1 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		marc, err := ccReadReg(bus, ccStatMARCSTATE, true)
+		if err != nil {
+			return
+		}
+		if marc&0x1F == 0x01 { // IDLE
+			return
+		}
+		spinWait(20 * time.Microsecond)
+	}
+}
+
 // ccWaitRX polls MARCSTATE until the PLL has settled into RX. It replaces the
 // fixed multi-millisecond settle used by the first bring-up sweep.
 func ccWaitRX(bus Bus) {
@@ -365,8 +382,18 @@ func SweepCC1101(bus Bus, band CC1101Band, mod CC1101Modulation) ([]CC1101SweepP
 }
 
 // SweepCC1101Range steps across an arbitrary [startMHz, endMHz] window and
-// measures RSSI per frequency. A 1 MHz stride covers 300-928 MHz in ~2.5 s.
+// measures one RSSI sample per frequency after the PLL settles.
 func SweepCC1101Range(bus Bus, startMHz, endMHz, stepMHz float64, mod CC1101Modulation) ([]CC1101SweepPoint, error) {
+	return SweepCC1101RangeDetailed(bus, startMHz, endMHz, stepMHz, mod, 100*time.Microsecond, 1)
+}
+
+// SweepCC1101RangeDetailed is the tunable sweep used by the spectrum view and
+// bench measurements. RSSI is averaged over samples with settle between reads;
+// a single 100 us sample is fast but noisy, four samples at 250 us are stable.
+func SweepCC1101RangeDetailed(bus Bus, startMHz, endMHz, stepMHz float64, mod CC1101Modulation, settle time.Duration, samples int) ([]CC1101SweepPoint, error) {
+	if samples < 1 {
+		samples = 1
+	}
 	if err := bus.Open(); err != nil {
 		return nil, err
 	}
@@ -407,6 +434,7 @@ func SweepCC1101Range(bus Bus, startMHz, endMHz, stepMHz float64, mod CC1101Modu
 		if err := ccStrobe(bus, ccStrobeSIDLE); err != nil {
 			return nil, err
 		}
+		ccWaitIdle(bus)
 		if err := ccWriteFreq(bus, CC1101FreqWord(f)); err != nil {
 			return nil, err
 		}
@@ -414,14 +442,18 @@ func SweepCC1101Range(bus Bus, startMHz, endMHz, stepMHz float64, mod CC1101Modu
 			return nil, err
 		}
 		ccWaitRX(bus)
-		spinWait(100 * time.Microsecond)
-		raw, err := ccReadReg(bus, ccStatRSSI, true)
-		if err != nil {
-			return nil, err
+		sum := 0.0
+		for sample := 0; sample < samples; sample++ {
+			spinWait(settle)
+			raw, err := ccReadReg(bus, ccStatRSSI, true)
+			if err != nil {
+				return nil, err
+			}
+			sum += DecodeCC1101RSSI(raw)
 		}
 		pts = append(pts, CC1101SweepPoint{
 			FreqMHz: f,
-			RSSIdBm: DecodeCC1101RSSI(raw),
+			RSSIdBm: sum / float64(samples),
 		})
 	}
 	return pts, nil

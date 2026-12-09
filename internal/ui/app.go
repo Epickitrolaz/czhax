@@ -3444,11 +3444,13 @@ func (m *AppModel) cycleTab(delta int) {
 // another view or tab, so the auto-repeating sweep does not hold the shared
 // Hydra RF bus while 2.4 GHz/SDR work starts.
 func (m *AppModel) stopSpectrumIfAway() {
-	if !m.SubGHz.SpecActive {
-		return
-	}
-	if m.ActiveView != ViewSubGHz || SubGHzTab(m.ActiveTabs[ViewSubGHz]) != SubTabSpec {
+	if m.SubGHz.SpecActive &&
+		(m.ActiveView != ViewSubGHz || SubGHzTab(m.ActiveTabs[ViewSubGHz]) != SubTabSpec) {
 		m.SubGHz.StopSpec()
+	}
+	if m.G24GHz.ScanAuto &&
+		(m.ActiveView != View24GHz || G24Tab(m.ActiveTabs[View24GHz]) != G24TabScan) {
+		m.G24GHz.ScanAuto = false
 	}
 }
 
