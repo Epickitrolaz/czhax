@@ -450,13 +450,14 @@ func TestAllViewsAndSizes(t *testing.T) {
 			t.Fatalf("expected FocusContent on 2.4GHz enter")
 		}
 		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/2.4GHz/Scan")
-		for _, label := range []string{"Jam", "Sniff", "Mouse"} {
-			m = sendKey(m, "right")
-			assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/2.4GHz/"+label)
-		}
+		m.G24GHz.StopScan()
 		m = sendKey(m, "esc")
 		if m.Focus != FocusTabs {
 			t.Fatalf("expected FocusTabs on esc from 2.4GHz")
+		}
+		for _, label := range []string{"Jam", "Sniff", "Mouse"} {
+			m = sendKey(m, "right")
+			assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/2.4GHz/"+label)
 		}
 
 		m = sendKey(m, "down")
@@ -853,28 +854,34 @@ func TestSpectrumDefaultsAndMessages(t *testing.T) {
 		}
 	}
 
-	// A successful nRF24 probe on the Scan tab starts the full-range sweep.
+	// Entering the 2.4G Scan tab starts the streaming full-range sweep.
 	m.ActiveView = View24GHz
 	m.ActiveTabs[View24GHz] = int(G24TabScan)
-	next, cmd := m.Update(g24ProbeDoneMsg{nrf: subghz.NRF24Info{Present: true}})
-	m = next.(AppModel)
+	started, cmd := m.startG24Scan()
+	m = started
 	if !m.G24GHz.Scanning || cmd == nil {
-		t.Fatalf("expected auto scan after probe, scanning=%v cmd=%v", m.G24GHz.Scanning, cmd)
+		t.Fatalf("expected auto scan on Scan tab, scanning=%v cmd=%v", m.G24GHz.Scanning, cmd)
 	}
+	nextModel, _ := m.Update(g24ScanUpdateMsg{seq: m.G24GHz.ScanSeq, u: g24ScanUpdate{hits: []int{0, 50, 100}}})
+	m = nextModel.(AppModel)
+	if len(m.G24GHz.ScanHits) != 3 || m.G24GHz.ScanHits[1] != 50 {
+		t.Fatalf("scan hits = %v", m.G24GHz.ScanHits)
+	}
+	m.G24GHz.StopScan()
 
 	// A completed Sub-GHz sweep fills the spectrum and clears the running flag.
 	m.SubGHz.SpecActive = true
 	m.SubGHz.SpecSeq = 3
-	next, _ = m.Update(subSpecUpdateMsg{seq: 3, u: subSpecUpdate{cycle: 1, pts: []subghz.CC1101SweepPoint{
+	nextModel, _ = m.Update(subSpecUpdateMsg{seq: 3, u: subSpecUpdate{cycle: 1, pts: []subghz.CC1101SweepPoint{
 		{FreqMHz: 433.92, RSSIdBm: -55},
 		{FreqMHz: 868.35, RSSIdBm: -88},
 	}}})
-	m = next.(AppModel)
+	m = nextModel.(AppModel)
 	if !m.SubGHz.SpecActive || len(m.SubGHz.SpecPts) != 2 || m.SubGHz.SpecCycle != 1 {
 		t.Fatalf("spec points = %d active=%v cycle=%d", len(m.SubGHz.SpecPts), m.SubGHz.SpecActive, m.SubGHz.SpecCycle)
 	}
-	next, _ = m.Update(subSpecDoneMsg{seq: 3})
-	m = next.(AppModel)
+	nextModel, _ = m.Update(subSpecDoneMsg{seq: 3})
+	m = nextModel.(AppModel)
 	if m.SubGHz.SpecActive {
 		t.Fatal("expected sweep to stop after done message")
 	}

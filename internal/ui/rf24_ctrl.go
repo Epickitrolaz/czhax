@@ -18,9 +18,14 @@ type g24ProbeDoneMsg struct {
 	err error
 }
 
+type g24ScanUpdateMsg struct {
+	seq int
+	u   g24ScanUpdate
+}
+
 type g24ScanDoneMsg struct {
-	hits []int
-	err  error
+	seq int
+	err error
 }
 
 type g24JamUpdateMsg struct {
@@ -64,10 +69,29 @@ func probeG24Cmd(bus subghz.Bus) tea.Cmd {
 	}
 }
 
-func scanG24ChannelsCmd(bus subghz.Bus, start, end int) tea.Cmd {
+func runG24ScanCmd(ctx context.Context, seq int, bus subghz.Bus, start, end int, repeat bool, ch chan g24ScanUpdate) tea.Cmd {
 	return func() tea.Msg {
-		hits, err := subghz.ScanNRF24Channels(bus, start, end, 16)
-		return g24ScanDoneMsg{hits: hits, err: err}
+		defer close(ch)
+		err := subghz.RunNRF24Scan(ctx, bus, start, end, 16, 200*time.Millisecond, repeat, func(hits []int) {
+			select {
+			case ch <- g24ScanUpdate{hits: hits}:
+			default:
+			}
+		})
+		return g24ScanDoneMsg{seq: seq, err: err}
+	}
+}
+
+func waitG24ScanCmd(seq int, ch <-chan g24ScanUpdate) tea.Cmd {
+	if ch == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		u, ok := <-ch
+		if !ok {
+			return nil
+		}
+		return g24ScanUpdateMsg{seq: seq, u: u}
 	}
 }
 
@@ -289,30 +313,24 @@ func (m AppModel) handleG24Msg(msg tea.Msg) (AppModel, tea.Cmd, bool) {
 		v.ProbeErr = ""
 		v.ProbeOK = msg.nrf.Present
 		if v.ProbeOK {
-			if m.ActiveView == View24GHz && G24Tab(m.ActiveTabs[View24GHz]) == G24TabScan &&
-				len(v.ScanHits) == 0 && !v.Scanning {
-				next, cmd := m.startG24Scan()
-				return next, cmd, true
-			}
 			return m, m.setStatus("nRF24 ready"), true
 		}
 		return m, m.setStatus("No nRF24 detected"), true
 
-	case g24ScanDoneMsg:
-		v.Scanning = false
-		if msg.err != nil {
-			v.ProbeErr = msg.err.Error()
-			return m, m.setStatus("2.4G scan failed"), true
+	case g24ScanUpdateMsg:
+		if msg.seq != v.ScanSeq || !v.Scanning {
+			return m, nil, true
 		}
 		v.ProbeErr = ""
 		v.ProbeOK = true
-		// RPD is a 1-bit "strong signal" flag, so a single scan hops between
+		v.ScanErr = ""
+		// RPD is a 1-bit "strong signal" flag, so a single pass hops between
 		// 0/50/100%. Hold peaks and decay them slowly so occupied channels stay
 		// readable instead of flickering like random data.
-		if len(v.ScanHits) != len(msg.hits) {
-			v.ScanHits = append([]int(nil), msg.hits...)
+		if len(v.ScanHits) != len(msg.u.hits) {
+			v.ScanHits = append([]int(nil), msg.u.hits...)
 		} else {
-			for i, h := range msg.hits {
+			for i, h := range msg.u.hits {
 				if h >= v.ScanHits[i] {
 					v.ScanHits[i] = h
 				} else if v.ScanHits[i] > 8 {
@@ -322,15 +340,24 @@ func (m AppModel) handleG24Msg(msg tea.Msg) (AppModel, tea.Cmd, bool) {
 				}
 			}
 		}
-		if v.ScanCursor >= len(msg.hits) {
-			v.ScanCursor = max(0, len(msg.hits)-1)
+		if v.ScanCursor >= len(msg.u.hits) {
+			v.ScanCursor = max(0, len(msg.u.hits)-1)
 		}
-		if v.ScanAuto {
-			start, end := v.ScanRange()
-			v.Scanning = true
-			return m, scanG24ChannelsCmd(v.newBus(), start, end), true
+		return m, waitG24ScanCmd(msg.seq, v.ScanCh), true
+
+	case g24ScanDoneMsg:
+		if msg.seq != v.ScanSeq {
+			return m, nil, true
 		}
-		return m, m.setStatus(fmt.Sprintf("Scanned %d channels", len(msg.hits))), true
+		v.Scanning = false
+		v.ScanCancel = nil
+		v.ScanCh = nil
+		if msg.err != nil {
+			v.ScanErr = msg.err.Error()
+			v.ProbeErr = msg.err.Error()
+			return m, m.setStatus("2.4G scan failed"), true
+		}
+		return m, m.setStatus("Scanned 2.4G band"), true
 
 	case g24JamUpdateMsg:
 		if msg.seq == v.JamSeq && v.JamActive {
@@ -482,12 +509,24 @@ func (m AppModel) startG24Probe() (AppModel, tea.Cmd) {
 }
 
 func (m AppModel) startG24Scan() (AppModel, tea.Cmd) {
-	if m.G24GHz.AnyActive() || m.G24GHz.Probing {
+	v := &m.G24GHz
+	if v.Scanning || v.Probing {
 		return m, nil
 	}
-	m.G24GHz.Scanning = true
-	start, end := m.G24GHz.ScanRange()
-	return m, tea.Batch(m.setStatus("Sweeping 2.4G RPD..."), scanG24ChannelsCmd(m.G24GHz.newBus(), start, end))
+	v.StopScan()
+	ctx, cancel := context.WithCancel(context.Background())
+	ch := make(chan g24ScanUpdate, 2)
+	v.ScanCancel = cancel
+	v.ScanCh = ch
+	v.Scanning = true
+	v.ScanErr = ""
+	seq := v.ScanSeq
+	start, end := v.ScanRange()
+	return m, tea.Batch(
+		m.setStatus("Sweeping 2.4G RPD..."),
+		runG24ScanCmd(ctx, seq, v.newBus(), start, end, v.ScanAuto, ch),
+		waitG24ScanCmd(seq, ch),
+	)
 }
 
 func (m AppModel) startG24Jam() (AppModel, tea.Cmd) {
@@ -594,25 +633,28 @@ func (m AppModel) handleG24Key(k string) (tea.Model, tea.Cmd) {
 		case m.isRight(k):
 			v.ScanCursor = clampInt(v.ScanCursor+step, 0, max(0, len(v.ScanHits)-1))
 		case k == "p":
+			v.StopScan()
 			v.ScanPreset = (v.ScanPreset + 1) % len(subghz.NRF24BandPresets)
 			v.ScanHits = nil
 			v.ScanCursor = 0
-			v.ScanAuto = false
+			v.ScanAuto = true
+			return m.startG24Scan()
 		case k == "a":
 			v.ScanAuto = !v.ScanAuto
 			if v.ScanAuto && !v.Scanning {
-				next, cmd := m.startG24Scan()
-				return next, cmd
+				return m.startG24Scan()
+			}
+			if !v.ScanAuto && v.Scanning {
+				v.StopScan()
 			}
 		case k == "r":
-			return m.startG24Probe()
+			return m.startG24Scan()
 		case k == " " || k == "enter":
 			if v.Scanning {
-				v.ScanAuto = false
-				return m, nil
+				v.StopScan()
+				return m, m.setStatus("Scan stopped")
 			}
-			next, cmd := m.startG24Scan()
-			return next, cmd
+			return m.startG24Scan()
 		}
 
 	case G24TabJam:

@@ -32,6 +32,10 @@ type G24View struct {
 	ScanPreset int
 	ScanHits   []int
 	ScanCursor int
+	ScanSeq    int
+	ScanCancel context.CancelFunc
+	ScanCh     chan g24ScanUpdate
+	ScanErr    string
 
 	// Jam
 	JamPreset  int
@@ -70,6 +74,11 @@ type G24View struct {
 	MouseErr       string
 	MouseMsg       string
 	MouseConfirm   bool
+}
+
+type g24ScanUpdate struct {
+	hits []int
+	err  error
 }
 
 type g24JamUpdate struct {
@@ -130,13 +139,24 @@ func (v G24View) JamRange() (int, int) {
 	return p.StartCh, p.EndCh
 }
 
+// StopScan cancels the streaming RPD scan. The next start gets a fresh seq so
+// late results from the old pass are ignored.
+func (v *G24View) StopScan() {
+	if v.ScanCancel != nil {
+		v.ScanCancel()
+		v.ScanCancel = nil
+	}
+	v.Scanning = false
+	v.ScanCh = nil
+	v.ScanSeq++
+}
+
 func (v *G24View) AnyActive() bool {
 	return v.Scanning || v.JamActive || v.SniffActive || v.MouseFind || v.MouseCapturing
 }
 
 func (v *G24View) StopAll() {
-	v.ScanAuto = false
-	v.Scanning = false
+	v.StopScan()
 	if v.JamCxl != nil {
 		v.JamCxl()
 		v.JamCxl = nil
@@ -208,7 +228,7 @@ func (v G24View) renderScan(w, h int, pal theme.Palette, focused bool) []string 
 	preset := subghz.NRF24BandPresetByIndex(v.ScanPreset)
 	start, end := v.ScanRange()
 	lines := []string{subHeader(fmt.Sprintf("2.4G %s %s", preset.Name, preset.Note), v.badge(v.Scanning, pal), w, pal)}
-	if v.Scanning {
+	if v.Scanning && len(v.ScanHits) == 0 {
 		lines = append(lines, warn.Render("Sweeping RPD across "+fmt.Sprintf("ch%d-%d", start, end)+"..."))
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}

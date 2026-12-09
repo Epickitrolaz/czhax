@@ -412,6 +412,9 @@ func SweepCC1101RangeDetailed(bus Bus, startMHz, endMHz, stepMHz float64, mod CC
 	if err := ccWriteReg(bus, ccRegFSCTRL1, 0x06); err != nil {
 		return nil, err
 	}
+	if err := ccWriteReg(bus, ccRegMDMCFG4, 0x30); err != nil { // ~464 kHz wide RX filter
+		return nil, err
+	}
 	if err := ccWriteReg(bus, ccRegMDMCFG2, mod.mdmcfg2Bits()|0x02); err != nil {
 		return nil, err
 	}

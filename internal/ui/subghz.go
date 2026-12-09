@@ -434,6 +434,7 @@ func (v SubGHzView) renderSpec(w, h int, pal theme.Palette, focused bool) []stri
 			lbl.Render("Range ")+txt.Render(fmt.Sprintf("%.0f-%.0f MHz", preset.StartMHz, preset.EndMHz)),
 			mut.Render("Enter/Space: start auto sweep"),
 			mut.Render("p: preset  ←→: cursor"),
+			mut.Render("Matching network is per-SKU (424/824/924)"),
 		)
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
@@ -446,6 +447,9 @@ func (v SubGHzView) renderSpec(w, h int, pal theme.Palette, focused bool) []stri
 		}
 	}
 	lo, hi, gamma := radioContrastWindow(raw, v.SpecContrast)
+	if v.SpecContrast == 0 && preset.Name != "Full" {
+		lo, hi = -115, -65
+	}
 	vals := make([]int, len(v.SpecPts))
 	for i, pt := range v.SpecPts {
 		vals[i] = dbmToPercent(pt.RSSIdBm, lo, hi, gamma)
@@ -454,7 +458,7 @@ func (v SubGHzView) renderSpec(w, h int, pal theme.Palette, focused bool) []stri
 	rows := clampInt(h-4, 3, 8)
 	bars := renderSpectrumBars(vals, max(8, w), rows, cur, v.ASCII, pal)
 	peak := v.SpecPts[peakIdx]
-	win := "span -135/-40"
+	win := fmt.Sprintf("span %.0f/%.0f", lo, hi)
 	if v.SpecContrast > 0 {
 		win = fmt.Sprintf("win %.0f/%.0f", lo, hi)
 	}

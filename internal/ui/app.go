@@ -2029,13 +2029,16 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				}
 				return m, nil
 			} else if m.ActiveView == View24GHz {
+				m.G24GHz.ScanAuto = true
+				if G24Tab(m.ActiveTabs[View24GHz]) == G24TabScan {
+					if !m.G24GHz.Scanning && !m.G24GHz.Probing {
+						return m.startG24Scan()
+					}
+					return m, nil
+				}
 				if !m.G24GHz.AnyActive() && !m.G24GHz.Probing && !m.G24GHz.ProbeOK && m.G24GHz.ProbeErr == "" {
 					m.G24GHz.Probing = true
 					return m, probeG24Cmd(m.G24GHz.newBus())
-				}
-				if m.G24GHz.ProbeOK && G24Tab(m.ActiveTabs[View24GHz]) == G24TabScan &&
-					len(m.G24GHz.ScanHits) == 0 && !m.G24GHz.Scanning {
-					return m.startG24Scan()
 				}
 				return m, nil
 			} else if m.ActiveView == ViewStatus {
@@ -3448,9 +3451,9 @@ func (m *AppModel) stopSpectrumIfAway() {
 		(m.ActiveView != ViewSubGHz || SubGHzTab(m.ActiveTabs[ViewSubGHz]) != SubTabSpec) {
 		m.SubGHz.StopSpec()
 	}
-	if m.G24GHz.ScanAuto &&
+	if m.G24GHz.Scanning &&
 		(m.ActiveView != View24GHz || G24Tab(m.ActiveTabs[View24GHz]) != G24TabScan) {
-		m.G24GHz.ScanAuto = false
+		m.G24GHz.StopScan()
 	}
 }
 

@@ -470,15 +470,12 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 			m.SubGHz.SpecContrast = (m.SubGHz.SpecContrast + 1) % 3
 			return m, m.setStatus("Contrast " + radioContrastName(m.SubGHz.SpecContrast))
 		case k == "p":
-			wasActive := m.SubGHz.SpecActive
 			m.SubGHz.StopSpec()
 			m.SubGHz.SpecPreset = (m.SubGHz.SpecPreset + 1) % len(subghz.CC1101SweepPresets)
 			m.SubGHz.SpecPts = nil
 			m.SubGHz.SpecCursor = 0
-			if wasActive {
-				next, cmd := m.startSubSpec()
-				return next, cmd
-			}
+			next, cmd := m.startSubSpec()
+			return next, cmd
 		case m.isLeft(k), m.isRight(k):
 			step := 1
 			if len(m.SubGHz.SpecPts) > 0 {

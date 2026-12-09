@@ -302,8 +302,7 @@ func ScanNRF24Channels(bus Bus, startCh, endCh, samplesPerCh int) ([]int, error)
 	if samplesPerCh <= 0 {
 		samplesPerCh = 24
 	}
-
-	if err := bus.Open(); err != nil {
+	if err := OpenBusRetry(bus, 15, 100*time.Millisecond); err != nil {
 		return nil, err
 	}
 	defer func() {
@@ -311,47 +310,10 @@ func ScanNRF24Channels(bus Bus, startCh, endCh, samplesPerCh int) ([]int, error)
 		_ = nrfWriteReg(bus, nrfRegConfig, 0x08)
 		_ = bus.Close()
 	}()
-
-	if _, err := ProbeNRF24(bus); err != nil {
+	if err := configureNRF24Scanner(bus); err != nil {
 		return nil, err
 	}
-	if err := nrfWriteReg(bus, nrfRegEnAA, 0x00); err != nil {
-		return nil, err
-	}
-	if err := nrfWriteReg(bus, nrfRegRFSetup, 0x0F); err != nil {
-		return nil, err
-	}
-	if err := nrfWriteReg(bus, nrfRegConfig, 0x0F); err != nil { // PWR_UP=1, PRIM_RX=1
-		return nil, err
-	}
-	time.Sleep(3 * time.Millisecond)
-
-	out := make([]int, 0, endCh-startCh+1)
-	for ch := startCh; ch <= endCh; ch++ {
-		if err := bus.SetCE(false); err != nil {
-			return nil, err
-		}
-		if err := nrfWriteReg(bus, nrfRegRFCh, byte(ch)); err != nil {
-			return nil, err
-		}
-		if err := bus.SetCE(true); err != nil {
-			return nil, err
-		}
-		spinWait(250 * time.Microsecond)
-
-		hits := 0
-		for s := 0; s < samplesPerCh; s++ {
-			rpd, err := nrfReadReg(bus, nrfRegRPD)
-			if err != nil {
-				return nil, err
-			}
-			if rpd&1 != 0 {
-				hits++
-			}
-		}
-		out = append(out, hits*100/samplesPerCh)
-	}
-	return out, nil
+	return scanNRF24Pass(bus, startCh, endCh, samplesPerCh)
 }
 
 // StartNRF24RX configures the nRF24L01+ to listen on cfg.Channel/AddrHex and raises CE.

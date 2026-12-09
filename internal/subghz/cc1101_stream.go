@@ -78,6 +78,9 @@ func RunCC1101Sweep(ctx context.Context, bus Bus, preset CC1101SweepPreset, mod 
 	if err := ccWriteReg(bus, ccRegFSCTRL1, 0x06); err != nil {
 		return err
 	}
+	if err := ccWriteReg(bus, ccRegMDMCFG4, 0x30); err != nil { // ~464 kHz wide RX filter
+		return err
+	}
 	if err := ccWriteReg(bus, ccRegMDMCFG2, mod.mdmcfg2Bits()|0x02); err != nil {
 		return err
 	}
@@ -126,9 +129,7 @@ func RunCC1101Sweep(ctx context.Context, bus Bus, preset CC1101SweepPreset, mod 
 				ema[i] = 0.7*measured + 0.3*ema[i]
 			}
 			pts[i].RSSIdBm = ema[i]
-			if (i+1)%batch == 0 {
-				emit(false)
-			}
+			_ = batch // update the chart once per completed sweep, not per point
 		}
 		emit(true)
 		cycle++

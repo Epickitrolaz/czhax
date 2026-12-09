@@ -92,6 +92,7 @@ Sidebar order: **Status, WiFi, Local, BT, IR, SubGHz, 2.4GHz, SDR, Files, System
 - `Spec`: full-height Sub-GHz spectrum with a **full 300–928 MHz** sweep (`Space`), plus 315/433/868/915 and CC1101 band presets (`p`), cursor and peak readout.
 - `Freq`: Flipper frequency list (300–925 MHz), OOK/2-FSK/GFSK, preset shown; TX is locked to **−30 dBm (PATABLE 0x03)** and gated by an antenna/interference confirmation.
 - Capture uses the CC1101 GDO0 edge stream; replay quantises raw timings onto an OOK bit clock through the TX FIFO.
+- **The Hydra RF Sub-GHz front-end is per-SKU**: 424 = 433 MHz, 824 = 868 MHz, 924 = 915 MHz. The matching network/antenna is not software-switchable, so a 424 cannot receive 868/915 (and the full 300–928 sweep shows the matching response, not a calibrated spectrum). Use the preset matching the silkscreen.
 
 ### 2.4GHz — Bruce-style (nRF24)
 - `Scan`: full-height RPD spectrum covering the **entire 0–125 band by default**, auto-sweeping on entry with peak hold/decay. Presets for WiFi (1–14, 1–11), BLE, Zigbee, HID, ISM and Full (`p`). RPD is a 1-bit “stronger than −64 dBm” flag, not an RSSI, so averaging/hold is what makes occupied channels readable.
