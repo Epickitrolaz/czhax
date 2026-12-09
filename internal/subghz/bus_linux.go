@@ -3,6 +3,7 @@
 package subghz
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -85,6 +86,12 @@ type LinuxBus struct {
 	opened   bool
 	lineBits uint64 // bit 0=CC1101_CS(14), bit 1=NRF24_CS(22), bit 2=NRF24_CE(23)
 
+	// gpiomem is the fast path for CS/CE toggles: a userspace GPIO ioctl costs
+	// more than the SPI transfer itself on the CM0, and a sweep toggles CS
+	// several times per frequency point.
+	memFile *os.File
+	mem     []byte
+
 	SPIDev   string
 	GPIOChip string
 	RailLED  string
@@ -154,6 +161,18 @@ func (b *LinuxBus) Open() error {
 	}
 	b.gpioFD = int(req.FD)
 	b.lineBits = 0x3
+	// Optional direct register path for CS/CE. The kernel line request above
+	// still reserves and configures the pins; gpiomem only avoids the per-
+	// transfer LINE_SET_VALUES ioctl.
+	if f, err := os.OpenFile("/dev/gpiomem", os.O_RDWR, 0); err == nil {
+		if mem, err := unix.Mmap(int(f.Fd()), 0, 4096, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED); err == nil {
+			b.memFile = f
+			b.mem = mem
+			_ = b.writeLines(0x3)
+		} else {
+			_ = f.Close()
+		}
+	}
 
 	spiFD, err := unix.Open(b.SPIDev, unix.O_RDWR|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -190,6 +209,14 @@ func (b *LinuxBus) Close() error {
 		_ = unix.Close(b.gpioFD)
 		b.gpioFD = -1
 	}
+	if b.mem != nil {
+		_ = unix.Munmap(b.mem)
+		b.mem = nil
+	}
+	if b.memFile != nil {
+		_ = b.memFile.Close()
+		b.memFile = nil
+	}
 	if b.spiFD >= 0 {
 		_ = unix.Close(b.spiFD)
 		b.spiFD = -1
@@ -200,6 +227,26 @@ func (b *LinuxBus) Close() error {
 }
 
 func (b *LinuxBus) writeLines(bits uint64) error {
+	if b.mem != nil {
+		// GPSET0/GPCLR0 are write-1-to-act registers; writing only the selected
+		// pins leaves every other GPIO untouched.
+		var set, clr uint32
+		for bit, pin := range []uint{PinCC1101CS, PinNRF24CS, PinNRF24CE} {
+			if bits&(1<<bit) != 0 {
+				set |= 1 << pin
+			} else {
+				clr |= 1 << pin
+			}
+		}
+		if set != 0 {
+			binary.LittleEndian.PutUint32(b.mem[0x1C:], set)
+		}
+		if clr != 0 {
+			binary.LittleEndian.PutUint32(b.mem[0x28:], clr)
+		}
+		b.lineBits = bits
+		return nil
+	}
 	vals := gpioV2LineValues{Bits: bits, Mask: 0x7}
 	_, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(b.gpioFD), uintptr(gpioV2LineSetValuesIOCTL), uintptr(unsafe.Pointer(&vals)))
 	if errno != 0 {
@@ -250,7 +297,7 @@ func (b *LinuxBus) Transfer(radio RadioID, speedHz uint32, tx []byte) ([]byte, e
 	if err := b.writeLines(asserted); err != nil {
 		return nil, fmt.Errorf("assert CS: %w", err)
 	}
-	time.Sleep(10 * time.Microsecond)
+	spinWait(2 * time.Microsecond)
 
 	tr := spiIOCTransfer{
 		TXBuf:       uint64(uintptr(unsafe.Pointer(&tx[0]))),
@@ -263,7 +310,7 @@ func (b *LinuxBus) Transfer(radio RadioID, speedHz uint32, tx []byte) ([]byte, e
 
 	// Always deassert CSn after every transaction to end access cleanly.
 	deassertErr := b.writeLines(b.lineBits | 0x3)
-	time.Sleep(10 * time.Microsecond)
+	spinWait(2 * time.Microsecond)
 
 	if errno != 0 {
 		return nil, fmt.Errorf("spi transfer: %w", errno)

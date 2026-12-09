@@ -143,3 +143,16 @@ func renderSpectrumBars(vals []int, cols, rows, curIdx int, ascii bool, pal them
 	}
 	return out
 }
+
+// spectrumCursorStep moves the cursor by at least one visible chart column so
+// a 315-bin sweep does not need seven key presses to move one cell.
+func spectrumCursorStep(bins, cols int) int {
+	if bins <= 0 || cols <= 0 {
+		return 1
+	}
+	step := (bins + cols - 1) / cols
+	if step < 1 {
+		step = 1
+	}
+	return step
+}

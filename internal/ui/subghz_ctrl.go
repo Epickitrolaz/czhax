@@ -472,14 +472,17 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 				next, cmd := m.startSubSpec()
 				return next, cmd
 			}
-		case m.isLeft(k):
-			if m.SubGHz.SpecCursor > 0 {
-				m.SubGHz.SpecCursor--
+		case m.isLeft(k), m.isRight(k):
+			step := 1
+			if len(m.SubGHz.SpecPts) > 0 {
+				_, mainW, _ := m.dimensions()
+				step = spectrumCursorStep(len(m.SubGHz.SpecPts), mainW)
 			}
-		case m.isRight(k):
-			if m.SubGHz.SpecCursor < len(m.SubGHz.SpecPts)-1 {
-				m.SubGHz.SpecCursor++
+			delta := step
+			if m.isLeft(k) {
+				delta = -step
 			}
+			m.SubGHz.SpecCursor = clampInt(m.SubGHz.SpecCursor+delta, 0, max(0, len(m.SubGHz.SpecPts)-1))
 		}
 
 	case SubTabFreq:

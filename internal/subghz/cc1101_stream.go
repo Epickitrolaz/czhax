@@ -8,7 +8,7 @@ import (
 // CC1101SweepDwell is the RSSI settle time per frequency. The CC1101 needs a
 // few milliseconds after SRX for the RSSI register to reflect the new channel;
 // 2 ms keeps a 300-928 MHz sweep under ~2 s on the CM0.
-const CC1101SweepDwell = 2 * time.Millisecond
+const CC1101SweepDwell = 100 * time.Microsecond
 
 // RunCC1101Sweep continuously sweeps preset until ctx is cancelled, calling
 // onPoints with the full (persistent) spectrum after every batch. The point
@@ -67,6 +67,14 @@ func RunCC1101Sweep(ctx context.Context, bus Bus, preset CC1101SweepPreset, mod 
 	}
 
 	cycle := 0
+	lastEmit := time.Time{}
+	emit := func(force bool) {
+		if !force && time.Since(lastEmit) < 50*time.Millisecond {
+			return
+		}
+		lastEmit = time.Now()
+		onPoints(append([]CC1101SweepPoint(nil), pts...), cycle)
+	}
 	for {
 		for i, f := range freqs {
 			select {
@@ -77,30 +85,24 @@ func RunCC1101Sweep(ctx context.Context, bus Bus, preset CC1101SweepPreset, mod 
 			if err := ccStrobe(bus, ccStrobeSIDLE); err != nil {
 				return err
 			}
-			fw := CC1101FreqWord(f)
-			if err := ccWriteReg(bus, ccRegFREQ2, fw[0]); err != nil {
-				return err
-			}
-			if err := ccWriteReg(bus, ccRegFREQ1, fw[1]); err != nil {
-				return err
-			}
-			if err := ccWriteReg(bus, ccRegFREQ0, fw[2]); err != nil {
+			if err := ccWriteFreq(bus, CC1101FreqWord(f)); err != nil {
 				return err
 			}
 			if err := ccStrobe(bus, ccStrobeSRX); err != nil {
 				return err
 			}
-			time.Sleep(CC1101SweepDwell)
+			ccWaitRX(bus)
+			spinWait(CC1101SweepDwell)
 			raw, err := ccReadReg(bus, ccStatRSSI, true)
 			if err != nil {
 				return err
 			}
 			pts[i].RSSIdBm = DecodeCC1101RSSI(raw)
 			if (i+1)%batch == 0 {
-				onPoints(append([]CC1101SweepPoint(nil), pts...), cycle)
+				emit(false)
 			}
 		}
-		onPoints(append([]CC1101SweepPoint(nil), pts...), cycle)
+		emit(true)
 		cycle++
 		select {
 		case <-ctx.Done():

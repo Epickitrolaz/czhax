@@ -66,7 +66,7 @@ func probeG24Cmd(bus subghz.Bus) tea.Cmd {
 
 func scanG24ChannelsCmd(bus subghz.Bus, start, end int) tea.Cmd {
 	return func() tea.Msg {
-		hits, err := subghz.ScanNRF24Channels(bus, start, end, 16)
+		hits, err := subghz.ScanNRF24Channels(bus, start, end, 8)
 		return g24ScanDoneMsg{hits: hits, err: err}
 	}
 }
@@ -568,15 +568,16 @@ func (m AppModel) handleG24Key(k string) (tea.Model, tea.Cmd) {
 	v := &m.G24GHz
 	switch tab {
 	case G24TabScan:
+		step := 1
+		if len(v.ScanHits) > 0 {
+			_, mainW, _ := m.dimensions()
+			step = spectrumCursorStep(len(v.ScanHits), mainW)
+		}
 		switch {
 		case m.isLeft(k):
-			if v.ScanCursor > 0 {
-				v.ScanCursor--
-			}
+			v.ScanCursor = clampInt(v.ScanCursor-step, 0, max(0, len(v.ScanHits)-1))
 		case m.isRight(k):
-			if v.ScanCursor < len(v.ScanHits)-1 {
-				v.ScanCursor++
-			}
+			v.ScanCursor = clampInt(v.ScanCursor+step, 0, max(0, len(v.ScanHits)-1))
 		case k == "p":
 			v.ScanPreset = (v.ScanPreset + 1) % len(subghz.NRF24BandPresets)
 			v.ScanHits = nil

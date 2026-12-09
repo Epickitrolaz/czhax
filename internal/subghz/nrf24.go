@@ -10,14 +10,14 @@ import (
 
 // nRF24L01+ SPI commands & registers.
 const (
-	nrfCmdRRegister    = 0x00
-	nrfCmdWRegister    = 0x20
-	nrfCmdRRXPayload   = 0x61
-	nrfCmdWTXPayload   = 0xA0
-	nrfCmdFlushTX      = 0xE1
-	nrfCmdFlushRX      = 0xE2
-	nrfCmdRRXPLWidth   = 0x60
-	nrfCmdWTXNoACK     = 0xB0
+	nrfCmdRRegister  = 0x00
+	nrfCmdWRegister  = 0x20
+	nrfCmdRRXPayload = 0x61
+	nrfCmdWTXPayload = 0xA0
+	nrfCmdFlushTX    = 0xE1
+	nrfCmdFlushRX    = 0xE2
+	nrfCmdRRXPLWidth = 0x60
+	nrfCmdWTXNoACK   = 0xB0
 
 	nrfRegConfig     = 0x00
 	nrfRegEnAA       = 0x01
@@ -71,10 +71,10 @@ func (r NRF24Rate) rfSetupBits() byte {
 type NRF24Power int
 
 const (
-	NRFPowerMin NRF24Power = iota // -18 dBm
-	NRFPowerLow                   // -12 dBm
-	NRFPowerHigh                  // -6 dBm
-	NRFPowerMax                   // 0 dBm
+	NRFPowerMin  NRF24Power = iota // -18 dBm
+	NRFPowerLow                    // -12 dBm
+	NRFPowerHigh                   // -6 dBm
+	NRFPowerMax                    // 0 dBm
 )
 
 func (p NRF24Power) String() string {
@@ -337,7 +337,7 @@ func ScanNRF24Channels(bus Bus, startCh, endCh, samplesPerCh int) ([]int, error)
 		if err := bus.SetCE(true); err != nil {
 			return nil, err
 		}
-		time.Sleep(250 * time.Microsecond)
+		spinWait(250 * time.Microsecond)
 
 		hits := 0
 		for s := 0; s < samplesPerCh; s++ {

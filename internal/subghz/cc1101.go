@@ -223,6 +223,30 @@ func ccStrobe(bus Bus, strobe byte) error {
 	return err
 }
 
+// ccWriteFreq writes FREQ2/FREQ1/FREQ0 as one burst. Three separate transfers
+// dominate sweep time on the CM0 because every software-CS transfer is a pair
+// of GPIO/SPI syscalls.
+func ccWriteFreq(bus Bus, fw [3]byte) error {
+	_, err := bus.Transfer(RadioCC1101, CC1101SPIHz, []byte{0x40 | ccRegFREQ2, fw[0], fw[1], fw[2]})
+	return err
+}
+
+// ccWaitRX polls MARCSTATE until the PLL has settled into RX. It replaces the
+// fixed multi-millisecond settle used by the first bring-up sweep.
+func ccWaitRX(bus Bus) {
+	deadline := time.Now().Add(2 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		marc, err := ccReadReg(bus, ccStatMARCSTATE, true)
+		if err != nil {
+			return
+		}
+		if marc&0x1F == 0x0D { // RX
+			return
+		}
+		spinWait(20 * time.Microsecond)
+	}
+}
+
 // ProbeCC1101 identifies the CC1101 and reads key configuration/status registers.
 func ProbeCC1101(bus Bus) (CC1101Info, error) {
 	var info CC1101Info
@@ -383,20 +407,14 @@ func SweepCC1101Range(bus Bus, startMHz, endMHz, stepMHz float64, mod CC1101Modu
 		if err := ccStrobe(bus, ccStrobeSIDLE); err != nil {
 			return nil, err
 		}
-		fw := CC1101FreqWord(f)
-		if err := ccWriteReg(bus, ccRegFREQ2, fw[0]); err != nil {
-			return nil, err
-		}
-		if err := ccWriteReg(bus, ccRegFREQ1, fw[1]); err != nil {
-			return nil, err
-		}
-		if err := ccWriteReg(bus, ccRegFREQ0, fw[2]); err != nil {
+		if err := ccWriteFreq(bus, CC1101FreqWord(f)); err != nil {
 			return nil, err
 		}
 		if err := ccStrobe(bus, ccStrobeSRX); err != nil {
 			return nil, err
 		}
-		time.Sleep(4 * time.Millisecond)
+		ccWaitRX(bus)
+		spinWait(100 * time.Microsecond)
 		raw, err := ccReadReg(bus, ccStatRSSI, true)
 		if err != nil {
 			return nil, err

@@ -25,7 +25,7 @@ const (
 	PinNRF24CS    = 22
 	PinNRF24CE    = 23
 
-	CC1101SPIHz = 100_000
+	CC1101SPIHz = 1_000_000
 	NRF24SPIHz  = 1_000_000
 )
 
