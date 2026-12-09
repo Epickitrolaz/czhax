@@ -27,19 +27,39 @@ func StartCC1101AsyncRX(bus Bus, cfg CC1101Config) error {
 	}
 	time.Sleep(10 * time.Millisecond)
 
-	fw := CC1101FreqWord(cfg.FreqMHz)
-	for _, kv := range [][2]byte{
-		{ccRegFREQ2, fw[0]},
-		{ccRegFREQ1, fw[1]},
-		{ccRegFREQ0, fw[2]},
-		{ccRegFSCTRL1, 0x06},
-		{ccRegMDMCFG2, cfg.Mod.mdmcfg2Bits()}, // sync mode 0: raw bit stream
+	if err := ccWriteFreq(bus, CC1101FreqWord(cfg.FreqMHz)); err != nil {
+		return err
+	}
+	mdm4, mdm3 := byte(0x67), byte(0x32) // 270 kHz OOK RX filter, ~3.8 kBaud
+	if cfg.Mod != CCModOOK {
+		mdm4 = 0x87 // 203 kHz 2-FSK/GFSK RX filter
+	}
+	if err := ccInitRadio(bus, mdm4, mdm3, cfg.Mod.mdmcfg2Bits()); err != nil {
+		return err
+	}
+	regs := [][2]byte{
 		{ccRegMDMCFG1, 0x00},
 		{ccRegMDMCFG0, 0x00},
 		{ccRegPKTCTRL0, 0x30}, // asynchronous serial mode
 		{ccRegPKTCTRL1, 0x00},
 		{ccRegIOCFG0, ccIOCFG0SerialOut},
-	} {
+	}
+	if cfg.Mod == CCModOOK {
+		// Flipper Ook270Async AGC target: suppresses noise-floor chatter on GDO0.
+		regs = append(regs,
+			[2]byte{ccRegAGCCTRL2, 0x07},
+			[2]byte{ccRegAGCCTRL1, 0x00},
+			[2]byte{ccRegAGCCTRL0, 0x91},
+		)
+	} else {
+		regs = append(regs,
+			[2]byte{ccRegDEVIATN, 0x37}, // ~23.8 kHz deviation
+			[2]byte{ccRegAGCCTRL2, 0x43},
+			[2]byte{ccRegAGCCTRL1, 0x40},
+			[2]byte{ccRegAGCCTRL0, 0x91},
+		)
+	}
+	for _, kv := range regs {
 		if err := ccWriteReg(bus, kv[0], kv[1]); err != nil {
 			return err
 		}
@@ -50,7 +70,8 @@ func StartCC1101AsyncRX(bus Bus, cfg CC1101Config) error {
 	if err := ccStrobe(bus, ccStrobeSRX); err != nil {
 		return err
 	}
-	time.Sleep(20 * time.Millisecond)
+	ccWaitRX(bus)
+	time.Sleep(10 * time.Millisecond)
 	return nil
 }
 
@@ -61,6 +82,23 @@ func ReadCC1101RSSI(bus Bus) (float64, byte, error) {
 		return 0, 0, err
 	}
 	return DecodeCC1101RSSI(raw), raw, nil
+}
+
+// RecoverCC1101AsyncRX verifies the CC1101 is still in calibrated async RX
+// (catching any shared-bus spi0 display collision) and re-initializes if needed.
+func RecoverCC1101AsyncRX(bus Bus, cfg CC1101Config) error {
+	if ccBusCollided(bus) {
+		return StartCC1101AsyncRX(bus, cfg)
+	}
+	marc, err := ccReadReg(bus, ccStatMARCSTATE, true)
+	if err != nil || marc&0x1F != 0x0D {
+		return StartCC1101AsyncRX(bus, cfg)
+	}
+	mcsm0, err := ccReadReg(bus, ccRegMCSM0, false)
+	if err != nil || mcsm0 != 0x18 {
+		return StartCC1101AsyncRX(bus, cfg)
+	}
+	return nil
 }
 
 // CC1101DataRateRegs converts a bit rate into MDMCFG4 (low nibble) and
@@ -186,6 +224,8 @@ func SendCC1101Raw(bus Bus, cfg CC1101Config, raw []int32) (CC1101TXResult, erro
 	drE, drM, _ := CC1101DataRateRegs(1_000_000 / float64(tick))
 	fw := CC1101FreqWord(cfg.FreqMHz)
 	for _, kv := range [][2]byte{
+		{ccRegFIFOTHR, 0x47},
+		{ccRegFSCTRL1, 0x06},
 		{ccRegFREQ2, fw[0]},
 		{ccRegFREQ1, fw[1]},
 		{ccRegFREQ0, fw[2]},
@@ -195,13 +235,16 @@ func SendCC1101Raw(bus Bus, cfg CC1101Config, raw []int32) (CC1101TXResult, erro
 		{ccRegMDMCFG1, 0x00},
 		{ccRegMDMCFG0, 0x00},
 		{ccRegPKTCTRL0, 0x04}, // fixed length + CRC
-		{ccRegFREND0, 0x10},
+		{ccRegMCSM0, 0x18},    // FS_AUTOCAL=01: calibrate on IDLE->TX
+		{ccRegTEST2, 0x81},
+		{ccRegTEST1, 0x35},
+		{ccRegTEST0, 0x0B},
 	} {
 		if err := ccWriteReg(bus, kv[0], kv[1]); err != nil {
 			return res, err
 		}
 	}
-	if _, err := bus.Transfer(RadioCC1101, CC1101SPIHz, []byte{ccPATABLE, pwr.Raw}); err != nil {
+	if err := ccWriteTXPower(bus, cfg.Mod, pwr.Raw); err != nil {
 		return res, err
 	}
 
@@ -224,6 +267,11 @@ func SendCC1101Raw(bus Bus, cfg CC1101Config, raw []int32) (CC1101TXResult, erro
 		if _, err := bus.Transfer(RadioCC1101, CC1101SPIHz, txBuf); err != nil {
 			return res, err
 		}
+		pre, err := ccReadReg(bus, ccStatTXBYTES, true)
+		if err != nil {
+			return res, err
+		}
+		res.PreBytes += int(pre & 0x7F)
 		if err := ccStrobe(bus, ccStrobeSTX); err != nil {
 			return res, err
 		}
@@ -239,11 +287,6 @@ func SendCC1101Raw(bus Bus, cfg CC1101Config, raw []int32) (CC1101TXResult, erro
 			}
 			time.Sleep(500 * time.Microsecond)
 		}
-		txbytes, err := ccReadReg(bus, ccStatTXBYTES, true)
-		if err != nil {
-			return res, err
-		}
-		res.PreBytes = int(txbytes & 0x7F)
 	}
 	post, err := ccReadReg(bus, ccStatTXBYTES, true)
 	if err != nil {

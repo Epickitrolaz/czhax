@@ -163,10 +163,11 @@ type CC1101SweepPreset struct {
 	StepMHz  float64
 }
 
-// CC1101SweepPresets covers the whole CC1101 range and the common ISM bands.
+// CC1101SweepPresets covers the three CC1101 VCO bands (300-348, 387-464,
+// 779-928 MHz) and the common ISM bands.
 var CC1101SweepPresets = []CC1101SweepPreset{
 	{"Full", 300.0, 928.0, 2.0},
-	{"315", 300.0, 350.0, 0.10},
+	{"315", 300.0, 348.0, 0.10},
 	{"433", 425.0, 445.0, 0.10},
 	{"868", 860.0, 880.0, 0.10},
 	{"915", 902.0, 928.0, 0.10},
@@ -252,7 +253,7 @@ func SweepPresetsForFrontend(sku string) []CC1101SweepPreset {
 	case "824":
 		return []CC1101SweepPreset{
 			{"Full", 860, 880, 0.10},
-			{"868 ISM", 867, 870, 0.05},
+			{"868 ISM", 863, 870, 0.05},
 			{"868 centre", 867.5, 868.5, 0.02},
 		}
 	case "924":

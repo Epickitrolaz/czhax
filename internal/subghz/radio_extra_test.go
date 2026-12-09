@@ -292,3 +292,260 @@ func TestSubGHzFrontendsLimitRanges(t *testing.T) {
 		}
 	}
 }
+
+func TestCC1101ConfiguresAutocalAndAnalogRegs(t *testing.T) {
+	writes := map[byte]byte{}
+	bus := &MockBus{OnXfer: func(radio RadioID, _ uint32, tx []byte) ([]byte, error) {
+		rx := make([]byte, len(tx))
+		if radio == RadioCC1101 {
+			if len(tx) == 2 && tx[0]&0x80 == 0 {
+				writes[tx[0]&0x3F] = tx[1]
+			}
+			if tx[0] == (0xC0 | ccStatMARCSTATE) {
+				rx[1] = 0x0D
+			}
+		}
+		return rx, nil
+	}}
+	if err := bus.Open(); err != nil {
+		t.Fatal(err)
+	}
+	defer bus.Close()
+
+	cfg := CC1101Config{FreqMHz: 433.92, Mod: CCModOOK}
+	if err := StartCC1101AsyncRX(bus, cfg); err != nil {
+		t.Fatalf("StartCC1101AsyncRX: %v", err)
+	}
+	if writes[ccRegMCSM0] != 0x18 {
+		t.Fatalf("MCSM0 = 0x%02X, want 0x18 (FS_AUTOCAL=01)", writes[ccRegMCSM0])
+	}
+	if writes[ccRegFREND1] != 0xB6 || writes[ccRegFIFOTHR] != 0x47 {
+		t.Fatalf("FREND1=0x%02X FIFOTHR=0x%02X, want 0xB6/0x47", writes[ccRegFREND1], writes[ccRegFIFOTHR])
+	}
+	if writes[ccRegAGCCTRL2] != 0x07 || writes[ccRegAGCCTRL1] != 0x00 || writes[ccRegAGCCTRL0] != 0x91 {
+		t.Fatalf("AGCCTRL = %02X/%02X/%02X, want 07/00/91", writes[ccRegAGCCTRL2], writes[ccRegAGCCTRL1], writes[ccRegAGCCTRL0])
+	}
+	if writes[ccRegTEST0] != 0x0B {
+		t.Fatalf("TEST0 = 0x%02X, want 0x0B (VCO_SEL_CAL_EN=1)", writes[ccRegTEST0])
+	}
+	if ccSweepMDMCFG4(0.5) != 0x37 || ccSweepMDMCFG4(0.10) != 0x67 || ccSweepMDMCFG4(0.02) != 0xA7 {
+		t.Fatalf("unexpected ccSweepMDMCFG4 outputs: %02X %02X %02X", ccSweepMDMCFG4(0.5), ccSweepMDMCFG4(0.10), ccSweepMDMCFG4(0.02))
+	}
+}
+
+type mockCollisionBus struct {
+	MockBus
+	collided bool
+}
+
+func (m *mockCollisionBus) ConsumeCollision() bool {
+	c := m.collided
+	m.collided = false
+	return c
+}
+
+func TestRunCC1101SweepRecoversFromCollision(t *testing.T) {
+	regs := map[byte]byte{}
+	var bus *mockCollisionBus
+	cycleAttempt := 0
+	bus = &mockCollisionBus{
+		MockBus: MockBus{
+			OnXfer: func(radio RadioID, _ uint32, tx []byte) ([]byte, error) {
+				rx := make([]byte, len(tx))
+				if radio != RadioCC1101 {
+					return rx, nil
+				}
+				cmd := tx[0]
+				if cmd == ccStrobeSIDLE {
+					regs[ccStatMARCSTATE] = 0x01
+					return rx, nil
+				}
+				if cmd == ccStrobeSRX {
+					regs[ccStatMARCSTATE] = 0x0D
+					return rx, nil
+				}
+				if cmd == ccStrobeSRES {
+					cycleAttempt++
+					return rx, nil
+				}
+				if len(tx) == 2 && cmd&0x80 == 0 {
+					regs[cmd&0x3F] = tx[1]
+					return rx, nil
+				}
+				switch cmd {
+				case 0xC0 | ccStatPARTNUM:
+					rx[1] = 0x00
+				case 0xC0 | ccStatVERSION:
+					rx[1] = 0x14
+				case 0xC0 | ccStatMARCSTATE:
+					if v, ok := regs[ccStatMARCSTATE]; ok {
+						rx[1] = v
+					} else {
+						rx[1] = 0x0D
+					}
+				case 0xC0 | ccStatRXBYTES:
+					rx[1] = 0x00
+				case 0xC0 | ccStatRSSI:
+					if cycleAttempt <= 2 {
+						// Corrupted first sweep attempt: fake garbage + trigger collision.
+						rx[1] = 0x20 // -58 dBm garbage across the whole band
+						bus.collided = true
+					} else {
+						rx[1] = 0xC6 // -103 dBm clean
+					}
+				case 0x80 | ccRegFIFOTHR, 0x80 | ccRegFSCTRL1, 0x80 | ccRegMDMCFG4, 0x80 | ccRegMDMCFG3, 0x80 | ccRegMDMCFG2, 0x80 | ccRegMCSM0, 0x80 | ccRegFREND1, 0x80 | ccRegTEST2, 0x80 | ccRegTEST1, 0x80 | ccRegTEST0:
+					rx[1] = regs[cmd&0x3F]
+				case 0x80 | ccRegFREQ2:
+					rx[1] = 0x1E
+				case 0x80 | ccRegFREQ1:
+					rx[1] = 0xC4
+				case 0x80 | ccRegFREQ0:
+					rx[1] = 0xEC
+				case 0x80 | ccRegPKTCTRL1:
+					rx[1] = 0x04
+				case 0x80 | ccRegPKTCTRL0:
+					rx[1] = 0x45
+				}
+				return rx, nil
+			},
+		},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	gotCh := make(chan []CC1101SweepPoint, 2)
+	done := make(chan error, 1)
+	go func() {
+		done <- RunCC1101Sweep(ctx, bus, CC1101SweepPreset{Name: "test", StartMHz: 433.0, EndMHz: 433.2, StepMHz: 0.1}, CCModOOK, 2, func(pts []CC1101SweepPoint, _ int) {
+			select {
+			case gotCh <- pts:
+			default:
+			}
+		})
+	}()
+
+	select {
+	case pts := <-gotCh:
+		// Must not contain the -58 dBm corrupted cycle; must reflect the clean -103 dBm recovery cycle.
+		if pts[0].RSSIdBm != -103 {
+			t.Fatalf("expected clean -103 dBm after collision recovery, got %.1f", pts[0].RSSIdBm)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for recovered sweep frame")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("RunCC1101Sweep: %v", err)
+	}
+}
+
+func TestSweepClampsUpperBandEdgeAndValidPresets(t *testing.T) {
+	inCC1101Band := func(f float64) bool {
+		return (f >= 300 && f <= 348) || (f >= 387 && f <= 464) || (f >= 779 && f <= 928)
+	}
+	for _, p := range CC1101SweepPresets {
+		if p.Name == "Full" {
+			continue
+		}
+		if !inCC1101Band(p.StartMHz) || !inCC1101Band(p.EndMHz) {
+			t.Fatalf("preset %+v touches CC1101 VCO gap or out-of-range frequency", p)
+		}
+	}
+	for _, f := range SubGHzFrontends {
+		if !inCC1101Band(f.MinMHz) || !inCC1101Band(f.MaxMHz) || !inCC1101Band(f.DefaultMHz) {
+			t.Fatalf("frontend %+v outside CC1101 VCO bands", f)
+		}
+	}
+	for _, p := range NRF24BandPresets {
+		if p.StartCh < 0 || p.EndCh > 125 || p.StartCh > p.EndCh {
+			t.Fatalf("invalid nRF24 band preset: %+v", p)
+		}
+	}
+
+	regs := map[byte]byte{}
+	bus := &MockBus{
+		OnXfer: func(radio RadioID, _ uint32, tx []byte) ([]byte, error) {
+			rx := make([]byte, len(tx))
+			if radio != RadioCC1101 || len(tx) == 0 {
+				return rx, nil
+			}
+			cmd := tx[0]
+			if len(tx) == 2 && cmd&0x80 == 0 {
+				regs[cmd&0x3F] = tx[1]
+				return rx, nil
+			}
+			switch cmd {
+			case 0xC0 | ccStatVERSION:
+				rx[1] = 0x14
+			case 0xC0 | ccStatMARCSTATE:
+				rx[1] = 0x0D
+			case 0xC0 | ccStatRSSI:
+				rx[1] = 0xCE
+			case 0x80 | ccRegPKTCTRL1:
+				rx[1] = 0x04
+			case 0x80 | ccRegPKTCTRL0:
+				rx[1] = 0x45
+			default:
+				if cmd&0x80 != 0 {
+					rx[1] = regs[cmd&0x3F]
+				}
+			}
+			return rx, nil
+		},
+	}
+	pts, err := SweepCC1101RangeDetailed(bus, 779, 928, 10, CCModOOK, 0, 1)
+	if err != nil {
+		t.Fatalf("SweepCC1101RangeDetailed: %v", err)
+	}
+	if len(pts) == 0 || pts[0].FreqMHz != 779 || pts[len(pts)-1].FreqMHz > 928 {
+		t.Fatalf("sweep out of bounds: first=%.2f last=%.2f", pts[0].FreqMHz, pts[len(pts)-1].FreqMHz)
+	}
+}
+
+func TestCC1101OOKWritesPAIndex1Table(t *testing.T) {
+	var patable []byte
+	var frend0 byte
+	var queuedBytes byte
+	bus := &MockBus{
+		OnXfer: func(radio RadioID, _ uint32, tx []byte) ([]byte, error) {
+			rx := make([]byte, len(tx))
+			if radio != RadioCC1101 || len(tx) == 0 {
+				return rx, nil
+			}
+			switch tx[0] {
+			case 0xC0 | ccStatVERSION:
+				rx[1] = 0x14
+			case 0xC0 | ccStatMARCSTATE:
+				rx[1] = 0x01 // IDLE
+			case 0xC0 | ccStatTXBYTES:
+				rx[1] = queuedBytes
+			case ccTXFIFO:
+				queuedBytes = byte(len(tx) - 1)
+			case ccStrobeSTX, ccStrobeSFTX:
+				queuedBytes = 0
+			case ccRegFREND0:
+				if len(tx) >= 2 {
+					frend0 = tx[1]
+				}
+			case ccPATABLE | 0x40:
+				patable = append([]byte(nil), tx[1:]...)
+			}
+			return rx, nil
+		},
+	}
+	cfg := DefaultCC1101Config()
+	cfg.FreqMHz = 433.92
+	res, err := SendCC1101Raw(bus, cfg, []int32{400, -400, 400, -400})
+	if err != nil {
+		t.Fatalf("SendCC1101Raw: %v", err)
+	}
+	if frend0 != 0x11 {
+		t.Fatalf("FREND0 = 0x%02X, want 0x11 for OOK", frend0)
+	}
+	if len(patable) != 2 || patable[0] != 0x00 || patable[1] != CC1101PowerPresets[0].Raw {
+		t.Fatalf("PATABLE = % X, want [00 %02X]", patable, CC1101PowerPresets[0].Raw)
+	}
+	if res.PreBytes == 0 || res.PostBytes != 0 {
+		t.Fatalf("unexpected TX byte counts: %+v", res)
+	}
+}

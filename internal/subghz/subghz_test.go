@@ -1,6 +1,7 @@
 package subghz
 
 import (
+	"fmt"
 	"math"
 	"os"
 	"testing"
@@ -188,26 +189,76 @@ func TestHardwareLive(t *testing.T) {
 	}
 	t.Logf("nRF24 RPD ch 0..20: %v", hits)
 
-	pts, err := SweepCC1101(bus, CC1101SweepBands[0], CCModOOK)
+	pts, err := SweepCC1101RangeDetailed(bus, 433.00, 434.80, 0.10, CCModOOK, CC1101SweepSettle, CC1101SweepSamples)
 	if err != nil {
-		t.Fatalf("SweepCC1101: %v", err)
+		t.Fatalf("SweepCC1101RangeDetailed: %v", err)
 	}
-	t.Logf("CC1101 433 ISM sweep (%d pts): first=%.2fM/%.1fdBm", len(pts), pts[0].FreqMHz, pts[0].RSSIdBm)
+	peakPt := pts[0]
+	for _, pt := range pts {
+		if pt.RSSIdBm > peakPt.RSSIdBm {
+			peakPt = pt
+		}
+	}
+	t.Logf("CC1101 433 ISM sweep (%d pts): first=%.2fM/%.1fdBm peak=%.2fM/%.1fdBm", len(pts), pts[0].FreqMHz, pts[0].RSSIdBm, peakPt.FreqMHz, peakPt.RSSIdBm)
+
+	for _, b := range []struct {
+		name             string
+		lo, hi, step     float64
+	}{
+		{"300-348", 300, 348, 4},
+		{"387-464", 387, 464, 4},
+		{"779-928", 779, 928, 10},
+	} {
+		bpts, err := SweepCC1101RangeDetailed(bus, b.lo, b.hi, b.step, CCModOOK, CC1101SweepSettle, CC1101SweepSamples)
+		if err != nil {
+			t.Fatalf("Sweep %s: %v", b.name, err)
+		}
+		var minDB, maxDB float64
+		minDB, maxDB = bpts[0].RSSIdBm, bpts[0].RSSIdBm
+		var samples []string
+		for i, pt := range bpts {
+			if pt.RSSIdBm < minDB {
+				minDB = pt.RSSIdBm
+			}
+			if pt.RSSIdBm > maxDB {
+				maxDB = pt.RSSIdBm
+			}
+			if i == 0 || i == len(bpts)/2 || i == len(bpts)-1 {
+				samples = append(samples, fmt.Sprintf("%.0fM:%.1f", pt.FreqMHz, pt.RSSIdBm))
+			}
+		}
+		t.Logf("Band %s (%d pts): min=%.1f max=%.1f edges=%v", b.name, len(bpts), minDB, maxDB, samples)
+	}
 
 	if err := bus.Open(); err != nil {
 		t.Fatalf("bus.Open RX: %v", err)
 	}
-	if err := StartCC1101RX(bus, DefaultCC1101Config()); err != nil {
+	cfg := DefaultCC1101Config()
+	cfg.FreqMHz = 433.92
+	if err := StartCC1101RX(bus, cfg); err != nil {
 		_ = bus.Close()
 		t.Fatalf("StartCC1101RX: %v", err)
 	}
 	avg, peak, marc, err := SampleCC1101RSSI(bus, 4)
+	if err != nil {
+		StopCC1101(bus)
+		_ = bus.Close()
+		t.Fatalf("SampleCC1101RSSI: %v", err)
+	}
+	t.Logf("CC1101 RX 433.92MHz: avg=%.1fdBm peak=%.1fdBm MARC=%s", avg, peak, MARCStr(marc))
+
+	if err := StartCC1101AsyncRX(bus, cfg); err != nil {
+		StopCC1101(bus)
+		_ = bus.Close()
+		t.Fatalf("StartCC1101AsyncRX: %v", err)
+	}
+	asyncAvg, asyncPeak, asyncMarc, err := SampleCC1101RSSI(bus, 4)
 	StopCC1101(bus)
 	_ = bus.Close()
 	if err != nil {
-		t.Fatalf("SampleCC1101RSSI: %v", err)
+		t.Fatalf("SampleCC1101RSSI async: %v", err)
 	}
-	t.Logf("CC1101 RSSI: avg=%.1fdBm peak=%.1fdBm MARC=%s", avg, peak, MARCStr(marc))
+	t.Logf("CC1101 AsyncRX 433.92MHz: avg=%.1fdBm peak=%.1fdBm MARC=%s", asyncAvg, asyncPeak, MARCStr(asyncMarc))
 
 	if os.Getenv("CZHAX_HW_TX") == "1" {
 		nrfRes, err := SendNRF24Packet(bus, DefaultNRF24Config(), []byte{0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5})
@@ -226,6 +277,17 @@ func TestHardwareLive(t *testing.T) {
 		t.Logf("CC1101 TX: %+v", ccRes)
 		if ccRes.PreBytes != 8 || ccRes.PostBytes != 0 {
 			t.Fatalf("expected TXBYTES 8->0, got %+v", ccRes)
+		}
+
+		rawCfg := DefaultCC1101Config()
+		rawCfg.FreqMHz = 433.92
+		rawRes, err := SendCC1101Raw(bus, rawCfg, []int32{500, -500, 500, -500, 1000, -500, 500, -1000})
+		if err != nil {
+			t.Fatalf("SendCC1101Raw: %v", err)
+		}
+		t.Logf("CC1101 Raw TX (433.92 MHz): %+v", rawRes)
+		if rawRes.PreBytes == 0 || rawRes.PostBytes != 0 {
+			t.Fatalf("expected raw TXBYTES >0->0, got %+v", rawRes)
 		}
 	}
 }
