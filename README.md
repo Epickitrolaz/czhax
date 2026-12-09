@@ -14,7 +14,7 @@ The installer is a menu:
 
 | # | Component | What it does |
 | --- | --- | --- |
-| 1 | **Cardputer setup** | `m5stack-linux-dtoverlays` (LCD, keyboard, audio, battery, RTC), `fb_load` off, `cma-64`, `en_US.UTF-8`, Terminus 6×12, keymap + brightness services, tty1 autologin |
+| 1 | **Cardputer setup** | `m5stack-linux-dtoverlays` (LCD, keyboard, audio, battery, RTC), **KMS terminal** (`cage` + `foot`, Sixel/TrueColor, 53×14), `cma-64`, `en_US.UTF-8`, Terminus 6×12, keymap + brightness services, tty1 autologin |
 | 2 | **Wi-Fi chipsets** | menu of tested chipsets, each with power-save / USB-autosuspend / monitor / injection fixes (see below) |
 | 3 | **Wi-Fi monitor mode** | onboard CYW43439 nexmon firmware + patched `brcmfmac` (monitor + injection); builds on x86_64, applies the prebuilt patch bundle on the board |
 | 4 | **Hydra RF cap** | CC1101 + nRF24L01+ SPI/GPIO setup, HAT rail permissions, staged RX/TX self-check |
@@ -50,6 +50,7 @@ Sidebar order: **Status, WiFi, Local, BT, IR, SubGHz, 2.4GHz, SDR, Files, System
 
 - `↑↓` (`Fn+F/X`) move views; `←→` (`Fn+Z/C`) move tabs; `Enter` enters content; `Esc` backs out.
 - `r` refreshes, `?` toggles help, `q`/`Ctrl+C` quits. Brightness (`Fn+U/I`) and volume (`Fn+S/D/A`) show auto-dismissing OSDs.
+- **KMS display:** `--cardputer` installs `cage` + `foot` on the 1.9" panel with 6×12 px cells, Sixel and 24-bit color. CZHax detects Sixel/TrueColor at startup; plain `tty1`/`TERM=linux` keeps the high-contrast 16-color fallback.
 
 ## Features
 
@@ -99,7 +100,8 @@ Sidebar order: **Status, WiFi, Local, BT, IR, SubGHz, 2.4GHz, SDR, Files, System
 
 ### SDR (RTL-SDR)
 - **Radio**: WBFM/NFM/AM/USB/LSB via `rtl_fm`, live S-meter, gain/squelch while listening, WAV recording, presets, bookmarks; bandwidth adjustable per mode.
-- **Spec**: start/end frequency, 0.5 s sweeps, full-height cursor, zoom up to 256×, contrast cycling, top-50 bargraph; local FFT ≤3 MHz, `rtl_power` above.
+- **Spec**: start/end frequency, 0.5 s sweeps, zoom up to 256×, contrast cycling; local FFT ≤3 MHz, `rtl_power` above.
+- **Waterfall** (`m` cycles Bars → Top 50 → Waterfall, `f` fullscreen): paints the full KMS pixel surface (318×156 in 53×14 fullscreen) with a live spectrum trace, scrolling 64-color history and a pixel crosshair. A single Sixel DCS is emitted per frame; 24-bit half-block and ASCII fallbacks are automatic when Sixel is unavailable.
 - **433**: `rtl_433` ISM decoder (433.92/315/868.3/915 MHz) with packet details and JSONL logging.
 - **Srv**: `rtl_tcp` IQ server with bind/port/freq/rate/gain. `czhax sdr serve …`
 

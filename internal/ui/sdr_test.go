@@ -116,6 +116,8 @@ func TestSDRAllSizesAndModes(t *testing.T) {
 		m = sendKey(m, "m")
 		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/SDR/Spec/ConfigList")
 		m = sendKey(m, "m")
+		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/SDR/Spec/ConfigWaterfall")
+		m = sendKey(m, "m")
 
 		bins := make([]float64, 34)
 		for i := range bins {
@@ -129,6 +131,14 @@ func TestSDRAllSizesAndModes(t *testing.T) {
 
 		m = sendKey(m, "m")
 		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/SDR/Spec/Top50")
+		m = sendKey(m, "m")
+		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/SDR/Spec/Waterfall")
+		m = sendKey(m, "f")
+		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/SDR/Spec/WaterfallFull")
+		m = sendKey(m, "esc")
+		if m.SDR.SpecFull {
+			t.Fatalf("[%s] expected esc to exit fullscreen waterfall", sz.name)
+		}
 		m = sendKey(m, "m")
 
 		// 433 / ISM tab: setup, packet list, packet detail
@@ -302,6 +312,10 @@ func TestSDRCustomSweepRange(t *testing.T) {
 	m = sendKey(m, "m")
 	if m.SDR.SpecView != sdrSpecViewList {
 		t.Fatalf("expected list view after m")
+	}
+	m = sendKey(m, "m")
+	if m.SDR.SpecView != sdrSpecViewWaterfall {
+		t.Fatalf("expected waterfall view after second m")
 	}
 	m = sendKey(m, "m")
 
@@ -747,4 +761,70 @@ func TestSDRNoDongleAndDVBStatus(t *testing.T) {
 		t.Fatalf("expected DVB busy warning in:\n%s", out2)
 	}
 	assertFitsBounds(t, out2, 40, 10, "DVBBusy")
+}
+
+func TestSDRWaterfallSixelAndTrueColor(t *testing.T) {
+	m := newTestSDRApp(t, 53, 14)
+	m.TermCaps = TermCaps{Sixel: true, TrueColor: true, CellW: 6, CellH: 12}
+	m.ActiveTabs[ViewSDR] = int(SDRTabSpec)
+	m.Focus = FocusContent
+	m.SDR.SpecView = sdrSpecViewWaterfall
+	m.SDR.SpecSeq = 1
+	m.SDR.SpecHasFrame = true
+
+	for frameIdx := 0; frameIdx < 5; frameIdx++ {
+		bins := make([]float64, 320)
+		for i := range bins {
+			bins[i] = -68 + float64((i+frameIdx*7)%12)
+		}
+		bins[100+frameIdx] = -15
+		m.SDR.ApplySpecFrame(1, sdr.BuildSpectrumFrame(88_000_000, 108_000_000, bins))
+	}
+
+	paneOut := m.View()
+	assertFitsBounds(t, paneOut, 53, 14, "53x14/Waterfall/SixelPane")
+	if !strings.Contains(paneOut, "\x1bP0;0;0q") {
+		t.Fatalf("expected Sixel DCS payload in pane waterfall view")
+	}
+	if got := strings.Count(paneOut, "\x1bP0;0;0q"); got != 1 {
+		t.Fatalf("expected exactly one KMS Sixel DCS in pane view, got %d", got)
+	}
+
+	// Fullscreen mode uses the entire 53x14 screen (318x168 pixels).
+	m = sendKey(m, "f")
+	if !m.SDR.SpecFull {
+		t.Fatalf("expected SpecFull after pressing f")
+	}
+	fullOut := m.View()
+	assertFitsBounds(t, fullOut, 53, 14, "53x14/Waterfall/SixelFull")
+	if !strings.Contains(fullOut, "\x1bP0;0;0q") {
+		t.Fatalf("expected Sixel DCS payload in fullscreen waterfall view")
+	}
+	if got := strings.Count(fullOut, "\x1bP0;0;0q"); got != 1 {
+		t.Fatalf("expected exactly one full-screen KMS Sixel DCS, got %d", got)
+	}
+	// Full screen devotes every row except the header to the pixel canvas.
+	if !strings.Contains(fullOut, "1;1;318;156") {
+		t.Fatalf("expected a 318x156 KMS canvas in fullscreen view")
+	}
+
+	// OSD overlay temporarily suppresses Sixel so popup stays readable.
+	m.OSD.Visible = true
+	m.OSD.Kind = OSDVolume
+	m.OSD.Percent = 50
+	osdOut := m.View()
+	assertFitsBounds(t, osdOut, 53, 14, "53x14/Waterfall/OSD")
+	if strings.Contains(osdOut, "\x1bP0;0;0q") {
+		t.Fatalf("expected Sixel suppressed while OSD popup is visible")
+	}
+	m.OSD.Visible = false
+
+	// TrueColor half-block fallback (no Sixel).
+	m.TermCaps.Sixel = false
+	m.SDR.SpecFull = false
+	halfOut := m.View()
+	assertFitsBounds(t, halfOut, 53, 14, "53x14/Waterfall/HalfBlock")
+	if !strings.Contains(halfOut, "▀") {
+		t.Fatalf("expected half-block waterfall characters when TrueColor=true, Sixel=false")
+	}
 }

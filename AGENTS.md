@@ -10,8 +10,9 @@ Never design for a desktop monitor first. Every screen must remain clean and leg
 
 - **SoC / OS**: Raspberry Pi Compute Module 0 (ARM64 Linux, 512 MB RAM). Keep dependencies minimal and compile static binaries with `CGO_ENABLED=0`.
 - **Display**: 1.9" ST7789V3 IPS, `320×170` pixels.
-  - Depending on console font, terminal dimensions are **`40×10`**, **`45×10`**, or **`53×14`**.
-  - **Every view MUST fit strictly inside `40×10`, `45×10`, and `53×14`** with zero line wrapping and exact row counts (`len(lines) == h`).
+  - The Cardputer setup now runs a **KMS terminal** (`cage` + `foot`) on the internal panel: `53×14` cells at `6×12 px`, Sixel + 24-bit TrueColor.
+  - Plain `tty1` (fbcon) still works at **`40×10`**, **`45×10`**, or **`53×14`**; every view MUST fit all of them with zero wrapping and exact row counts (`len(lines) == h`).
+  - Pixel/Sixel rendering is optional: use `TermCaps` (`Sixel`, `TrueColor`, `CellW`, `CellH`) and always provide a cell-based fallback.
 - **IR**: GPIO13 receiver (`dtoverlay=gpio-ir,gpio_pin=13,gpio_pull=up`), GPIO12 transmitter (`dtoverlay=gpio-ir-tx,gpio_pin=12`); exposed as `/dev/lirc*` (LIRC_MODE2 capture, LIRC_MODE_PULSE send).
 - **Keyboard**: 46-key TCA8418 matrix keyboard.
   - `Fn + F/X/Z/C` send `Up/Down/Left/Right` arrows.
@@ -83,6 +84,8 @@ internal/
     rf24.go                # 2.4GHz -> spectrum, jam, sniff, MouseJack (nRF24)
     rf24_ctrl.go           # 2.4GHz async runners, key handlers, PA_MIN TX gate
     system.go              # System -> Tools view (Update, Terminal Shell, Start on Boot)
+    sixel.go               # Pure-Go Sixel encoder + 64-color waterfall palette
+    termcap.go             # Sixel/TrueColor/cell-size detection for KMS terminals
     osd.go                 # Centered Brightness (10-level) and Volume (20-level) OSD popups
     help.go                # Help overlay
     app.go                 # Root Bubble Tea model (FocusTabs <-> FocusContent)

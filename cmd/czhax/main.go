@@ -120,6 +120,9 @@ func main() {
 			} else {
 				fmt.Printf("Start on boot: OFF (%s)\n", st.Method)
 			}
+		case "sync":
+			boot.SyncInstalledService(exePath)
+			fmt.Println("Synced installed boot service.")
 		default:
 			st := boot.DetectState(homeDir)
 			fmt.Printf("enabled=%v method=%s\n", st.Enabled, st.Method)
@@ -655,9 +658,11 @@ func main() {
 		cfg.Viewport = config.ViewportCZ4510
 	}
 
+	caps := ui.DetectTermCaps()
 	guard := console.SuppressKernelLogs()
 
 	model := ui.NewAppModel(cfg, cfgPath, version)
+	model.TermCaps = caps
 	p := tea.NewProgram(model, tea.WithAltScreen())
 	finalModel, err := p.Run()
 	guard.Restore()

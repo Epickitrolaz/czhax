@@ -30,6 +30,27 @@ func TestRenderServiceUnit(t *testing.T) {
 	}
 }
 
+func TestRenderKMSServiceUnit(t *testing.T) {
+	unit := RenderKMSServiceUnit("pi", "/home/pi", "/usr/local/bin/czhax")
+	for _, want := range []string{
+		"Type=simple",
+		"User=pi",
+		"WorkingDirectory=/home/pi",
+		"PAMName=czhax-kms",
+		"Environment=XDG_SEAT=seat-cardputer-zero",
+		"Environment=XDG_SESSION_CLASS=user",
+		"Environment=XDG_SESSION_TYPE=wayland",
+		"Environment=HOME=/home/pi",
+		"Conflicts=cardputer-kms-terminal.service",
+		"ExecStart=/usr/local/bin/czhax-kms /usr/local/bin/czhax",
+		"Restart=always",
+	} {
+		if !strings.Contains(unit, want) {
+			t.Fatalf("expected %q in KMS unit:\n%s", want, unit)
+		}
+	}
+}
+
 func TestProfileHookRoundTrip(t *testing.T) {
 	home := t.TempDir()
 	p := filepath.Join(home, ".bash_profile")

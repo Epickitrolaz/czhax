@@ -1,0 +1,15 @@
+// Cardputer Zero XKB keycodes for the internal TCA8418 keyboard.
+//
+// In XKB evdev, Linux event codes 195-199 map to XKB 203-207 (<LVL5>, <ALT>,
+// <META>, <SUPR>, <HYPR>). Renaming them to ordinary <I203>-<I207> keys keeps
+// custom overlays that emit 0xb7-0xe9 from acting as stuck modifiers.
+
+default xkb_keycodes "evdev" {
+    include "evdev(evdev)"
+
+    <I203> = 203; // Linux event code 195
+    <I204> = 204; // Linux event code 196
+    <I205> = 205; // Linux event code 197
+    <I206> = 206; // Linux event code 198
+    <I207> = 207; // Linux event code 199
+};
