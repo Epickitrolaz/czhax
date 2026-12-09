@@ -28,7 +28,9 @@ const (
 	pinDisplayCS  = 8
 
 	CC1101SPIHz = 1_000_000
-	NRF24SPIHz  = 1_000_000
+	// The nRF24L01+ is specified to 10 MHz; 8 MHz cut a single register write
+	// from 28 us to 8 us on the CM0, which dominates a carrier hop.
+	NRF24SPIHz = 8_000_000
 )
 
 // collisionBus is optionally implemented by Bus backends that share an SPI
@@ -36,6 +38,14 @@ const (
 // can report when an ioctl stalled on the shared bus while CS was asserted.
 type collisionBus interface {
 	ConsumeCollision() bool
+}
+
+// batchBus is optionally implemented by Bus backends that can submit several
+// independent SPI transfers in a single kernel ioctl (SPI_IOC_MESSAGE(N)).
+// A carrier sweep retunes RF_CH once per channel, so batching removes a
+// syscall round-trip per hop.
+type batchBus interface {
+	TransferBatch(radio RadioID, speedHz uint32, txs [][]byte, delayUsecs uint16) error
 }
 
 // Bus abstracts the shared Hydra RF SPI bus, software chip selects, CE line,

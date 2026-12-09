@@ -42,6 +42,10 @@ func configureNRF24Scanner(bus Bus) error {
 	if _, err := ProbeNRF24(bus); err != nil {
 		return err
 	}
+	_ = nrfCmd(bus, nrfCmdFlushRX)
+	_ = nrfWriteReg(bus, nrfRegStatus, 0x70)
+	_ = nrfWriteReg(bus, nrfRegFeature, 0x00)
+	_ = nrfWriteReg(bus, nrfRegDynpd, 0x00)
 	if err := nrfWriteReg(bus, nrfRegEnAA, 0x00); err != nil {
 		return err
 	}

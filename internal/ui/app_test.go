@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -449,13 +450,13 @@ func TestAllViewsAndSizes(t *testing.T) {
 		if m.Focus != FocusContent {
 			t.Fatalf("expected FocusContent on 2.4GHz enter")
 		}
-		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/2.4GHz/Scan")
+		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/2.4GHz/Spec")
 		m.G24GHz.StopScan()
 		m = sendKey(m, "esc")
 		if m.Focus != FocusTabs {
 			t.Fatalf("expected FocusTabs on esc from 2.4GHz")
 		}
-		for _, label := range []string{"Jam", "Sniff", "Mouse"} {
+		for _, label := range []string{"Mouse", "Jam"} {
 			m = sendKey(m, "right")
 			assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/2.4GHz/"+label)
 		}
@@ -824,10 +825,9 @@ func TestRadioViewsStatesFit(t *testing.T) {
 		m.G24GHz.ScanHits = []int{5, 20, 80, 0, 100, 3, 40, 90}
 		m.G24GHz.MouseHits = []subghz.PrefixHit{{Prefix: [2]byte{0xAA, 0x00}, Payload: []byte{1, 2, 3, 4, 5, 6, 7, 8}}}
 		m.G24GHz.MousePkts = []subghz.SniffPacket{{Time: time.Now(), Payload: []byte{0xAA, 0xBB, 0xCC, 0x01, 0x02, 0x03, 0x04}}}
-		m.G24GHz.SniffPkts = []subghz.SniffPacket{{Time: time.Now(), Payload: []byte{0xAA, 0xBB, 0xCC}}}
 		m.ActiveView = View24GHz
 		m.Focus = FocusContent
-		for tab := G24TabScan; tab <= G24TabMouse; tab++ {
+		for tab := G24TabSpec; tab <= G24TabJam; tab++ {
 			m.ActiveTabs[View24GHz] = int(tab)
 			assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/2.4GHzState")
 		}
@@ -854,15 +854,15 @@ func TestSpectrumDefaultsAndMessages(t *testing.T) {
 		}
 	}
 
-	// Entering the 2.4G Scan tab starts the streaming full-range sweep.
+	// Entering the 2.4G Spec tab starts the streaming full-range sweep.
 	m.ActiveView = View24GHz
-	m.ActiveTabs[View24GHz] = int(G24TabScan)
+	m.ActiveTabs[View24GHz] = int(G24TabSpec)
 	started, cmd := m.startG24Scan()
 	m = started
 	if !m.G24GHz.Scanning || cmd == nil {
-		t.Fatalf("expected auto scan on Scan tab, scanning=%v cmd=%v", m.G24GHz.Scanning, cmd)
+		t.Fatalf("expected auto scan on Spec tab, scanning=%v cmd=%v", m.G24GHz.Scanning, cmd)
 	}
-	nextModel, _ := m.Update(g24ScanUpdateMsg{seq: m.G24GHz.ScanSeq, u: g24ScanUpdate{hits: []int{0, 50, 100}}})
+	nextModel, _ := m.Update(g24ScanUpdateMsg{seq: m.G24GHz.ScanSeq, u: g24ScanUpdate{hits: []int{0, 50, 100}, startCh: 0, endCh: 2, cycle: 1}})
 	m = nextModel.(AppModel)
 	if len(m.G24GHz.ScanHits) != 3 || m.G24GHz.ScanHits[1] != 50 {
 		t.Fatalf("scan hits = %v", m.G24GHz.ScanHits)
@@ -1500,5 +1500,771 @@ func TestWASDNavigationAndSubGHzWorkflow(t *testing.T) {
 	assertFitsBounds(t, jamConfirmOut, 53, 14, "53x14/SubGHz/JamConfirm")
 	if !strings.Contains(jamConfirmOut, "-30 dBm") || !strings.Contains(jamConfirmOut, "Ent") {
 		t.Fatalf("expected lowest power -30 dBm and crisp Ent keycap shown in JamConfirm:\n%s", jamConfirmOut)
+	}
+}
+
+func TestG24WorkflowWaterfallZoomMouseJam(t *testing.T) {
+	cfg := config.Default()
+	m := NewAppModel(cfg, filepath.Join(t.TempDir(), "config.json"), "v0.7.0")
+	m.TermCaps = TermCaps{Sixel: true, TrueColor: true, CellW: 6, CellH: 12}
+	m.ActiveView = View24GHz
+	m.ActiveTabs[View24GHz] = int(G24TabSpec)
+	m.Focus = FocusContent
+	m.G24GHz.BusFactory = func() subghz.Bus { return &subghz.MockBus{} }
+
+	// Step 1: Populate Spec waterfall rows via g24ScanUpdateMsg.
+	m.G24GHz.Scanning = true
+	m.G24GHz.ScanSeq = 5
+	hits := make([]int, 126)
+	hits[35] = 100 // 2435 MHz signal
+	for cycle := 1; cycle <= 2; cycle++ {
+		next, _ := m.Update(g24ScanUpdateMsg{seq: 5, u: g24ScanUpdate{hits: hits, startCh: 0, endCh: 125, cycle: cycle}})
+		m = next.(AppModel)
+	}
+	if len(m.G24GHz.ScanWaterfall) != 2 {
+		t.Fatalf("expected 2 waterfall rows, got %d", len(m.G24GHz.ScanWaterfall))
+	}
+
+	// Toggle waterfall ('m'), verify bounds across all sizes + Sixel pane + fullscreen.
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	m = next.(AppModel)
+	if m.G24GHz.ScanView != subSpecViewWaterfall {
+		t.Fatalf("expected waterfall view after pressing m")
+	}
+	for _, sz := range []struct {
+		name string
+		w, h int
+	}{
+		{"40x10", 40, 10},
+		{"45x10", 45, 10},
+		{"53x14", 53, 14},
+		{"100x30", 100, 30},
+	} {
+		m.TermW, m.TermH = sz.w, sz.h
+		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/2.4GHz/WaterfallPane")
+	}
+	m.TermW, m.TermH = 53, 14
+	if paneOut := m.View(); !strings.Contains(paneOut, "\x1bP0;0;0q") {
+		t.Fatalf("expected Sixel DCS payload in 53x14 2.4GHz waterfall pane")
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'f'}})
+	m = next.(AppModel)
+	if !m.G24GHz.ScanFull {
+		t.Fatalf("expected ScanFull=true after pressing f")
+	}
+	fullOut := m.View()
+	assertFitsBounds(t, fullOut, 53, 14, "53x14/2.4GHz/WaterfallFull")
+	if !strings.Contains(fullOut, "1;1;318;156") {
+		t.Fatalf("expected 318x156 Sixel canvas in 2.4GHz fullscreen waterfall")
+	}
+	m = sendKey(m, "esc")
+	if m.G24GHz.ScanFull || m.Focus != FocusContent {
+		t.Fatalf("expected Esc to exit fullscreen without leaving content")
+	}
+
+	// Zoom in ('z') narrows channel range around cursor and restarts sweep.
+	m.G24GHz.ScanCursorCh = 35
+	m.G24GHz.ScanCursorSet = true
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'z'}})
+	m = next.(AppModel)
+	if m.G24GHz.ScanZoom != 1 || cmd == nil {
+		t.Fatalf("expected 2x zoom and restart cmd, got zoom=%d cmd=%v", m.G24GHz.ScanZoom, cmd)
+	}
+	zs, ze := m.G24GHz.EffectiveScanRange()
+	if zs <= 0 || ze >= 125 || zs > 35 || ze < 35 {
+		t.Fatalf("unexpected zoomed range %d..%d around ch35", zs, ze)
+	}
+
+	// Pressing Enter on Spec locks Mouse & Jam channel and switches to Mouse tab.
+	m = sendKey(m, "enter")
+	if m.ActiveTabs[View24GHz] != int(G24TabMouse) || m.G24GHz.Cfg.Channel != 35 || m.G24GHz.JamSpotCh != 35 {
+		t.Fatalf("expected Mouse tab on ch35, got tab=%v ch=%d jamCh=%d", m.ActiveTabs[View24GHz], m.G24GHz.Cfg.Channel, m.G24GHz.JamSpotCh)
+	}
+
+	// Step 2: Mouse tab form & manual channel/prefix edit + hits/capture/replay bounds.
+	for _, sz := range []struct {
+		name string
+		w, h int
+	}{
+		{"40x10", 40, 10},
+		{"45x10", 45, 10},
+		{"53x14", 53, 14},
+		{"100x30", 100, 30},
+	} {
+		m.TermW, m.TermH = sz.w, sz.h
+		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/2.4GHz/MouseForm")
+	}
+	m.TermW, m.TermH = 53, 14
+	// Move down to Channel(3), edit as MHz "2475", confirm ch75.
+	for i := 0; i < 3; i++ {
+		m = sendKey(m, "down")
+	}
+	m = sendKey(m, "enter")
+	if m.G24GHz.EditKind != g24EditMouseCh {
+		t.Fatalf("expected g24EditMouseCh, got %v", m.G24GHz.EditKind)
+	}
+	m.G24GHz.PromptInput = "2475"
+	m = sendKey(m, "enter")
+	if m.G24GHz.Cfg.Channel != 75 || m.G24GHz.EditKind != g24EditNone {
+		t.Fatalf("expected ch75 from 2475 MHz, got ch=%d edit=%v", m.G24GHz.Cfg.Channel, m.G24GHz.EditKind)
+	}
+	// Move down to Prefix(4), edit to "BEEF".
+	m = sendKey(m, "down")
+	m = sendKey(m, "enter")
+	if m.G24GHz.EditKind != g24EditMousePrefix {
+		t.Fatalf("expected g24EditMousePrefix, got %v", m.G24GHz.EditKind)
+	}
+	m.G24GHz.PromptInput = "beef"
+	m = sendKey(m, "enter")
+	if m.G24GHz.SniffPrefix != 0xBEEF {
+		t.Fatalf("expected SniffPrefix 0xBEEF, got %04X", m.G24GHz.SniffPrefix)
+	}
+
+	// Test MouseJack Auto Scanner view & hit ingestion across all viewport sizes.
+	m.G24GHz.MouseAuto = true
+	m.G24GHz.MouseAutoSeq = 9
+	next, _ = m.Update(g24MouseAutoUpdateMsg{
+		seq: 9,
+		u: subghz.MouseAutoUpdate{
+			Cycle:   1,
+			Channel: 35,
+			Prefix:  0x00AA,
+			Hit:     &subghz.PrefixHit{Channel: 35, Prefix: [2]byte{0xAA, 0x00}, Payload: []byte{0x01, 0x02, 0x03, 0x00, 0x05, 0xFB, 0x00, 0x00, 0x00, 0x00}},
+			Packet:  &subghz.SniffPacket{Time: time.Now(), Channel: 35, Prefix: [2]byte{0xAA, 0x00}, Payload: []byte{0x01, 0x02, 0x03, 0x00, 0x05, 0xFB, 0x00, 0x00, 0x00, 0x00}},
+		},
+	})
+	m = next.(AppModel)
+	for _, sz := range []struct {
+		name string
+		w, h int
+	}{
+		{"40x10", 40, 10},
+		{"45x10", 45, 10},
+		{"53x14", 53, 14},
+		{"100x30", 100, 30},
+	} {
+		m.TermW, m.TermH = sz.w, sz.h
+		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/2.4GHz/MouseAuto")
+	}
+	m = sendKey(m, "esc")
+	if m.G24GHz.MouseAuto || m.Focus != FocusContent {
+		t.Fatalf("expected Esc to stop MouseAuto while staying in FocusContent")
+	}
+
+	// Step 3: Jam tab defaults to -18 dBm (PA_MIN), supports manual ch, 0ms..500ms hop, power & confirm.
+	m.ActiveTabs[View24GHz] = int(G24TabJam)
+	if m.G24GHz.JamPower() != subghz.NRFPowerMin {
+		t.Fatalf("expected default JamPower -18 dBm, got %v", m.G24GHz.JamPower())
+	}
+	for _, sz := range []struct {
+		name string
+		w, h int
+	}{
+		{"40x10", 40, 10},
+		{"45x10", 45, 10},
+		{"53x14", 53, 14},
+		{"100x30", 100, 30},
+	} {
+		m.TermW, m.TermH = sz.w, sz.h
+		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/2.4GHz/JamForm")
+	}
+	m.TermW, m.TermH = 53, 14
+	// Default HID (JamFlood) rows: 0=Mode, 1=Range, 2=Start, 3=End, 4=Step, 5=Hop, 6=Order, 7=Rate, 8=Power, 9=Action.
+	// Edit Start(2) -> 35, End(3) -> 45, Step(4) -> 5, Hop(5) -> 0 ms .. 50 ms -> Action(9) -> Confirm.
+	m = sendKey(m, "down") // Range(1)
+	m = sendKey(m, "down") // Start(2)
+	m = sendKey(m, "enter")
+	m.G24GHz.PromptInput = "35"
+	m = sendKey(m, "enter")
+	lo, _ := m.G24GHz.JamRange()
+	if lo != 35 {
+		t.Fatalf("expected JamStartCh=35, got %d", lo)
+	}
+	m = sendKey(m, "down") // End(3)
+	m = sendKey(m, "enter")
+	m.G24GHz.PromptInput = "45"
+	m = sendKey(m, "enter")
+	_, hi := m.G24GHz.JamRange()
+	if hi != 45 {
+		t.Fatalf("expected JamEndCh=45, got %d", hi)
+	}
+	m = sendKey(m, "down") // Step(4)
+	m = sendKey(m, "enter")
+	m.G24GHz.PromptInput = "5"
+	m = sendKey(m, "enter")
+	if m.G24GHz.EffectiveJamStep() != 5 {
+		t.Fatalf("expected JamStep=5, got %d", m.G24GHz.EffectiveJamStep())
+	}
+	m = sendKey(m, "down") // Hop(5) (default 25 ms, index 9)
+	for i := 0; i < subghz.NRF24JamDefaultHopIdx; i++ {
+		m = sendKey(m, "left")
+	}
+	if m.G24GHz.JamHopUS() != 0 || m.G24GHz.JamHopMS() != 0 {
+		t.Fatalf("expected JamHopUS=0, got %d", m.G24GHz.JamHopUS())
+	}
+	if !strings.Contains(m.View(), "0 ms (max)") {
+		t.Fatalf("expected 0 ms (max) in 2.4GHz Jam form:\n%s", m.View())
+	}
+	for _, want := range []struct {
+		us   int
+		text string
+	}{
+		{50, "0.05 ms"},
+		{100, "0.1 ms"},
+		{250, "0.25 ms"},
+		{500, "0.5 ms"},
+		{1000, "1 ms"},
+		{2000, "2 ms"},
+		{5000, "5 ms"},
+		{10000, "10 ms"},
+		{25000, "25 ms"},
+		{50000, "50 ms"},
+	} {
+		m = sendKey(m, "right")
+		if m.G24GHz.JamHopUS() != want.us {
+			t.Fatalf("expected JamHopUS=%d, got %d", want.us, m.G24GHz.JamHopUS())
+		}
+		if !strings.Contains(m.View(), want.text) {
+			t.Fatalf("expected %q in 2.4GHz Jam form:\n%s", want.text, m.View())
+		}
+	}
+	// Edit Hop via prompt to custom 1.5 ms.
+	m = sendKey(m, "enter")
+	m.G24GHz.PromptInput = "1.5"
+	m = sendKey(m, "enter")
+	if m.G24GHz.JamHopUS() != 1500 {
+		t.Fatalf("expected custom JamHopUS=1500, got %d", m.G24GHz.JamHopUS())
+	}
+	for i := 0; i < 4; i++ {
+		m = sendKey(m, "down")
+	}
+	m = sendKey(m, "enter")
+	if !m.G24GHz.JamConfirm {
+		t.Fatalf("expected JamConfirm=true")
+	}
+	jamOut := m.View()
+	assertFitsBounds(t, jamOut, 53, 14, "53x14/2.4GHz/JamConfirm")
+	if !strings.Contains(jamOut, "1.5 ms") {
+		t.Fatalf("expected 1.5 ms in 2.4GHz JamConfirm:\n%s", jamOut)
+	}
+}
+
+func TestWASDRescanWiFiAndBluetooth(t *testing.T) {
+	cfg := config.Default()
+	cfg.NavMode = config.NavWASD
+	cfg.Viewport = config.ViewportCZ5314
+	m := NewAppModel(cfg, "", "test")
+	m.TermW, m.TermH = 53, 14
+
+	// WiFi -> Scan in NavWASD: 's' moves down, 'r' rescans, hints/empty show 'r'.
+	m.ActiveView = ViewWiFi
+	m.ActiveTabs[ViewWiFi] = WiFiTabScan
+	m.Focus = FocusContent
+	m.WifiScan.SyncInterfaces([]wifi.Interface{{Name: "wlan0", Up: true}})
+	m.WifiScan.SetScanResult("wlan0", []wifi.Network{
+		{SSID: "NetA", BSSID: "00:11:22:33:44:01", Signal: 80},
+		{SSID: "NetB", BSSID: "00:11:22:33:44:02", Signal: 60},
+	}, nil)
+	if m.rescanKey() != "r" {
+		t.Fatalf("expected rescanKey()='r' in NavWASD, got %q", m.rescanKey())
+	}
+	if hints := m.currentHints(); len(hints) < 3 || hints[2].Key != "r" {
+		t.Fatalf("expected WiFi Scan hint[2]='r', got %+v", hints)
+	}
+	m = sendKey(m, "s")
+	if m.WifiScan.Cursor != 1 || m.WifiScan.Scanning {
+		t.Fatalf("expected 's' to move down in NavWASD, got cursor=%d scanning=%v", m.WifiScan.Cursor, m.WifiScan.Scanning)
+	}
+	m = sendKey(m, "r")
+	if !m.WifiScan.Scanning {
+		t.Fatalf("expected 'r' to start WiFi rescan in NavWASD")
+	}
+	if !strings.Contains(m.StatusMsg, "Scanning wlan0") {
+		t.Fatalf("expected WiFi scan status, got %q", m.StatusMsg)
+	}
+	m.WifiScan.SetScanResult("wlan0", nil, nil)
+	wifiEmpty := m.View()
+	assertFitsBounds(t, wifiEmpty, 53, 14, "53x14/WiFi/WASDEmpty")
+	if !strings.Contains(wifiEmpty, "r: rescan") {
+		t.Fatalf("expected 'r: rescan' in empty WiFi Scan view under NavWASD:\n%s", wifiEmpty)
+	}
+
+	// Bluetooth -> Scan in NavWASD: 's' moves down, 'r' rescans, hints/empty show 'r'.
+	m.ActiveView = ViewBluetooth
+	m.ActiveTabs[ViewBluetooth] = BTTabScan
+	m.Focus = FocusContent
+	m.BluetoothScan.SyncAdapters([]bluetooth.Adapter{{Name: "hci0", Up: true}})
+	m.BluetoothScan.SetScanResult([]bluetooth.Device{
+		{Address: "AA:BB:CC:DD:EE:01", Name: "DevA", RSSI: -50},
+		{Address: "AA:BB:CC:DD:EE:02", Name: "DevB", RSSI: -65},
+	}, nil)
+	if hints := m.currentHints(); len(hints) < 3 || hints[2].Key != "r" {
+		t.Fatalf("expected BT Scan hint[2]='r', got %+v", hints)
+	}
+	m = sendKey(m, "s")
+	if m.BluetoothScan.Cursor != 1 || m.BluetoothScan.Scanning {
+		t.Fatalf("expected 's' to move down in NavWASD, got cursor=%d scanning=%v", m.BluetoothScan.Cursor, m.BluetoothScan.Scanning)
+	}
+	m = sendKey(m, "r")
+	if !m.BluetoothScan.Scanning {
+		t.Fatalf("expected 'r' to start Bluetooth rescan in NavWASD")
+	}
+	m.BluetoothScan.SetScanResult(nil, nil)
+	btEmpty := m.View()
+	assertFitsBounds(t, btEmpty, 53, 14, "53x14/BT/WASDEmpty")
+	if !strings.Contains(btEmpty, "r: rescan") {
+		t.Fatalf("expected 'r: rescan' in empty BT Scan view under NavWASD:\n%s", btEmpty)
+	}
+}
+
+// sweepCountingBus counts batched and anchor carrier hops so the 0 ms jammer
+// path can be verified without hardware.
+type sweepCountingBus struct {
+	*subghz.MockBus
+	hops      int
+	batches   int
+	delays    []uint16
+	seq       []int
+	ceDrops   int
+	started   bool
+	recording bool
+}
+
+func newSweepCountingBus() *sweepCountingBus {
+	b := &sweepCountingBus{recording: true}
+	b.MockBus = &subghz.MockBus{
+		OnSetCE: func(high bool) {
+			if b.started && !high {
+				b.ceDrops++
+			}
+		},
+		OnXfer: func(_ subghz.RadioID, _ uint32, tx []byte) ([]byte, error) {
+			if b.started && len(tx) == 2 && tx[0] == 0x25 { // W_REGISTER | RF_CH
+				if b.recording && len(b.seq) < 200 {
+					b.seq = append(b.seq, int(tx[1]))
+				}
+				b.hops++
+			}
+			return make([]byte, len(tx)), nil
+		},
+	}
+	return b
+}
+
+func (b *sweepCountingBus) TransferBatch(_ subghz.RadioID, _ uint32, txs [][]byte, delayUsecs uint16) error {
+	b.batches++
+	b.delays = append(b.delays, delayUsecs)
+	for _, tx := range txs {
+		if len(tx) == 2 && b.recording && len(b.seq) < 200 {
+			b.seq = append(b.seq, int(tx[1]))
+		}
+	}
+	b.hops += len(txs)
+	return nil
+}
+
+func TestG24JamZeroHopSweepsAllChannelsBatched(t *testing.T) {
+	bus := newSweepCountingBus()
+	var initCh int
+	ctx, cancel := context.WithCancel(context.Background())
+	bus.MockBus.OnSetCE = func(high bool) {
+		if !bus.started && high {
+			bus.started = true
+			return
+		}
+		if bus.started && !high && ctx.Err() == nil {
+			bus.ceDrops++
+		}
+	}
+	origXfer := bus.MockBus.OnXfer
+	bus.MockBus.OnXfer = func(radio subghz.RadioID, speedHz uint32, tx []byte) ([]byte, error) {
+		if !bus.started && len(tx) == 2 && tx[0] == 0x25 {
+			initCh = int(tx[1])
+		}
+		return origXfer(radio, speedHz, tx)
+	}
+	ch := make(chan g24JamUpdate, 64)
+	cfg := subghz.DefaultNRF24Config()
+	run := runG24JamCmd(ctx, 7, bus, cfg, g24JamRunOpts{
+		Mode:  subghz.JamSweep,
+		Pass:  subghz.NRF24JamChannels(subghz.JamSweep, 2, 83),
+		CalCh: 42,
+		HopUS: 0,
+	}, ch)
+
+	done := make(chan tea.Msg, 1)
+	go func() { done <- run() }()
+	// Report throttling is 300 ms, so run past one report window.
+	time.Sleep(350 * time.Millisecond)
+	cancel()
+
+	var last g24JamUpdate
+	for u := range ch {
+		last = u
+	}
+	msg := <-done
+	res, ok := msg.(g24JamDoneMsg)
+	if !ok || res.seq != 7 || res.err != nil {
+		t.Fatalf("unexpected jam result: %#v", msg)
+	}
+	if initCh != 42 {
+		t.Fatalf("StartNRF24Carrier calibrated at ch%d, want midpoint ch42", initCh)
+	}
+	if bus.hops == 0 || bus.batches == 0 || bus.ceDrops != 0 {
+		t.Fatalf("0 ms sweep unexpected hops/batches/ceDrops (hops=%d batches=%d ceDrops=%d)", bus.hops, bus.batches, bus.ceDrops)
+	}
+	for _, d := range bus.delays {
+		if d != 0 {
+			t.Fatalf("0 ms sweep used a %d us dwell, want 0", d)
+		}
+	}
+	// Every channel 2..83 in order, wrapping back to 2.
+	for i := 0; i < 82 && i < len(bus.seq); i++ {
+		if bus.seq[i] != 2+i {
+			t.Fatalf("sweep seq[%d] = %d, want %d (all channels, in order)", i, bus.seq[i], 2+i)
+		}
+	}
+	if len(bus.seq) >= 83 && bus.seq[82] != 2 {
+		t.Fatalf("sweep did not wrap to ch2, got %d", bus.seq[82])
+	}
+	if last.sent < 82 || last.curCh < 2 || last.curCh > 83 {
+		t.Fatalf("unexpected jam report %+v (want a full pass reported)", last)
+	}
+}
+
+func TestG24JamChannelListMode(t *testing.T) {
+	cfg := config.Default()
+	cfg.Viewport = config.ViewportCZ5314
+	m := NewAppModel(cfg, "", "test")
+	m.TermW, m.TermH = 53, 14
+	m.ActiveView = View24GHz
+	m.ActiveTabs[View24GHz] = int(G24TabJam)
+	m.Focus = FocusContent
+
+	if m.G24GHz.JamMode != subghz.JamFlood {
+		t.Fatalf("default jam mode = %d, want flood", m.G24GHz.JamMode)
+	}
+	m.G24GHz.JamCursor = 0  // Mode row
+	m = sendKey(m, "right") // -> Carrier sweep
+	m = sendKey(m, "right") // -> Channel list
+	if m.G24GHz.JamMode != subghz.JamList {
+		t.Fatalf("mode after 2 rights = %d, want JamList", m.G24GHz.JamMode)
+	}
+	out := m.View()
+	for _, want := range []string{"Custom ch", "25ch 1,6..121"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected %q in JamList form:\n%s", want, out)
+		}
+	}
+	assertFitsBounds(t, out, 53, 14, "53x14/2.4GHz/JamList")
+
+	// Enter on Chans(2) opens the Channel List Editor drill-down.
+	m = sendKey(m, "down") // Range(1)
+	m = sendKey(m, "down") // Chans(2)
+	m = sendKey(m, "enter")
+	if !m.G24GHz.JamShowList {
+		t.Fatalf("expected JamShowList=true after Enter on Chans")
+	}
+	for _, sz := range []struct {
+		name string
+		w, h int
+	}{
+		{"40x10", 40, 10},
+		{"45x10", 45, 10},
+		{"53x14", 53, 14},
+		{"100x30", 100, 30},
+	} {
+		m.TermW, m.TermH = sz.w, sz.h
+		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/2.4GHz/JamChannels")
+	}
+	m.TermW, m.TermH = 53, 14
+	// Set custom list via + Set list(0), then add ch 80 via + Add ch(1), shift item #1, delete one, Esc back.
+	m = sendKey(m, "enter")
+	m.G24GHz.PromptInput = "2,26"
+	m = sendKey(m, "enter")
+	if got := m.G24GHz.EffectiveJamList(); len(got) != 2 || got[0] != 2 || got[1] != 26 {
+		t.Fatalf("expected custom list [2 26], got %v", got)
+	}
+	m = sendKey(m, "down") // + Add ch(1)
+	m = sendKey(m, "enter")
+	m.G24GHz.PromptInput = "80"
+	m = sendKey(m, "enter")
+	if got := m.G24GHz.EffectiveJamList(); len(got) != 3 || got[2] != 80 {
+		t.Fatalf("expected custom list [2 26 80], got %v", got)
+	}
+	m = sendKey(m, "esc")
+	if m.G24GHz.JamShowList || m.Focus != FocusContent {
+		t.Fatalf("expected Esc to close JamShowList while staying in FocusContent")
+	}
+
+	// Mode cycles Channel list -> Wideband 2M -> Carrier (CW).
+	m = sendKey(m, "up")
+	m = sendKey(m, "up")
+	m = sendKey(m, "right")
+	if m.G24GHz.JamMode != subghz.JamWide {
+		t.Fatalf("mode after JamList = %d, want JamWide", m.G24GHz.JamMode)
+	}
+	wideOut := m.View()
+	if !strings.Contains(wideOut, "Wideband 2M") || !strings.Contains(wideOut, "2M (wide)") {
+		t.Fatalf("expected Wideband 2M in Jam form:\n%s", wideOut)
+	}
+	m = sendKey(m, "right")
+	if m.G24GHz.JamMode != subghz.JamCarrier {
+		t.Fatalf("mode wrap after JamWide = %d, want carrier", m.G24GHz.JamMode)
+	}
+}
+
+func TestG24JamListSweepsOnlyRepoChannels(t *testing.T) {
+	bus := newSweepCountingBus()
+	var initCh int
+	ctx, cancel := context.WithCancel(context.Background())
+	bus.MockBus.OnSetCE = func(high bool) {
+		if !bus.started && high {
+			bus.started = true
+			return
+		}
+		if bus.started && !high && ctx.Err() == nil {
+			bus.ceDrops++
+		}
+	}
+	origXfer := bus.MockBus.OnXfer
+	bus.MockBus.OnXfer = func(radio subghz.RadioID, speedHz uint32, tx []byte) ([]byte, error) {
+		if !bus.started && len(tx) == 2 && tx[0] == 0x25 {
+			initCh = int(tx[1])
+		}
+		return origXfer(radio, speedHz, tx)
+	}
+	ch := make(chan g24JamUpdate, 64)
+	run := runG24JamCmd(ctx, 11, bus, subghz.DefaultNRF24Config(), g24JamRunOpts{
+		Mode:  subghz.JamList,
+		Pass:  subghz.NRF24JamChannelList,
+		CalCh: 45,
+		HopUS: 0,
+	}, ch)
+
+	done := make(chan tea.Msg, 1)
+	go func() { done <- run() }()
+	time.Sleep(60 * time.Millisecond)
+	cancel()
+	for range ch {
+	}
+	msg := <-done
+	if res, ok := msg.(g24JamDoneMsg); !ok || res.err != nil {
+		t.Fatalf("unexpected jam result: %#v", msg)
+	}
+	if initCh != 45 {
+		t.Fatalf("JamList calibrated at ch%d, want ch45", initCh)
+	}
+	if len(bus.seq) < len(subghz.NRF24JamChannelList) {
+		t.Fatalf("only %d hops recorded", len(bus.seq))
+	}
+	for i, got := range bus.seq {
+		want := subghz.NRF24JamChannelList[i%len(subghz.NRF24JamChannelList)]
+		if got != want {
+			t.Fatalf("hop %d = ch%d, want ch%d (list only)", i, got, want)
+		}
+	}
+	for _, d := range bus.delays {
+		if d != 0 {
+			t.Fatalf("0 ms list sweep used a %d us dwell, want 0", d)
+		}
+	}
+	if bus.ceDrops != 0 {
+		t.Fatalf("expected 0 CE drops during 0 ms list sweep, got %d", bus.ceDrops)
+	}
+}
+
+func TestG24JamPresetsCRUDAndBounds(t *testing.T) {
+	cfg := config.Default()
+	cfg.Viewport = config.ViewportAuto
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	m := NewAppModel(cfg, cfgPath, "test")
+	m.TermW, m.TermH = 53, 14
+	m.ActiveView = View24GHz
+	m.ActiveTabs[View24GHz] = int(G24TabJam)
+	m.Focus = FocusContent
+
+	// Configure Custom ch (5-ch hop) + custom timing and create a saved preset.
+	m.G24GHz.JamCursor = 1 // Preset row
+	m = sendKey(m, "enter")
+	if !m.G24GHz.JamShowPresets {
+		t.Fatalf("expected JamShowPresets=true after Enter on Preset row")
+	}
+	for _, sz := range []struct {
+		name string
+		w, h int
+	}{
+		{"40x10", 40, 10},
+		{"45x10", 45, 10},
+		{"53x14", 53, 14},
+		{"100x30", 100, 30},
+	} {
+		m.TermW, m.TermH = sz.w, sz.h
+		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/2.4GHz/JamPresets")
+	}
+	m.TermW, m.TermH = 53, 14
+
+	// Esc closes JamShowPresets back to Jam form while staying in FocusContent.
+	m = sendKey(m, "esc")
+	if m.G24GHz.JamShowPresets || m.Focus != FocusContent {
+		t.Fatalf("expected Esc to close JamShowPresets cleanly")
+	}
+
+	// Select Custom ch preset and verify 5-channel hop defaults (1, 6, 11, 16...).
+	m.G24GHz.ApplyJamPreset(len(subghz.NRF24JamPresets) - 2)
+	if def := m.G24GHz.JamPresetDef(); def.Name != "Custom ch" {
+		t.Fatalf("expected Custom ch preset, got %q", def.Name)
+	}
+	seq := m.G24GHz.JamSequence()
+	if len(seq) != 25 || seq[0] != 1 || seq[1] != 6 || seq[2] != 11 || seq[3] != 16 {
+		t.Fatalf("expected 5-ch hop 1,6,11,16..., got %v", seq)
+	}
+	m.G24GHz.SetJamHopUS(100)
+
+	// Open Jam Presets -> + Save new(0) -> Create "Lab 5-hop".
+	m.G24GHz.JamCursor = 1
+	m = sendKey(m, "enter")
+	m.G24GHz.JamPresetsCursor = 0
+	m = sendKey(m, "enter")
+	if m.G24GHz.EditKind != g24EditJamPresetSave {
+		t.Fatalf("expected g24EditJamPresetSave prompt")
+	}
+	m.G24GHz.PromptInput = "Lab 5-hop"
+	m = sendKey(m, "enter")
+	if m.G24GHz.EditKind != g24EditNone || m.G24GHz.JamPresetDef().Name != "Lab 5-hop" {
+		t.Fatalf("expected saved preset 'Lab 5-hop' active, got %q", m.G24GHz.JamPresetDef().Name)
+	}
+
+	// Verify persistence on reload.
+	m2 := NewAppModel(cfg, cfgPath, "test")
+	if got := len(m2.G24GHz.AllJamPresets()); got != len(subghz.NRF24JamPresets)+1 {
+		t.Fatalf("reloaded preset count = %d, want %d", got, len(subghz.NRF24JamPresets)+1)
+	}
+
+	// Open action menu with Right arrow -> verify bounds -> Rename to "MyHop".
+	m = sendKey(m, "right")
+	if !m.G24GHz.JamShowPresetMenu {
+		t.Fatalf("expected JamShowPresetMenu=true after Right on user preset")
+	}
+	assertFitsBounds(t, m.View(), 53, 14, "53x14/2.4GHz/JamPresetMenu")
+	m = sendKey(m, "down") // Update
+	m = sendKey(m, "down") // Rename
+	m = sendKey(m, "enter")
+	m.G24GHz.PromptInput = "MyHop"
+	m = sendKey(m, "enter")
+	if m.G24GHz.JamPresetDef().Name != "MyHop" {
+		t.Fatalf("expected renamed preset 'MyHop', got %q", m.G24GHz.JamPresetDef().Name)
+	}
+
+	// Update settings with 'u' shortcut after adjusting hop to 0 ms.
+	m.G24GHz.JamShowPresetMenu = false
+	m.G24GHz.SetJamHopUS(0)
+	m = sendKey(m, "u")
+	if got := m.G24GHz.JamPresetDef(); got.HopUS != 0 {
+		t.Fatalf("expected updated HopUS=0, got %d", got.HopUS)
+	}
+
+	// Delete with 'x' -> confirm bounds -> confirm deletion.
+	m = sendKey(m, "x")
+	if m.G24GHz.JamPresetDeleteIdx < 0 {
+		t.Fatalf("expected JamPresetDeleteIdx >= 0 after x")
+	}
+	for _, sz := range []struct {
+		name string
+		w, h int
+	}{
+		{"40x10", 40, 10},
+		{"45x10", 45, 10},
+		{"53x14", 53, 14},
+		{"100x30", 100, 30},
+	} {
+		m.TermW, m.TermH = sz.w, sz.h
+		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/2.4GHz/JamPresetDelete")
+	}
+	m.TermW, m.TermH = 53, 14
+	m = sendKey(m, "y")
+	if got := len(m.G24GHz.AllJamPresets()); got != len(subghz.NRF24JamPresets) {
+		t.Fatalf("expected preset count back to %d after delete, got %d", len(subghz.NRF24JamPresets), got)
+	}
+}
+
+func TestG24JamSubMillisecondHop(t *testing.T) {
+	bus := newSweepCountingBus()
+	bus.MockBus.OnSetCE = func(high bool) {
+		if !bus.started && high {
+			bus.started = true
+			return
+		}
+		if bus.started && !high {
+			bus.ceDrops++
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	ch := make(chan g24JamUpdate, 64)
+	run := runG24JamCmd(ctx, 13, bus, subghz.DefaultNRF24Config(), g24JamRunOpts{
+		Mode:  subghz.JamSweep,
+		Pass:  subghz.NRF24JamChannels(subghz.JamSweep, 2, 33),
+		CalCh: 17,
+		HopUS: 100,
+	}, ch) // 0.1 ms = 100 us
+
+	done := make(chan tea.Msg, 1)
+	go func() { done <- run() }()
+	time.Sleep(60 * time.Millisecond)
+	cancel()
+	for range ch {
+	}
+	msg := <-done
+	if res, ok := msg.(g24JamDoneMsg); !ok || res.err != nil {
+		t.Fatalf("unexpected jam result: %#v", msg)
+	}
+	if len(bus.delays) == 0 {
+		t.Fatal("expected batched transfers for 0.1 ms hop")
+	}
+	for _, d := range bus.delays {
+		if d != 100 {
+			t.Fatalf("0.1 ms sweep used %d us batch delay, want 100", d)
+		}
+	}
+}
+
+func TestG24JamWidebandSweeps2MHzStep(t *testing.T) {
+	bus := newSweepCountingBus()
+	bus.MockBus.OnSetCE = func(high bool) {
+		if !bus.started && high {
+			bus.started = true
+			return
+		}
+		if bus.started && !high {
+			bus.ceDrops++
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	ch := make(chan g24JamUpdate, 64)
+	run := runG24JamCmd(ctx, 17, bus, subghz.DefaultNRF24Config(), g24JamRunOpts{
+		Mode:  subghz.JamWide,
+		Pass:  subghz.NRF24JamChannels(subghz.JamWide, 2, 10),
+		CalCh: 6,
+		HopUS: 0,
+	}, ch)
+
+	done := make(chan tea.Msg, 1)
+	go func() { done <- run() }()
+	time.Sleep(40 * time.Millisecond)
+	cancel()
+	for range ch {
+	}
+	msg := <-done
+	if res, ok := msg.(g24JamDoneMsg); !ok || res.err != nil {
+		t.Fatalf("unexpected wideband jam result: %#v", msg)
+	}
+	if len(bus.seq) < 5 {
+		t.Fatalf("expected >= 5 wideband hops, got %d", len(bus.seq))
+	}
+	want := []int{4, 6, 8, 10, 2}
+	for i, w := range want {
+		if bus.seq[i] != w {
+			t.Fatalf("wideband seq[%d] = ch%d, want ch%d", i, bus.seq[i], w)
+		}
 	}
 }

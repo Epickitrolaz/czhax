@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"math"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -83,8 +84,8 @@ func TestNRF24SnifferMockBus(t *testing.T) {
 	if writes[nrfRegConfig] != 0x03 {
 		t.Fatalf("CONFIG = %02X, want 03", writes[nrfRegConfig])
 	}
-	if writes[nrfRegFeature] != nrfFeatureEN_DPL || dyn != nrfDynpdP0 {
-		t.Fatalf("DPL not enabled: FEATURE=%02X DYNPD=%02X", writes[nrfRegFeature], dyn)
+	if writes[nrfRegFeature] != 0x00 || dyn != 0x00 {
+		t.Fatalf("expected fixed 32B capture (FEATURE=00 DYNPD=00): got FEATURE=%02X DYNPD=%02X", writes[nrfRegFeature], dyn)
 	}
 	if writes[nrfRegRFSetup] != 0x00 {
 		t.Fatalf("RF_SETUP = %02X, want PA_MIN", writes[nrfRegRFSetup])
@@ -133,7 +134,7 @@ func TestNRF24Presets(t *testing.T) {
 		if p.StartCh < 0 || p.EndCh > 125 || p.EndCh < p.StartCh {
 			t.Fatalf("bad jam preset %+v", p)
 		}
-		if p.Mode < JamCarrier || p.Mode > JamSweep {
+		if p.Mode < JamCarrier || p.Mode >= JamModeCount {
 			t.Fatalf("bad jam mode %+v", p)
 		}
 	}
@@ -547,5 +548,266 @@ func TestCC1101OOKWritesPAIndex1Table(t *testing.T) {
 	}
 	if res.PreBytes == 0 || res.PostBytes != 0 {
 		t.Fatalf("unexpected TX byte counts: %+v", res)
+	}
+}
+
+type mockBatchBus struct {
+	*MockBus
+	batches [][][]byte
+	delays  []uint16
+}
+
+func (b *mockBatchBus) TransferBatch(_ RadioID, _ uint32, txs [][]byte, delayUsec uint16) error {
+	cp := make([][]byte, len(txs))
+	for i, tx := range txs {
+		cp[i] = append([]byte(nil), tx...)
+	}
+	b.batches = append(b.batches, cp)
+	b.delays = append(b.delays, delayUsec)
+	return nil
+}
+
+func TestNRF24ExtraMockBusAndSweeps(t *testing.T) {
+	regs := map[byte]byte{}
+	var ceLog []bool
+	bus := &MockBus{
+		OnSetCE: func(high bool) { ceLog = append(ceLog, high) },
+		OnXfer: func(radio RadioID, _ uint32, tx []byte) ([]byte, error) {
+			rx := make([]byte, len(tx))
+			if radio == RadioNRF24 && len(tx) >= 2 && tx[0]&0xE0 == nrfCmdWRegister {
+				regs[tx[0]&0x1F] = tx[1]
+			}
+			return rx, nil
+		},
+	}
+	if err := bus.Open(); err != nil {
+		t.Fatal(err)
+	}
+	defer bus.Close()
+
+	if err := StartNRF24Carrier(bus, 75, NRFPowerMax); err != nil {
+		t.Fatalf("StartNRF24Carrier: %v", err)
+	}
+	if regs[nrfRegConfig] != 0x02 || regs[nrfRegRFCh] != 75 || !bus.CE {
+		t.Fatalf("StartNRF24Carrier state invalid: cfg=0x%02X ch=%d ce=%v", regs[nrfRegConfig], regs[nrfRegRFCh], bus.CE)
+	}
+
+	bb := &mockBatchBus{MockBus: bus}
+	chans := make([]int, 40)
+	for i := range chans {
+		chans[i] = i
+	}
+	n, err := SweepNRF24CarrierChannels(bb, chans, 130)
+	if err != nil || n != 40 || len(bb.batches) != 2 || bb.delays[0] != 130 {
+		t.Fatalf("batched sweep = (%d, %v, batches=%d, delays=%v)", n, err, len(bb.batches), bb.delays)
+	}
+	if n2, err := SweepNRF24CarrierChannels(bus, []int{1, 6, 11}, 0); err != nil || n2 != 3 {
+		t.Fatalf("fallback sweep = (%d, %v)", n2, err)
+	}
+
+	ceBefore := len(ceLog)
+	if err := SetNRF24CarrierChannel(bus, 45); err != nil {
+		t.Fatalf("SetNRF24CarrierChannel: %v", err)
+	}
+	if got := ceLog[ceBefore:]; len(got) != 2 || got[0] || !got[1] {
+		t.Fatalf("SetNRF24CarrierChannel CE sequence = %v, want [false true]", got)
+	}
+}
+
+func TestNRF24WidebandMockBus(t *testing.T) {
+	var reuseCmd bool
+	writes := map[byte]byte{}
+	var ceLog []bool
+	bus := &MockBus{
+		OnSetCE: func(high bool) { ceLog = append(ceLog, high) },
+		OnXfer: func(radio RadioID, _ uint32, tx []byte) ([]byte, error) {
+			if radio == RadioNRF24 && len(tx) > 0 {
+				if tx[0] == nrfCmdReuseTXPl {
+					reuseCmd = true
+				}
+				if tx[0]&0xE0 == nrfCmdWRegister && len(tx) >= 2 {
+					writes[tx[0]&0x1F] = tx[1]
+				}
+			}
+			return make([]byte, len(tx)), nil
+		},
+	}
+	if err := bus.Open(); err != nil {
+		t.Fatal(err)
+	}
+	defer bus.Close()
+	if err := StartNRF24Wideband(bus, 80, NRFPowerMax); err != nil {
+		t.Fatalf("StartNRF24Wideband: %v", err)
+	}
+	if !reuseCmd || !bus.CE || writes[nrfRegRFCh] != 80 || writes[nrfRegConfig] != 0x02 {
+		t.Fatalf("wideband start mismatch: reuse=%v ce=%v ch=%d cfg=0x%02X", reuseCmd, bus.CE, writes[nrfRegRFCh], writes[nrfRegConfig])
+	}
+	ceBefore := len(ceLog)
+	if err := SetNRF24WidebandChannel(bus, 100); err != nil {
+		t.Fatalf("SetNRF24WidebandChannel: %v", err)
+	}
+	if writes[nrfRegRFCh] != 100 || len(ceLog)-ceBefore != 2 || ceLog[ceBefore] || !ceLog[ceBefore+1] {
+		t.Fatalf("SetNRF24WidebandChannel failed: ch=%d ce=%v", writes[nrfRegRFCh], ceLog[ceBefore:])
+	}
+}
+
+func TestNRF24JamChannelsListMode(t *testing.T) {
+	// JamList defaults to a 5-channel hop (1, 6, 11, 16, ..., 121).
+	want := []int{
+		1, 6, 11, 16, 21, 26, 31, 36, 41, 46,
+		51, 56, 61, 66, 71, 76, 81, 86, 91, 96,
+		101, 106, 111, 116, 121,
+	}
+	got := NRF24JamChannels(JamList, 2, 83)
+	if len(got) != len(want) {
+		t.Fatalf("JamList sequence = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("JamList seq[%d] = %d, want %d", i, got[i], want[i])
+		}
+	}
+	lo, hi := NRF24JamChannelListBounds()
+	if lo != want[0] || hi != want[len(want)-1] {
+		t.Fatalf("list bounds = %d..%d, want %d..%d", lo, hi, want[0], want[len(want)-1])
+	}
+	if name := JamModeName(JamList); name != "Custom ch" {
+		t.Fatalf("JamModeName(JamList) = %q", name)
+	}
+	wide := NRF24JamChannels(JamWide, 0, 125)
+	if len(wide) != 63 || wide[0] != 0 || wide[1] != 2 || wide[len(wide)-1] != 124 {
+		t.Fatalf("full JamWide = len %d [%d, %d .. %d]", len(wide), wide[0], wide[1], wide[len(wide)-1])
+	}
+}
+
+func TestParseChannelListAndHop(t *testing.T) {
+	chans, err := ParseChannelListExpr("0-3, 8, 2480")
+	if err != nil {
+		t.Fatalf("ParseChannelListExpr: %v", err)
+	}
+	want := []int{0, 1, 2, 3, 8, 80}
+	if len(chans) != len(want) {
+		t.Fatalf("got %v, want %v", chans, want)
+	}
+	for i := range want {
+		if chans[i] != want[i] {
+			t.Fatalf("chans[%d] = %d, want %d", i, chans[i], want[i])
+		}
+	}
+	if _, err := ParseChannelListExpr("999"); err == nil {
+		t.Fatal("expected error for out-of-range channel 999")
+	}
+
+	stepped, err := ParseChannelListExpr("1-21/5")
+	if err != nil || len(stepped) != 5 || stepped[0] != 1 || stepped[1] != 6 || stepped[4] != 21 {
+		t.Fatalf("ParseChannelListExpr(1-21/5) = (%v, %v)", stepped, err)
+	}
+
+	seq := BuildNRF24JamSequence(JamSweep, 10, 30, 10, JamOrderPingPong, nil)
+	wantSeq := []int{10, 20, 30, 20}
+	if len(seq) != len(wantSeq) {
+		t.Fatalf("pingpong seq = %v, want %v", seq, wantSeq)
+	}
+	for i := range wantSeq {
+		if seq[i] != wantSeq[i] {
+			t.Fatalf("seq[%d] = %d, want %d", i, seq[i], wantSeq[i])
+		}
+	}
+
+	for _, tc := range []struct {
+		in   string
+		want int
+		str  string
+	}{
+		{"0", 0, "0 ms (max)"},
+		{"0.05", 50, "0.05 ms"},
+		{"0.1", 100, "0.1 ms"},
+		{"150us", 150, "0.15 ms"},
+		{"2.5ms", 2500, "2.5 ms"},
+		{"25", 25000, "25 ms"},
+	} {
+		got, err := ParseHopUSInput(tc.in)
+		if err != nil || got != tc.want {
+			t.Fatalf("ParseHopUSInput(%q) = (%d, %v), want (%d, nil)", tc.in, got, err, tc.want)
+		}
+		if s := FormatHopUS(got); s != tc.str {
+			t.Fatalf("FormatHopUS(%d) = %q, want %q", got, s, tc.str)
+		}
+	}
+	if s := FormatChannelListSummary(NRF24JamChannelList); s != "25ch 1,6..121" {
+		t.Fatalf("default 5-ch hop summary = %q", s)
+	}
+}
+
+func TestJamPresetStoreCRUDAndPersistence(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nrf24_presets.json")
+	st, err := LoadJamPresetStore(path)
+	if err != nil {
+		t.Fatalf("LoadJamPresetStore missing file: %v", err)
+	}
+	if len(st.All()) != len(NRF24JamPresets) {
+		t.Fatalf("All() = %d, want %d built-ins", len(st.All()), len(NRF24JamPresets))
+	}
+
+	if err := st.Update(0, NRF24JamPreset{Name: "X"}); err == nil {
+		t.Fatal("expected error updating built-in preset")
+	}
+	if err := st.Rename(0, "X"); err == nil {
+		t.Fatal("expected error renaming built-in preset")
+	}
+	if _, err := st.Delete(0); err == nil {
+		t.Fatal("expected error deleting built-in preset")
+	}
+
+	idx, err := st.Create(NRF24JamPreset{
+		Name:    "Lab 5-hop",
+		Mode:    JamList,
+		List:    []int{1, 6, 11, 16},
+		Order:   JamOrderPingPong,
+		HopUS:   100,
+		CalCh:   11,
+		Rate:    int(NRFRate2Mbps),
+		Power:   int(NRFPowerHigh),
+		HasOpts: true,
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if idx != len(NRF24JamPresets) {
+		t.Fatalf("created idx = %d, want %d", idx, len(NRF24JamPresets))
+	}
+	if _, err := st.Create(NRF24JamPreset{Name: "hid"}); err == nil {
+		t.Fatal("expected error creating duplicate name conflicting with built-in")
+	}
+
+	if err := SaveJamPresetStore(path, st); err != nil {
+		t.Fatalf("SaveJamPresetStore: %v", err)
+	}
+	reloaded, err := LoadJamPresetStore(path)
+	if err != nil {
+		t.Fatalf("LoadJamPresetStore reload: %v", err)
+	}
+	got := reloaded.ByIndex(idx)
+	if got.BuiltIn || got.Name != "Lab 5-hop" || got.HopUS != 100 || got.Order != JamOrderPingPong || len(got.List) != 4 {
+		t.Fatalf("reloaded preset mismatch: %+v", got)
+	}
+
+	if err := reloaded.Update(idx, NRF24JamPreset{Mode: JamSweep, StartCh: 10, EndCh: 50, Step: 5, HopUS: 0, CalCh: 30}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if err := reloaded.Rename(idx, "Lab Sweep"); err != nil {
+		t.Fatalf("Rename: %v", err)
+	}
+	got = reloaded.ByIndex(idx)
+	if got.Name != "Lab Sweep" || got.Mode != JamSweep || got.StartCh != 10 || got.EndCh != 50 || got.Step != 5 {
+		t.Fatalf("updated/renamed preset mismatch: %+v", got)
+	}
+
+	delName, err := reloaded.Delete(idx)
+	if err != nil || delName != "Lab Sweep" {
+		t.Fatalf("Delete = (%q, %v)", delName, err)
+	}
+	if len(reloaded.All()) != len(NRF24JamPresets) {
+		t.Fatalf("All() after delete = %d, want %d", len(reloaded.All()), len(NRF24JamPresets))
 	}
 }

@@ -86,6 +86,7 @@ type WifiScanView struct {
 	Cursor       int
 	ActionCursor int
 	DetailScroll int
+	ScanKey      string
 
 	IfaceCursor  int
 	ConnectIface string
@@ -146,6 +147,14 @@ type WifiScanView struct {
 	WPSFoundPSK  string
 	WPSFoundSSID string
 	UseWPSCreds  bool
+}
+
+// scanKey returns the active rescan shortcut ("s" by default, "r" in WASD mode).
+func (v WifiScanView) scanKey() string {
+	if v.ScanKey != "" {
+		return v.ScanKey
+	}
+	return "s"
 }
 
 // ActiveLink reports the network associated on iface (if any).
@@ -885,15 +894,15 @@ func (v WifiScanView) renderList(w, h int, pal theme.Palette, focused bool) []st
 	case v.ScanErr != "" && len(v.Networks) == 0:
 		lines = append(lines, " "+danger.Render("Scan failed"))
 		lines = append(lines, " "+muted.Render(v.Marquee.Truncate(v.ScanErr, max(6, w-1))))
-		lines = append(lines, " "+muted.Render("s: retry"))
+		lines = append(lines, " "+muted.Render(v.scanKey()+": retry"))
 
 	case len(v.Networks) == 0:
 		if !v.HasScanned {
 			lines = append(lines, " "+muted.Render("No scan yet"))
-			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("s / Ent: scan "+ifaceName, max(6, w-1))))
+			lines = append(lines, " "+muted.Render(v.Marquee.Truncate(v.scanKey()+" / Ent: scan "+ifaceName, max(6, w-1))))
 		} else {
 			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("No networks on "+ifaceName, max(6, w-1))))
-			lines = append(lines, " "+muted.Render("s: rescan"))
+			lines = append(lines, " "+muted.Render(v.scanKey()+": rescan"))
 		}
 
 	default:

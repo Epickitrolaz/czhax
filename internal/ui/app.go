@@ -374,7 +374,7 @@ func NewAppModel(cfg config.Config, cfgPath, version string) AppModel {
 		IR:            NewIRView(cfgPath),
 		SDR:           NewSDRView(root, workdir.Captures(root), sdr.DefaultBookmarksPath()),
 		SubGHz:        NewSubGHzView(workdir.SubGHz(root)),
-		G24GHz:        NewG24View(workdir.Captures(root)),
+		G24GHz:        NewG24View(workdir.Captures(root), cfgPath),
 		Bluetooth:     NewBluetoothView(),
 		BluetoothScan: NewBluetoothScanView(),
 		BluetoothEmu:  NewBluetoothEmuView(),
@@ -901,6 +901,11 @@ func (m AppModel) usesSixelGraphics() bool {
 		m.SubGHz.SpecView == subSpecViewWaterfall &&
 		(m.SubGHz.SpecActive || len(m.SubGHz.SpecPts) > 0):
 		return true
+	case m.ActiveView == View24GHz &&
+		G24Tab(m.ActiveTabs[View24GHz]) == G24TabSpec &&
+		m.G24GHz.ScanView == subSpecViewWaterfall &&
+		(m.G24GHz.Scanning || len(m.G24GHz.ScanHits) > 0):
+		return true
 	case m.ActiveView == ViewSDR &&
 		SDRTab(m.ActiveTabs[ViewSDR]) == SDRTabSpec &&
 		m.SDR.SpecView == sdrSpecViewWaterfall &&
@@ -917,6 +922,9 @@ func (m AppModel) usesSixelGraphics() bool {
 func (m AppModel) isFullscreenWaterfall() bool {
 	if m.ActiveView == ViewSubGHz && SubGHzTab(m.ActiveTabs[ViewSubGHz]) == SubTabSpec {
 		return m.SubGHz.SpecFull && m.SubGHz.SpecView == subSpecViewWaterfall
+	}
+	if m.ActiveView == View24GHz && G24Tab(m.ActiveTabs[View24GHz]) == G24TabSpec {
+		return m.G24GHz.ScanFull && m.G24GHz.ScanView == subSpecViewWaterfall
 	}
 	if m.ActiveView == ViewSDR && SDRTab(m.ActiveTabs[ViewSDR]) == SDRTabSpec {
 		return m.SDR.SpecFull && m.SDR.SpecView == sdrSpecViewWaterfall
@@ -1869,6 +1877,9 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.Focus == FocusContent && m.ActiveView == ViewSubGHz && m.SubGHz.IsTextInput() {
 		return m.handleSubGHzTextKey(k, msg)
 	}
+	if m.Focus == FocusContent && m.ActiveView == View24GHz && m.G24GHz.IsTextInput() {
+		return m.handleG24TextKey(k, msg)
+	}
 
 	if m.Focus == FocusContent && m.ActiveView == ViewIR {
 		m.IR.Tab = IRTab(m.ActiveTabs[ViewIR])
@@ -1924,6 +1935,17 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		if m.BluetoothScan.RunActive {
 			return m, m.setStatus("Bluetooth action running")
+		}
+		if m.ActiveView == ViewWiFi && m.Focus == FocusContent && m.ActiveTabs[ViewWiFi] == WiFiTabScan {
+			if m.WifiScan.Mode == scanModeList {
+				if !m.WifiScan.Scanning {
+					iface := m.WifiScan.EffectiveScanIface()
+					m.WifiScan.StartScan()
+					return m, tea.Batch(m.setStatus("Scanning "+iface+"..."), collectWifiCmd(), scanWifiNetworksCmd(iface))
+				}
+				return m, nil
+			}
+			return m, collectWifiCmd()
 		}
 		if m.ActiveView == ViewBluetooth && m.Focus == FocusContent {
 			if m.ActiveTabs[ViewBluetooth] == BTTabEmu {
@@ -2013,6 +2035,9 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.ActiveView == ViewSubGHz && m.Focus == FocusContent {
 			return m.handleSubGHzKey(k)
 		}
+		if m.ActiveView == View24GHz && m.Focus == FocusContent {
+			return m.handleG24Key(k)
+		}
 		m.Snap = sysinfo.Collect()
 		m.System.RefreshBootState()
 		if len(m.Wifi.Interfaces) == 0 {
@@ -2021,13 +2046,7 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if len(m.Bluetooth.Adapters) == 0 {
 			m.Bluetooth.Scanning = true
 		}
-		cmds := []tea.Cmd{m.setStatus("Refreshed"), collectWifiCmd(), collectBluetoothCmd(), collectLocalIfacesCmd()}
-		if m.Focus == FocusContent && m.ActiveView == ViewWiFi && m.WifiScan.Mode == scanModeList && !m.WifiScan.Scanning {
-			iface := m.WifiScan.EffectiveScanIface()
-			m.WifiScan.StartScan()
-			cmds = append(cmds, scanWifiNetworksCmd(iface))
-		}
-		return m, tea.Batch(cmds...)
+		return m, tea.Batch(m.setStatus("Refreshed"), collectWifiCmd(), collectBluetoothCmd(), collectLocalIfacesCmd())
 	case "q":
 		if m.Cfg.ConfirmQuit {
 			m.ConfirmExit = true
@@ -2115,15 +2134,12 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return m, nil
 			} else if m.ActiveView == View24GHz {
 				m.G24GHz.ScanAuto = true
-				if G24Tab(m.ActiveTabs[View24GHz]) == G24TabScan {
-					if !m.G24GHz.Scanning && !m.G24GHz.Probing {
-						return m.startG24Scan()
-					}
-					return m, nil
-				}
 				if !m.G24GHz.AnyActive() && !m.G24GHz.Probing && !m.G24GHz.ProbeOK && m.G24GHz.ProbeErr == "" {
 					m.G24GHz.Probing = true
 					return m, probeG24Cmd(m.G24GHz.newBus())
+				}
+				if G24Tab(m.ActiveTabs[View24GHz]) == G24TabSpec && m.G24GHz.ProbeOK && !m.G24GHz.Scanning {
+					return m.startG24Scan()
 				}
 				return m, nil
 			} else if m.ActiveView == ViewStatus {
@@ -3587,6 +3603,9 @@ func (m *AppModel) cycleTab(delta int) {
 			m.SubGHz.SpecFull = false
 		}
 	}
+	if m.ActiveView == View24GHz && G24Tab(m.ActiveTabs[View24GHz]) != G24TabSpec {
+		m.G24GHz.ScanFull = false
+	}
 	m.stopSpectrumIfAway()
 }
 
@@ -3607,9 +3626,20 @@ func (m *AppModel) stopSpectrumIfAway() {
 		m.SDR.SpecFull = false
 	}
 	if m.G24GHz.Scanning &&
-		(m.ActiveView != View24GHz || G24Tab(m.ActiveTabs[View24GHz]) != G24TabScan) {
+		(m.ActiveView != View24GHz || G24Tab(m.ActiveTabs[View24GHz]) != G24TabSpec) {
 		m.G24GHz.StopScan()
 	}
+	if m.G24GHz.ScanFull &&
+		(m.ActiveView != View24GHz || G24Tab(m.ActiveTabs[View24GHz]) != G24TabSpec) {
+		m.G24GHz.ScanFull = false
+	}
+}
+
+func (m AppModel) rescanKey() string {
+	if m.Cfg.NavMode == config.NavWASD {
+		return "r"
+	}
+	return "s"
 }
 
 func (m AppModel) isUp(k string) bool {
@@ -3729,6 +3759,19 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 		fullLines := subView.RenderLines(w, h, pal, SubTabSpec, m.Focus == FocusContent)
 		return m.finishScreen(strings.Join(mq.SplitLinesPadded(fullLines, w, h), "\n"), w, h, pal, bezel, overflow)
 	}
+	if !m.ShowHelp && !m.OSD.Visible && m.ActiveView == View24GHz &&
+		G24Tab(m.ActiveTabs[View24GHz]) == G24TabSpec &&
+		m.G24GHz.ScanView == subSpecViewWaterfall &&
+		m.G24GHz.ScanFull && (m.G24GHz.Scanning || len(m.G24GHz.ScanHits) > 0) {
+		rf24 := m.G24GHz
+		rf24.ASCII = m.Cfg.Border == config.BorderAscii
+		rf24.Marquee = mq
+		rf24.Caps = renderCaps
+		rf24.SixelRow1 = 1
+		rf24.SixelCol1 = 1
+		fullLines := rf24.RenderLines(w, h, pal, G24TabSpec, m.Focus == FocusContent)
+		return m.finishScreen(strings.Join(mq.SplitLinesPadded(fullLines, w, h), "\n"), w, h, pal, bezel, overflow)
+	}
 	if !m.ShowHelp && !m.OSD.Visible && m.ActiveView == ViewSDR &&
 		SDRTab(m.ActiveTabs[ViewSDR]) == SDRTabSpec &&
 		m.SDR.SpecView == sdrSpecViewWaterfall &&
@@ -3781,6 +3824,7 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 		default:
 			scanView := m.WifiScan
 			scanView.ASCII = ascii
+			scanView.ScanKey = m.rescanKey()
 			scanView.Marquee = mq
 			mainLines = scanView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 		}
@@ -3812,6 +3856,7 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 		} else {
 			btScanView := m.BluetoothScan
 			btScanView.ASCII = ascii
+			btScanView.ScanKey = m.rescanKey()
 			btScanView.Marquee = mq
 			mainLines = btScanView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 		}
@@ -3850,6 +3895,9 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 		rf24 := m.G24GHz
 		rf24.ASCII = m.Cfg.Border == config.BorderAscii
 		rf24.Marquee = mq
+		rf24.Caps = renderCaps
+		rf24.SixelRow1 = bodyRow1
+		rf24.SixelCol1 = bodyCol1
 		mainLines = rf24.RenderLines(mainW, bodyH, pal, G24Tab(m.ActiveTabs[View24GHz]), m.Focus == FocusContent)
 	case m.ActiveView == ViewSystem:
 		if m.ActiveTabs[ViewSystem] == SystemTabConfig {
@@ -4044,7 +4092,7 @@ func (m AppModel) currentHints() []Hint {
 			return []Hint{
 				{Key: "↑↓", Desc: "sel"},
 				{Key: "←→", Desc: "if"},
-				{Key: "s", Desc: "scan"},
+				{Key: m.rescanKey(), Desc: "scan"},
 				{Key: "o", Desc: "color"},
 				{Key: "Ent", Desc: "act"},
 				{Key: "Esc", Desc: "tabs"},
@@ -4126,7 +4174,7 @@ func (m AppModel) currentHints() []Hint {
 			return []Hint{
 				{Key: "↑↓", Desc: "sel"},
 				{Key: "←→", Desc: "if"},
-				{Key: "s", Desc: "scan"},
+				{Key: m.rescanKey(), Desc: "scan"},
 				{Key: "m", Desc: "mode"},
 				{Key: "Ent", Desc: "act"},
 				{Key: "Esc", Desc: "tabs"},

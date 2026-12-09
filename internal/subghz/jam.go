@@ -30,8 +30,8 @@ func SubJamModeName(mode SubJamMode) string {
 	}
 }
 
-// SubJamHopOptions lists selectable hop / burst dwell intervals in ms.
-var SubJamHopOptions = []int{10, 25, 50, 100, 250, 500}
+// SubJamHopOptions lists selectable hop / burst dwell intervals in ms (0 = max speed).
+var SubJamHopOptions = []int{0, 10, 25, 50, 100, 250, 500}
 
 // SubJamRange defines a selectable Sub-GHz jam frequency span inside an SKU band.
 type SubJamRange struct {
@@ -126,8 +126,8 @@ func RunCC1101Jam(
 	if stepMHz <= 0 {
 		stepMHz = 0.25
 	}
-	if hopMS <= 0 {
-		hopMS = 25
+	if hopMS < 0 {
+		hopMS = 0
 	}
 	if powerIdx < 0 || powerIdx >= len(CC1101PowerPresets) {
 		powerIdx = 0
@@ -229,8 +229,11 @@ func RunCC1101Jam(
 				inTX = true
 			}
 
-			// Dwell continuously in infinite TX for the full hop interval (or chunk for CW/Noise).
+			// Dwell continuously in infinite TX for the full hop interval (or 1 pass at 0ms).
 			endAt := time.Now().Add(dwell)
+			if mode == SubJamCW && hopMS == 0 {
+				endAt = time.Now().Add(25 * time.Millisecond)
+			}
 			for {
 				select {
 				case <-ctx.Done():
@@ -264,6 +267,10 @@ func RunCC1101Jam(
 				if onProgress != nil && (cycles == 1 || cycles%10 == 0 || len(freqs) > 1) {
 					onProgress(cycles, fMHz)
 				}
+				if hopMS == 0 && mode == SubJamSweep {
+					spinWait(1500 * time.Microsecond)
+					break
+				}
 				if time.Now().After(endAt) {
 					break
 				}
@@ -278,10 +285,12 @@ func RunCC1101Jam(
 				_ = ccStrobe(bus, ccStrobeSIDLE)
 				ccWaitIdle(bus)
 				inTX = false
-				select {
-				case <-ctx.Done():
-					return nil
-				case <-time.After(dwell):
+				if hopMS > 0 {
+					select {
+					case <-ctx.Done():
+						return nil
+					case <-time.After(dwell):
+					}
 				}
 			}
 		}
