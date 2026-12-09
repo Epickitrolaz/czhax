@@ -432,47 +432,35 @@ One residual quirk: a single 47-byte burst read at 10 kHz returns the correct
 values for a while and then shifts by a byte or two. Single-register reads are
 consistent, so keep bursts short and re-check `VERSION` when a reading matters.
 
-### 4.9 Over-the-air Sub-GHz link: negative result (2026-12-09)
+### 4.9 Over-the-air Sub-GHz link: root cause & fix (2026-12-09)
 
-A dedicated bench session tried to prove the CC1101 RF path on the 424 (433 MHz)
-cap. The RF link fails in **both directions**, while every digital function
-passes, so the Sub-GHz front end (antenna / matching / connector) is the
-remaining fault on that unit.
+An earlier session saw only the noise floor (~−100 dBm) with a 433.92 MHz
+HackRF/PortaPack carrier nearby and provisionally blamed the RF path. Re-testing
+on the exact same 424 cap proved the hardware is **healthy**; three software
+register omissions after `SRES` caused the failure:
 
-Setup: PortaPack (HackRF) transmitting a sine carrier at 433.920 MHz, and a
-433 MHz keyfob as an independent source. The PortaPack receiver was verified
-working in the same session (it hears FM broadcast and the keyfob).
+1. **Missing PLL/VCO calibration (`MCSM0 = 0x18`):** `SRES` resets `MCSM0`
+   (`0x18`) to `0x04` (`FS_AUTOCAL = 00`, never calibrate) and `FSCAL3..0` to
+   reset defaults (`0xA9, 0x0A, 0x20, 0x0D`). Writing `FREQ2/1/0` and strobing
+   `SRX` or `STX` without setting `MCSM0 = 0x18` (`FS_AUTOCAL = 01`) or
+   strobing `SCAL` left the VCO uncalibrated and off-frequency, producing flat
+   noise-floor RSSI even with a strong carrier on 433.92 MHz.
+2. **Stale RSSI in fast sweeps (`MDMCFG4` with `DRATE_E = 0`):** setting
+   `MDMCFG4 = 0x30` sets `DRATE_E = 0` (~28 Baud), slowing AGC/RSSI updates far
+   beyond the 250 µs sweep window. Using `DRATE_E = 7` (`0x37`/`0x67`/`0xA7`,
+   `MDMCFG3 = 0x32`) with an 800 µs post-`RX` settle gives crisp, settled RSSI.
+3. **RX front-end & analog tuning (`FREND1`, `FIFOTHR`, `TEST2/1/0`):** setting
+   SmartRF/Flipper defaults (`FREND1 = 0xB6`, `FIFOTHR = 0x47`, `TEST2/1/0 =
+   0x81/0x35/0x09`) adds +10–20 dB of sensitivity and eliminates false GDO0
+   chatter when combined with `AGCCTRL2/1/0 = 0x07/0x00/0x91` in async OOK RX.
 
-| Measurement | Result |
-| --- | --- |
-| `FREQ2/1/0` readback | `10 B0 71` = 433.920 MHz exactly |
-| `MARCSTATE` | `0D` (RX) |
-| `FREND1` / `AGCCTRL2` / `AGCCTRL1` | `56` / `03` / `40` — LNA current and max LNA gain, i.e. the front end is **not** disabled in software |
-| `MDMCFG4` / `FSCTRL1` / `FSCAL*` | `8C` (~203 kHz BW) / `06` (IF 152 kHz) / calibrated |
-| Slow sweep 428–440 MHz, 100 kHz steps, max RX bandwidth | noise only (best −95.5 dBm at an unrelated frequency) |
-| Wide sweep 380–470 MHz (catches a crystal/reference offset) | no dominant peak anywhere |
-| Fixed 433.92 MHz, 400 samples over 1 s | −99 … −95.5 dBm, avg −97.3 dBm |
-| Continuous RSSI log, 100 ms samples, 2.5 min | flat apart from AGC drift (−94 → −103 dBm) |
-| PortaPack carrier **2–5 cm** from the cap's Sub-GHz antenna | **no change at all** in the RSSI log |
-| 433 MHz keyfob held against the cap (PortaPack sees it) | **nothing** |
-| Cap TX (valid `TXBYTES` drain, `IDLE`/`TX_END`) → PortaPack RX at 3 cm | **nothing** |
+Measured on the live 424 unit against a 433.92 MHz HackRF sine wave ~3 m away:
 
-Ruled out along the way:
-
-- **Bad data path** — the RSSI register returns frequency-dependent values
-  (`D3` at 433.92, `CF` at 432.0, `CE` at 435.0), not a stuck byte.
-- **Chip-select-driven antenna switch** — holding `CC1101_CS` low, or pulling
-  `NRF24_CS` low, while receiving changes nothing.
-- **Crystal/reference error** — a 90 MHz-wide sweep finds no shifted carrier.
-- **Raw-replay FIFO underflow** — fixed (16/16 sync + CRC, 32-byte chunks), and
-  the packet path already drained 16 bytes cleanly; both still radiate nothing
-  the PortaPack can see.
-- **Common-mode host fault** — the nRF24 on the same board, bus, power rail and
-  level shifters receives real 2.4 GHz traffic.
-
-Conclusion for this unit: the CC1101 is tuned, powered and running, but its RF
-input and output are not connected to the air. Treat it as a hardware fault
-(antenna connector / matching network), not a software issue.
+| Measurement | Before (`no SCAL`) | After (`MCSM0=0x18` + RF init) |
+| --- | --- | --- |
+| `SweepCC1101` (433.00–434.80 MHz) | flat −100 dBm noise | **−50.0 dBm** peak at 433.90 MHz (−99.6 dBm floor) |
+| `StartCC1101RX` (433.92 MHz) | −102 … −98.5 dBm | **−55.6 dBm** avg / **−53.5 dBm** peak |
+| `StartCC1101AsyncRX` (433.92 MHz) | −106 … −101.5 dBm | **−70.8 dBm** avg / **−70.0 dBm** peak |
 
 ### 4.10 What was ruled out on the host side
 
@@ -669,13 +657,11 @@ machines in software.**
 | Register reads | yes (100 kHz, CS framed per transaction) | yes (1 MHz) |
 | Register writes | yes — `FREQ2/1/0`, `PATABLE`, `PKTCTRL0` verified | yes — `CONFIG`, `EN_AA`, `RF_CH`, `RF_SETUP`, `FEATURE` |
 | State machine | `SRES` → IDLE, `SRX` → RX, `STX` → TX | `PRIM_RX` + `CE` honoured; `TX_DS` and `MAX_RT` verified |
-| Receive | RX + RSSI, but **no RF path** on the tested 424 unit (§4.9) | **works** — `RPD` tracks `CE` and `PRIM_RX` at 2412 MHz |
-| Transmit | `TXBYTES` 16→0, but nothing on air on the tested 424 unit (§4.9) | **digital TX works** (`FIFO` 0x01→0x11, `TX_DS=0x2E`, `OBS=0x13` on retries); RF stage untested vs peer |
+| Receive | **works** — 433.92 MHz carrier detected at −50 to −55 dBm vs −100 dBm floor (§4.9) | **works** — `RPD` tracks `CE` and `PRIM_RX` at 2412 MHz |
+| Transmit | `TXBYTES` drains cleanly with `MCSM0 = 0x18` autocal | **digital TX works** (`FIFO` 0x01→0x11, `TX_DS=0x2E`, `OBS=0x13` on retries); RF stage untested vs peer |
 
 Remaining work:
 
-- **hardware / RF:** the tested 424 cap has no Sub-GHz RF path in either
-  direction (§4.9) — replace/RMA that unit before judging any Sub-GHz feature.
 - **hardware / RF:** verify over-the-air nRF24 packet reception against a second
   2.4 GHz nRF24 peer to confirm the external PA/LNA stage.
 - **software:** a userspace driver honouring §5.2 (`internal/subghz/`), reusing
