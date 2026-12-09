@@ -72,6 +72,7 @@ type WifiEvilView struct {
 	Mode     WifiEvilMode
 	Input    string
 	InputErr string
+	ASCII    bool
 
 	Active  bool
 	Seq     int
@@ -523,10 +524,7 @@ func (v *WifiEvilView) Finish(seq int, err error) {
 
 // RenderLines draws the evil tab strictly inside w x h.
 func (v WifiEvilView) RenderLines(w, h int, pal theme.Palette, focused bool) []string {
-	hdr := styleAccent(pal)
 	mut := styleMuted(pal)
-	sec := styleSecondary(pal)
-	sel := styleSelected(pal)
 	txt := styleText(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
@@ -536,10 +534,19 @@ func (v WifiEvilView) RenderLines(w, h int, pal theme.Palette, focused bool) []s
 		return v.renderDNS(w, h, pal, focused)
 	}
 
+	if v.Mode == evilModeEditSSID {
+		return RenderPrompt(PromptOpts{
+			Title:    "Evil twin · SSID",
+			Subtitle: "Enter SSID to clone:",
+			Value:    v.Input,
+			Focused:  focused,
+		}, w, h, pal, v.Marquee)
+	}
+
 	if v.Mode == evilModeRunning {
 		title := fmt.Sprintf("Evil twin %q · %s", v.SSID, v.EffectiveAP())
 		lines := []string{
-			hdr.Render(v.Marquee.FitLine(title, w)),
+			PaneHeaderMarquee(title, RenderBadge(BadgeRun, pal), w, pal, v.Marquee),
 			warn.Render(v.Marquee.FitLine(fmt.Sprintf("ch %d · %s · %s", v.Channel, evilFlags(v), formatClock(int(v.Elapsed.Seconds()))), w)),
 		}
 		body := max(1, h-len(lines))
@@ -553,7 +560,11 @@ func (v WifiEvilView) RenderLines(w, h int, pal theme.Palette, focused bool) []s
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 
-	lines := []string{hdr.Render(v.Marquee.FitLine("Evil twin · "+v.EffectiveAP(), w))}
+	badge := RenderBadge(BadgeIdle, pal)
+	if v.Err != "" {
+		badge = RenderBadge(BadgeErr, pal)
+	}
+	lines := []string{PaneHeaderMarquee("Evil twin · "+v.EffectiveAP(), badge, w, pal, v.Marquee)}
 	fields := v.fields()
 	cur := clampIndex(v.Cursor, len(fields))
 	visH := max(1, h-1)
@@ -561,8 +572,7 @@ func (v WifiEvilView) RenderLines(w, h int, pal theme.Palette, focused bool) []s
 		visH--
 	}
 	start, end := ScrollWindow(len(fields), cur, visH)
-	labelW := min(9, max(6, w/4))
-	valW := max(8, w-labelW-4)
+	const labelW = 8
 
 	toggle := func(on bool, yes, no string) (string, lipgloss.Style) {
 		if on {
@@ -635,20 +645,9 @@ func (v WifiEvilView) RenderLines(w, h int, pal theme.Palette, focused bool) []s
 			lbl, val = "Action", "Start twin"
 			style = ok
 		}
-		prefix := "  "
-		if i == cur {
-			prefix = "> "
-		}
-		row := fmt.Sprintf("%s%-*s %s", prefix, labelW, Truncate(lbl, labelW), Truncate(val, valW))
-		if i == cur && focused {
-			lines = append(lines, sel.Render(v.Marquee.FitLine(row, w)))
-		} else {
-			lines = append(lines, sec.Render(fmt.Sprintf("%s%-*s ", prefix, labelW, Truncate(lbl, labelW)))+style.Render(Truncate(val, max(1, w-labelW-3))))
-		}
+		lines = append(lines, FormRow(lbl, val, labelW, i == cur, focused, v.ASCII, style, w, pal))
 	}
-	if v.Mode == evilModeEditSSID {
-		lines = append(lines, renderEmuInputBox(v.Input, w, pal, focused))
-	} else if v.Err != "" && len(lines) < h {
+	if v.Err != "" && len(lines) < h {
 		lines = append(lines, bad.Render(v.Marquee.FitLine("Err: "+v.Err, w)))
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
@@ -677,48 +676,44 @@ func evilFlags(v WifiEvilView) string {
 // renderDNS draws the DNS redirect editor: one line per rule plus an input box
 // while a new rule is being typed.
 func (v WifiEvilView) renderDNS(w, h int, pal theme.Palette, focused bool) []string {
-	hdr := styleAccent(pal)
 	mut := styleMuted(pal)
-	sec := styleSecondary(pal)
-	sel := styleSelected(pal)
-	txt := styleText(pal)
-	ok := styleSuccessBold(pal)
 	bad := styleDangerBold(pal)
 
+	if v.Mode == evilModeDNSEdit {
+		return RenderPrompt(PromptOpts{
+			Title:    DrillTitle("Add DNS Rule", v.ASCII),
+			Subtitle: "Format: host=ip (*=all)",
+			Value:    v.Input,
+			Err:      v.InputErr,
+			Focused:  focused,
+		}, w, h, pal, v.Marquee)
+	}
+
 	wild := wifi.EvilGateway
-	lines := []string{hdr.Render(v.Marquee.FitLine(fmt.Sprintf("DNS redirects (%d)", len(v.DNSRules)), w))}
-	lines = append(lines, mut.Render(v.Marquee.FitLine("catch-all → "+wild+" (portal)", w)))
+	lines := []string{
+		PaneHeaderMarquee(DrillTitle(fmt.Sprintf("DNS Redirects (%d)", len(v.DNSRules)), v.ASCII), RenderInfoBadge(wild, pal), w, pal, v.Marquee),
+		mut.Render(v.Marquee.FitLine(" catch-all → "+wild+" (portal)", w)),
+	}
 
 	idxs := v.FilteredDNSRules()
-	body := max(1, h-len(lines)-1)
+	body := max(1, h-len(lines))
+	if v.Err != "" && body > 1 {
+		body--
+	}
 	if len(idxs) == 0 {
-		lines = append(lines, mut.Render(v.Marquee.FitLine("(no rules) a:add", w)))
+		lines = append(lines, mut.Render(v.Marquee.FitLine(" (no rules)  a: add rule", w)))
 	} else {
 		cur := clampIndex(v.Cursor, len(idxs))
 		start, end := ScrollWindow(len(idxs), cur, body)
 		for i := start; i < end; i++ {
 			rule := v.DNSRules[idxs[i]]
-			row := " " + wifi.FormatDNSRule(rule)
-			if i == cur && focused {
-				lines = append(lines, sel.Width(w).Render(Truncate(row, w)))
-			} else {
-				lines = append(lines, sec.Render(v.Marquee.FitLine(row, w)))
-			}
+			row := SelectionMarker(i == cur, v.ASCII) + wifi.FormatDNSRule(rule)
+			lines = append(lines, SelectableRow(row, i == cur, focused, w, pal))
 		}
 	}
 
-	if v.Mode == evilModeDNSEdit {
-		lines = append(lines, renderEmuInputBox(v.Input, w, pal, focused))
-		if v.InputErr != "" {
-			lines = append(lines, bad.Render(v.Marquee.FitLine(v.InputErr, w)))
-		}
-		lines = append(lines, mut.Render(v.Marquee.FitLine("host=ip · ⏎ save · Esc cancel", w)))
-	} else if v.Err != "" {
+	if v.Err != "" && len(lines) < h {
 		lines = append(lines, bad.Render(v.Marquee.FitLine(v.Err, w)))
-	} else {
-		lines = append(lines, mut.Render(v.Marquee.FitLine("a:add x:del Esc:back", w)))
 	}
-	_ = ok
-	_ = txt
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }

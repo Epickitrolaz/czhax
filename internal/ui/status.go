@@ -26,7 +26,6 @@ func (v *StatusView) Move(delta int, totalRows, visibleH int) {
 }
 
 func (v StatusView) BuildRows(w int, pal theme.Palette, cfg config.Config, snap sysinfo.Snapshot) []string {
-	sec := styleSecondaryBold(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
 	danger := styleDangerBold(pal)
@@ -34,14 +33,12 @@ func (v StatusView) BuildRows(w int, pal theme.Palette, cfg config.Config, snap 
 	txt := styleText(pal)
 	ascii := cfg.Border == config.BorderAscii
 
-	hw := "Linux " + snap.Arch
-	if snap.IsCardZero {
-		hw = "CardZero CM0"
-	}
+	const labelW = 6
+	valW := max(6, w-labelW-2)
 
 	ipView := danger.Render("offline")
 	if snap.NetUp && snap.PrimaryIP != "" {
-		ipView = ok.Render(v.Marquee.Truncate(snap.PrimaryIP, max(6, w-7)))
+		ipView = ok.Render(v.Marquee.Truncate(snap.PrimaryIP, valW))
 	}
 
 	var memRatio, diskRatio float64
@@ -98,32 +95,40 @@ func (v StatusView) BuildRows(w int, pal theme.Palette, cfg config.Config, snap 
 	}
 
 	return []string{
-		" " + sec.Render("Host  ") + txt.Render(v.Marquee.Truncate(snap.Hostname, max(6, w-14))) + " " + muted.Render(hw),
-		" " + sec.Render("IP    ") + ipView,
-		fmt.Sprintf(" %s %s %s", sec.Render("RAM  "), memBar, txt.Render(fmt.Sprintf("%d/%dM", snap.MemUsedMB, snap.MemTotalMB))),
-		fmt.Sprintf(" %s %s %s", sec.Render("Disk "), diskBar, txt.Render(fmt.Sprintf("%.1f/%.1fG", snap.DiskFreeGB, snap.DiskTotGB))),
-		" " + sec.Render("Bat   ") + batView,
-		" " + sec.Render("Left  ") + batLeftView,
-		" " + sec.Render("Temp  ") + tempView + "  " + sec.Render("Ld ") + txt.Render(snap.Load1),
-		" " + sec.Render("Up    ") + txt.Render(sysinfo.FormatDuration(snap.Uptime)),
+		PaneRowStyled("Host", txt.Render(v.Marquee.Truncate(snap.Hostname, valW)), labelW, w, pal),
+		PaneRowStyled("IP", ipView, labelW, w, pal),
+		PaneRowStyled("RAM", memBar+" "+txt.Render(fmt.Sprintf("%d/%dM", snap.MemUsedMB, snap.MemTotalMB)), labelW, w, pal),
+		PaneRowStyled("Disk", diskBar+" "+txt.Render(fmt.Sprintf("%.1f/%.1fG", snap.DiskFreeGB, snap.DiskTotGB)), labelW, w, pal),
+		PaneRowStyled("Bat", batView, labelW, w, pal),
+		PaneRowStyled("Left", batLeftView, labelW, w, pal),
+		PaneRowStyled("Temp", tempView+"  "+styleSecondary(pal).Render("Load ")+txt.Render(snap.Load1), labelW, w, pal),
+		PaneRowStyled("Up", txt.Render(sysinfo.FormatDuration(snap.Uptime)), labelW, w, pal),
 	}
 }
 
 func (v StatusView) RenderLines(w, h int, pal theme.Palette, cfg config.Config, snap sysinfo.Snapshot, focused bool) []string {
-	rows := v.BuildRows(w, pal, cfg, snap)
-	maxS := max(0, len(rows)-h)
-	sc := min(v.Scroll, maxS)
-	end := min(len(rows), sc+h)
-	visible := rows[sc:end]
-	if focused && len(visible) > 0 && maxS > 0 {
-		// Show compact scroll position on last visible line when scrollable
-		muted := styleMuted(pal)
-		indicator := muted.Render(fmt.Sprintf(" %d-%d/%d", sc+1, end, len(rows)))
-		if lipgloss.Width(visible[len(visible)-1])+lipgloss.Width(indicator) <= w {
-			visible[len(visible)-1] += indicator
-		}
+	hw := "Linux " + snap.Arch
+	if snap.IsCardZero {
+		hw = "CardZero CM0"
 	}
-	return v.Marquee.SplitLinesPadded(visible, w, h)
+	header := PaneHeader("Device", RenderInfoBadge(hw, pal), w, pal)
+	if h <= 1 {
+		return v.Marquee.SplitLinesPadded([]string{header}, w, h)
+	}
+
+	rows := v.BuildRows(w, pal, cfg, snap)
+	bodyH := h - 1
+	maxS := max(0, len(rows)-bodyH)
+	sc := min(v.Scroll, maxS)
+	end := min(len(rows), sc+bodyH)
+	if focused && maxS > 0 {
+		badge := fmt.Sprintf("%s %d-%d/%d", hw, sc+1, end, len(rows))
+		header = PaneHeader("Device", RenderInfoBadge(badge, pal), w, pal)
+	}
+	lines := make([]string, 0, h)
+	lines = append(lines, header)
+	lines = append(lines, rows[sc:end]...)
+	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
 func barColor(pal theme.Palette, ratio float64) lipgloss.Color {

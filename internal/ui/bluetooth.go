@@ -13,6 +13,7 @@ type BluetoothView struct {
 	Selected int
 	Scroll   int
 	Scanning bool
+	ASCII    bool
 	Adapters []bluetooth.Adapter
 	Marquee  Marquee
 }
@@ -64,16 +65,15 @@ func (v *BluetoothView) MoveScroll(delta int, w, h int, pal theme.Palette) {
 }
 
 func (v BluetoothView) BuildRows(w int, pal theme.Palette, ad bluetooth.Adapter) []string {
-	sec := styleSecondaryBold(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
 	danger := styleDangerBold(pal)
 	muted := styleMuted(pal)
 	txt := styleText(pal)
 
-	valW := max(6, w-8)
+	const labelW = 6
+	valW := max(6, w-labelW-2)
 
-	// State line
 	stateView := muted.Render("unknown")
 	switch {
 	case ad.RFKill == "hard-blocked" || ad.RFKill == "soft-blocked":
@@ -84,7 +84,6 @@ func (v BluetoothView) BuildRows(w int, pal theme.Palette, ad bluetooth.Adapter)
 		stateView = danger.Render("DOWN") + " " + muted.Render("(off)")
 	}
 
-	// Vendor / Product line
 	vendorStr := joinNonEmpty(" ", ad.Manufacturer, ad.Product)
 	if ad.Manufacturer != "" && ad.Product != "" && strings.Contains(strings.ToLower(ad.Product), strings.ToLower(ad.Manufacturer)) {
 		vendorStr = ad.Product
@@ -94,7 +93,6 @@ func (v BluetoothView) BuildRows(w int, pal theme.Palette, ad bluetooth.Adapter)
 		vendorView = txt.Render(v.Marquee.Truncate(vendorStr, valW))
 	}
 
-	// Driver / Bus line
 	driverView := muted.Render("n/a")
 	if ad.Driver != "" && ad.Bus != "" {
 		driverView = txt.Render(v.Marquee.Truncate(ad.Driver+" ("+ad.Bus+")", valW))
@@ -104,21 +102,20 @@ func (v BluetoothView) BuildRows(w int, pal theme.Palette, ad bluetooth.Adapter)
 		driverView = txt.Render(v.Marquee.Truncate(ad.Bus, valW))
 	}
 
-	// BD_ADDR line
 	addrView := muted.Render("n/a")
 	if ad.Address != "" {
 		addrView = txt.Render(v.Marquee.Truncate(ad.Address, valW))
 	}
 
 	var rows []string
-	rows = append(rows, " "+sec.Render("State  ")+stateView)
+	rows = append(rows, PaneRowStyled("State", stateView, labelW, w, pal))
 	if ad.Alias != "" {
-		rows = append(rows, " "+sec.Render("Alias  ")+txt.Render(v.Marquee.Truncate(ad.Alias, valW)))
+		rows = append(rows, PaneRowStyled("Alias", txt.Render(v.Marquee.Truncate(ad.Alias, valW)), labelW, w, pal))
 	}
 	rows = append(rows,
-		" "+sec.Render("Vendor ")+vendorView,
-		" "+sec.Render("Driver ")+driverView,
-		" "+sec.Render("Addr   ")+addrView,
+		PaneRowStyled("Vendor", vendorView, labelW, w, pal),
+		PaneRowStyled("Driver", driverView, labelW, w, pal),
+		PaneRowStyled("Addr", addrView, labelW, w, pal),
 	)
 
 	if ad.Mode != "" || ad.HCIVersion != "" {
@@ -127,7 +124,7 @@ func (v BluetoothView) BuildRows(w int, pal theme.Palette, ad bluetooth.Adapter)
 			hciPart = "HCI " + ad.HCIVersion
 		}
 		modeStr := joinNonEmpty(" · ", ad.Mode, hciPart)
-		rows = append(rows, " "+sec.Render("Mode   ")+txt.Render(v.Marquee.Truncate(modeStr, valW)))
+		rows = append(rows, PaneRowStyled("Mode", txt.Render(v.Marquee.Truncate(modeStr, valW)), labelW, w, pal))
 	}
 
 	if ad.FlagsKnown {
@@ -146,7 +143,7 @@ func (v BluetoothView) BuildRows(w int, pal theme.Palette, ad bluetooth.Adapter)
 			}
 			flagView = flagStyle.Render(v.Marquee.Truncate(strings.Join(flags, " · "), valW))
 		}
-		rows = append(rows, " "+sec.Render("Flags  ")+flagView)
+		rows = append(rows, PaneRowStyled("Flags", flagView, labelW, w, pal))
 	}
 
 	if ad.RFKill != "" {
@@ -154,20 +151,20 @@ func (v BluetoothView) BuildRows(w int, pal theme.Palette, ad bluetooth.Adapter)
 		if ad.RFKill != "unblocked" {
 			rfStyle = danger
 		}
-		rows = append(rows, " "+sec.Render("RFKill ")+rfStyle.Render(v.Marquee.Truncate(ad.RFKill, valW)))
+		rows = append(rows, PaneRowStyled("RFKill", rfStyle.Render(v.Marquee.Truncate(ad.RFKill, valW)), labelW, w, pal))
 	}
 
 	if ad.Type != "" {
-		rows = append(rows, " "+sec.Render("Type   ")+muted.Render(v.Marquee.Truncate(ad.Type, valW)))
+		rows = append(rows, PaneRowStyled("Type", muted.Render(v.Marquee.Truncate(ad.Type, valW)), labelW, w, pal))
 	}
 
 	if ad.VendorID != "" || ad.ProductID != "" {
 		hwID := strings.Trim(ad.VendorID+":"+ad.ProductID, ":")
-		rows = append(rows, " "+sec.Render("HW ID  ")+muted.Render(v.Marquee.Truncate(hwID, valW)))
+		rows = append(rows, PaneRowStyled("HW ID", muted.Render(v.Marquee.Truncate(hwID, valW)), labelW, w, pal))
 	}
 
 	if ad.ScanMode != "" {
-		rows = append(rows, " "+sec.Render("Scan   ")+muted.Render(v.Marquee.Truncate(ad.ScanMode, valW)))
+		rows = append(rows, PaneRowStyled("Scan", muted.Render(v.Marquee.Truncate(ad.ScanMode, valW)), labelW, w, pal))
 	}
 
 	return rows
@@ -177,14 +174,18 @@ func (v BluetoothView) RenderLines(w, h int, pal theme.Palette, focused bool) []
 	muted := styleMuted(pal)
 
 	if len(v.Adapters) == 0 {
-		var out []string
+		badge := RenderBadge(BadgeIdle, pal)
+		msg := "No Bluetooth adapters found"
 		if v.Scanning {
-			out = []string{" " + muted.Render("Scanning Bluetooth adapters...")}
-		} else {
-			out = []string{
-				" " + muted.Render("No Bluetooth adapters found"),
-				" " + muted.Render("Press r to rescan"),
-			}
+			badge = RenderBadge(BadgeRun, pal)
+			msg = "Scanning Bluetooth adapters…"
+		}
+		out := []string{
+			PaneHeader("BT Adapters", badge, w, pal),
+			" " + muted.Render(msg),
+		}
+		if !v.Scanning {
+			out = append(out, " "+muted.Render("r: rescan"))
 		}
 		return SplitLinesPadded(out, w, h)
 	}
@@ -195,7 +196,7 @@ func (v BluetoothView) RenderLines(w, h int, pal theme.Palette, focused bool) []
 		names[i] = ad.Name
 	}
 
-	header := renderSelectorBar(names, selIdx, w, pal, focused)
+	header := renderSelectorBar(names, selIdx, w, pal, focused, v.ASCII)
 	if h <= 1 {
 		return SplitLinesPadded([]string{header}, w, h)
 	}

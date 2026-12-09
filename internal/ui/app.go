@@ -318,6 +318,7 @@ type AppModel struct {
 
 	Status        StatusView
 	System        SystemView
+	SystemConfig  SystemConfigView
 	Wifi          WifiView
 	WifiScan      WifiScanView
 	WifiSpam      WifiSpamView
@@ -886,7 +887,69 @@ func (m *AppModel) setStatus(msg string) tea.Cmd {
 	})
 }
 
+func (m AppModel) usesSixelGraphics() bool {
+	if !m.TermCaps.Sixel || m.ShowHelp || m.OSD.Visible {
+		return false
+	}
+	_, _, bezel := ResolveViewport(m.TermW, m.TermH, m.Cfg.Viewport)
+	if bezel {
+		return false
+	}
+	switch {
+	case m.ActiveView == ViewSubGHz &&
+		SubGHzTab(m.ActiveTabs[ViewSubGHz]) == SubTabSpec &&
+		m.SubGHz.SpecView == subSpecViewWaterfall &&
+		(m.SubGHz.SpecActive || len(m.SubGHz.SpecPts) > 0):
+		return true
+	case m.ActiveView == ViewSDR &&
+		SDRTab(m.ActiveTabs[ViewSDR]) == SDRTabSpec &&
+		m.SDR.SpecView == sdrSpecViewWaterfall &&
+		(m.SDR.SpecActive || m.SDR.SpecHasFrame):
+		return true
+	case m.ActiveView == ViewFiles &&
+		m.Files.Mode == filesModeImage &&
+		m.Files.Image != nil:
+		return true
+	}
+	return false
+}
+
+func (m AppModel) isFullscreenWaterfall() bool {
+	if m.ActiveView == ViewSubGHz && SubGHzTab(m.ActiveTabs[ViewSubGHz]) == SubTabSpec {
+		return m.SubGHz.SpecFull && m.SubGHz.SpecView == subSpecViewWaterfall
+	}
+	if m.ActiveView == ViewSDR && SDRTab(m.ActiveTabs[ViewSDR]) == SDRTabSpec {
+		return m.SDR.SpecFull && m.SDR.SpecView == sdrSpecViewWaterfall
+	}
+	return false
+}
+
 func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	wasSixel := m.usesSixelGraphics()
+	wasFull := m.isFullscreenWaterfall()
+	oldView := m.ActiveView
+	oldTab := m.ActiveTabs[oldView]
+
+	next, cmd := m.updateInner(msg)
+	nm, ok := next.(AppModel)
+	if !ok {
+		return next, cmd
+	}
+	if wasSixel {
+		isSixel := nm.usesSixelGraphics()
+		isFull := nm.isFullscreenWaterfall()
+		if !isSixel || wasFull != isFull || nm.ActiveView != oldView || nm.ActiveTabs[nm.ActiveView] != oldTab {
+			if cmd == nil {
+				cmd = tea.ClearScreen
+			} else {
+				cmd = tea.Batch(tea.ClearScreen, cmd)
+			}
+		}
+	}
+	return nm, cmd
+}
+
+func (m AppModel) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.TermW = msg.Width
@@ -1742,9 +1805,17 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.BluetoothScan.StopCWRecord()
 		return m, m.setStatus("Stopping mic recording...")
 	}
-	if m.BluetoothEmu.Active && k == "ctrl+c" {
+	if m.BluetoothEmu.Active && (k == "ctrl+c" || (k == "q" && !m.BluetoothEmu.CapturesDirectKeys())) {
 		m.BluetoothEmu.StopEmulation()
 		return m, m.setStatus("Stopping Bluetooth emulator...")
+	}
+	if m.WifiSpam.Active && (k == "ctrl+c" || k == "q") {
+		m.WifiSpam.Stop()
+		return m, m.setStatus("Stopping beacon spam...")
+	}
+	if m.WifiEvil.Active && (k == "ctrl+c" || k == "q") {
+		m.WifiEvil.Stop()
+		return m, m.setStatus("Stopping evil twin...")
 	}
 	if m.SDR.AnyActive() && (k == "ctrl+c" || k == "q") {
 		m.SDR.StopAll()
@@ -1757,6 +1828,9 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.G24GHz.AnyActive() && (k == "ctrl+c" || k == "q") {
 		m.G24GHz.StopAll()
 		return m, m.setStatus("Stopping 2.4G...")
+	}
+	if m.Focus == FocusContent && m.ActiveView == ViewSystem && m.ActiveTabs[ViewSystem] == SystemTabConfig && m.SystemConfig.IsTextInput() {
+		return m.handleSystemConfigTextKey(k, msg)
 	}
 	if m.Focus == FocusContent && m.ActiveView == ViewSDR {
 		m.SDR.Tab = SDRTab(m.ActiveTabs[ViewSDR])
@@ -1791,6 +1865,9 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
+	}
+	if m.Focus == FocusContent && m.ActiveView == ViewSubGHz && m.SubGHz.IsTextInput() {
+		return m.handleSubGHzTextKey(k, msg)
 	}
 
 	if m.Focus == FocusContent && m.ActiveView == ViewIR {
@@ -1932,6 +2009,9 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			m.SDR.Probing = true
 			return m, tea.Batch(m.setStatus("Probing RTL-SDR..."), probeSDRCmd(false))
+		}
+		if m.ActiveView == ViewSubGHz && m.Focus == FocusContent {
+			return m.handleSubGHzKey(k)
 		}
 		m.Snap = sysinfo.Collect()
 		m.System.RefreshBootState()
@@ -2344,7 +2424,7 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 	if m.ActiveView == ViewSDR {
 		m.SDR.Tab = SDRTab(m.ActiveTabs[ViewSDR])
 	}
-	if m.ActiveView == ViewSystem && m.System.Confirm != "" {
+	if m.ActiveView == ViewSystem && m.ActiveTabs[ViewSystem] == SystemTabTools && m.System.Confirm != "" {
 		action := m.System.Confirm
 		switch k {
 		case "y", "Y", "enter":
@@ -2364,6 +2444,33 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 			return m, nil
 		default:
 			m.System.Confirm = ""
+			return m, nil
+		}
+	}
+	if m.ActiveView == ViewSystem && m.ActiveTabs[ViewSystem] == SystemTabConfig && m.SystemConfig.ConfirmReset {
+		switch k {
+		case "y", "Y", "enter":
+			m.SystemConfig.ConfirmReset = false
+			m.Cfg = config.Default()
+			m.WorkDir = workdir.Resolve(m.Cfg.WorkDir)
+			_ = workdir.Ensure(m.WorkDir)
+			m.Files.Root = m.WorkDir
+			m.Files.Rel = ""
+			m.Files.Reload()
+			m.BluetoothScan.WorkDir = m.WorkDir
+			m.BluetoothEmu.WorkDir = m.WorkDir
+			m.WifiEvil.BaseDir = m.WorkDir
+			m.WifiEvil.CaptureDir = workdir.Captures(m.WorkDir)
+			m.WifiScan.ColorMode = m.Cfg.WiFiColor
+			m.SubGHz.StopSpec()
+			m.SubGHz.SetFrontend(subghz.SubGHzFrontendBySKU(m.Cfg.SubGHzBand))
+			m.SubGHz.Dir = workdir.SubGHz(m.WorkDir)
+			m.G24GHz.LogDir = workdir.Captures(m.WorkDir)
+			m.SystemConfig.SavedFlash = true
+			_ = config.Save(m.ConfigPath, m.Cfg)
+			return m, tea.Batch(m.setStatus("Config reset to defaults"), m.scheduleTick())
+		default:
+			m.SystemConfig.ConfirmReset = false
 			return m, nil
 		}
 	}
@@ -2424,6 +2531,9 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.ActiveView == View24GHz && m.G24GHz.HandleEsc() {
+			return m, nil
+		}
+		if m.ActiveView == ViewSystem && m.ActiveTabs[ViewSystem] == SystemTabConfig && m.SystemConfig.HandleEsc() {
 			return m, nil
 		}
 		m.Focus = FocusTabs
@@ -3325,16 +3435,40 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 
 		default:
 			totalRows := len(m.Status.BuildRows(mainW, pal, m.Cfg, m.Snap))
+			listH := max(1, bodyH-1)
 			switch {
 			case m.isUp(k):
-				m.Status.Move(-1, totalRows, bodyH)
+				m.Status.Move(-1, totalRows, listH)
 			case m.isDown(k):
-				m.Status.Move(1, totalRows, bodyH)
+				m.Status.Move(1, totalRows, listH)
 			}
 			return m, nil
 		}
 
 	case ViewSystem:
+		if m.ActiveTabs[ViewSystem] == SystemTabConfig {
+			switch {
+			case m.isUp(k):
+				m.SystemConfig.Move(-1)
+			case m.isDown(k):
+				m.SystemConfig.Move(1)
+			case m.isLeft(k):
+				return m, m.adjustSystemConfig(-1)
+			case m.isRight(k):
+				return m, m.adjustSystemConfig(1)
+			case k == "enter" || k == " ":
+				f := sysCfgField(clampIndex(m.SystemConfig.Cursor, int(cfgFieldCount)))
+				switch f {
+				case cfgFieldWorkDir:
+					m.SystemConfig.BeginWorkDirEdit(m.Cfg)
+				case cfgFieldReset:
+					m.SystemConfig.ConfirmReset = true
+				default:
+					return m, m.adjustSystemConfig(1)
+				}
+			}
+			return m, nil
+		}
 		switch {
 		case m.isUp(k):
 			m.System.Move(-1)
@@ -3445,6 +3579,14 @@ func (m *AppModel) cycleTab(delta int) {
 	if m.ActiveView == ViewSDR {
 		m.SDR.Tab = SDRTab(m.ActiveTabs[ViewSDR])
 	}
+	if m.ActiveView == ViewSubGHz {
+		if SubGHzTab(m.ActiveTabs[ViewSubGHz]) == SubTabSaved {
+			m.SubGHz.RefreshFiles()
+		}
+		if SubGHzTab(m.ActiveTabs[ViewSubGHz]) != SubTabSpec {
+			m.SubGHz.SpecFull = false
+		}
+	}
 	m.stopSpectrumIfAway()
 }
 
@@ -3456,6 +3598,14 @@ func (m *AppModel) stopSpectrumIfAway() {
 		(m.ActiveView != ViewSubGHz || SubGHzTab(m.ActiveTabs[ViewSubGHz]) != SubTabSpec) {
 		m.SubGHz.StopSpec()
 	}
+	if m.SubGHz.SpecFull &&
+		(m.ActiveView != ViewSubGHz || SubGHzTab(m.ActiveTabs[ViewSubGHz]) != SubTabSpec) {
+		m.SubGHz.SpecFull = false
+	}
+	if m.SDR.SpecFull &&
+		(m.ActiveView != ViewSDR || SDRTab(m.ActiveTabs[ViewSDR]) != SDRTabSpec) {
+		m.SDR.SpecFull = false
+	}
 	if m.G24GHz.Scanning &&
 		(m.ActiveView != View24GHz || G24Tab(m.ActiveTabs[View24GHz]) != G24TabScan) {
 		m.G24GHz.StopScan()
@@ -3466,12 +3616,28 @@ func (m AppModel) isUp(k string) bool {
 	if k == "up" {
 		return true
 	}
+	if m.Cfg.NavMode == config.NavFnSoft {
+		return k == "alt+f" || (m.Focus == FocusTabs && k == "f")
+	}
+	if m.Cfg.NavMode == config.NavWASD || m.Focus == FocusTabs {
+		if k == "w" {
+			return true
+		}
+	}
 	return m.Cfg.NavMode == config.NavArrowsVim && k == "k"
 }
 
 func (m AppModel) isDown(k string) bool {
 	if k == "down" {
 		return true
+	}
+	if m.Cfg.NavMode == config.NavFnSoft {
+		return k == "alt+x" || (m.Focus == FocusTabs && k == "x")
+	}
+	if m.Cfg.NavMode == config.NavWASD || m.Focus == FocusTabs {
+		if k == "s" {
+			return true
+		}
 	}
 	return m.Cfg.NavMode == config.NavArrowsVim && k == "j"
 }
@@ -3480,12 +3646,28 @@ func (m AppModel) isLeft(k string) bool {
 	if k == "left" {
 		return true
 	}
+	if m.Cfg.NavMode == config.NavFnSoft {
+		return k == "alt+z" || (m.Focus == FocusTabs && k == "z")
+	}
+	if m.Cfg.NavMode == config.NavWASD || m.Focus == FocusTabs {
+		if k == "a" {
+			return true
+		}
+	}
 	return m.Cfg.NavMode == config.NavArrowsVim && k == "h"
 }
 
 func (m AppModel) isRight(k string) bool {
 	if k == "right" {
 		return true
+	}
+	if m.Cfg.NavMode == config.NavFnSoft {
+		return k == "alt+c" || (m.Focus == FocusTabs && k == "c")
+	}
+	if m.Cfg.NavMode == config.NavWASD || m.Focus == FocusTabs {
+		if k == "d" {
+			return true
+		}
 	}
 	return m.Cfg.NavMode == config.NavArrowsVim && k == "l"
 }
@@ -3497,8 +3679,9 @@ func (m AppModel) dimensions() (sideW, mainW, bodyH int) {
 	if sideW+1+mainW > w {
 		sideW = max(3, w-mainW-1)
 	}
-	showDivider := h >= 12
-	showFooter := m.Cfg.ShowKeyHints || m.ConfirmExit || m.StatusMsg != ""
+	showDivider := h >= 12 && m.Cfg.Border != config.BorderMinimal
+	showFooter := m.Cfg.ShowKeyHints || m.ConfirmExit || m.StatusMsg != "" ||
+		(m.ActiveView == ViewSystem && (m.System.Confirm != "" || m.SystemConfig.ConfirmReset))
 	bodyH = h - 1
 	if showDivider {
 		bodyH--
@@ -3522,8 +3705,9 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 	pal := theme.Resolve(m.Cfg.Theme, false)
 
 	sideW, mainW, bodyH := m.dimensions()
-	showDivider := h >= 12
-	showFooter := m.Cfg.ShowKeyHints || m.ConfirmExit || m.StatusMsg != ""
+	showDivider := h >= 12 && m.Cfg.Border != config.BorderMinimal
+	showFooter := m.Cfg.ShowKeyHints || m.ConfirmExit || m.StatusMsg != "" ||
+		(m.ActiveView == ViewSystem && (m.System.Confirm != "" || m.SystemConfig.ConfirmReset))
 
 	var overflow bool
 	mq := Marquee{Step: marqueeStep, Overflow: &overflow}
@@ -3582,46 +3766,58 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 		helpView.Marquee = mq
 		mainLines = helpView.RenderLines(mainW, bodyH, pal)
 	case m.ActiveView == ViewWiFi:
+		ascii := m.Cfg.Border == config.BorderAscii
 		switch m.ActiveTabs[ViewWiFi] {
 		case WiFiTabSpam:
 			spamView := m.WifiSpam
+			spamView.ASCII = ascii
 			spamView.Marquee = mq
 			mainLines = spamView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 		case WiFiTabEvil:
 			evilView := m.WifiEvil
+			evilView.ASCII = ascii
 			evilView.Marquee = mq
 			mainLines = evilView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 		default:
 			scanView := m.WifiScan
+			scanView.ASCII = ascii
 			scanView.Marquee = mq
 			mainLines = scanView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 		}
 	case m.ActiveView == ViewLocal:
+		ascii := m.Cfg.Border == config.BorderAscii
 		if m.ActiveTabs[ViewLocal] == LocalTabDHCP {
 			dhcpView := m.LocalDHCP
+			dhcpView.ASCII = ascii
 			dhcpView.Marquee = mq
 			mainLines = dhcpView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 		} else if m.ActiveTabs[ViewLocal] == LocalTabTap {
 			tapView := m.LocalTap
+			tapView.ASCII = ascii
 			tapView.Marquee = mq
 			mainLines = tapView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 		} else {
 			localView := m.Local
+			localView.ASCII = ascii
 			localView.Marquee = mq
 			mainLines = localView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 		}
 	case m.ActiveView == ViewBluetooth:
+		ascii := m.Cfg.Border == config.BorderAscii
 		if m.ActiveTabs[ViewBluetooth] == BTTabEmu {
 			btEmuView := m.BluetoothEmu
+			btEmuView.ASCII = ascii
 			btEmuView.Marquee = mq
 			mainLines = btEmuView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 		} else {
 			btScanView := m.BluetoothScan
+			btScanView.ASCII = ascii
 			btScanView.Marquee = mq
 			mainLines = btScanView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 		}
 	case m.ActiveView == ViewFiles:
 		filesView := m.Files
+		filesView.ASCII = m.Cfg.Border == config.BorderAscii
 		filesView.Marquee = mq
 		filesView.Caps = renderCaps
 		filesView.SixelRow1 = bodyRow1
@@ -3656,17 +3852,28 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 		rf24.Marquee = mq
 		mainLines = rf24.RenderLines(mainW, bodyH, pal, G24Tab(m.ActiveTabs[View24GHz]), m.Focus == FocusContent)
 	case m.ActiveView == ViewSystem:
-		sysView := m.System
-		sysView.Marquee = mq
-		mainLines = sysView.RenderLines(mainW, bodyH, pal, m.Version, m.Focus == FocusContent)
+		if m.ActiveTabs[ViewSystem] == SystemTabConfig {
+			cfgView := m.SystemConfig
+			cfgView.ASCII = m.Cfg.Border == config.BorderAscii
+			cfgView.Marquee = mq
+			mainLines = cfgView.RenderLines(mainW, bodyH, pal, m.Cfg, m.Focus == FocusContent)
+		} else {
+			sysView := m.System
+			sysView.ASCII = m.Cfg.Border == config.BorderAscii
+			sysView.Marquee = mq
+			mainLines = sysView.RenderLines(mainW, bodyH, pal, m.Version, m.Focus == FocusContent)
+		}
 	default:
+		ascii := m.Cfg.Border == config.BorderAscii
 		switch m.ActiveTabs[ViewStatus] {
 		case StatusTabWiFi:
 			wifiView := m.Wifi
+			wifiView.ASCII = ascii
 			wifiView.Marquee = mq
 			mainLines = wifiView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 		case StatusTabBT:
 			btView := m.Bluetooth
+			btView.ASCII = ascii
 			btView.Marquee = mq
 			mainLines = btView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 		default:
@@ -3689,6 +3896,8 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 			status = "Quit CZHax? [y/Enter] Yes  [n/Esc] No"
 		} else if m.ActiveView == ViewSystem && m.System.Confirm != "" {
 			status = "Confirm " + m.System.Confirm + "? [y/Enter] Yes  [n/Esc] No"
+		} else if m.ActiveView == ViewSystem && m.SystemConfig.ConfirmReset {
+			status = "Reset config to defaults? [y/Enter] Yes  [n/Esc] No"
 		}
 		parts = append(parts, RenderFooter(w, pal, m.Cfg, m.currentHints(), status, mq))
 	}
@@ -3715,7 +3924,7 @@ func (m AppModel) finishScreen(screen string, w, h int, pal theme.Palette, bezel
 	label := styleMuted(pal).
 		Render(fmt.Sprintf("M5Stack Cardputer Zero · %dx%d (320x170 ST7789)", w, h))
 	fnLegend := styleMuted(pal).
-		Render("↑↓ view · ←→ tab · ⏎ enter · Esc tabs · r refresh · ? help")
+		Render("↑↓ view · ←→ tab · Ent enter · Esc tabs · r refresh · ? help")
 
 	composed := lipgloss.JoinVertical(lipgloss.Center, label, frame, fnLegend)
 	return lipgloss.Place(m.TermW, m.TermH, lipgloss.Center, lipgloss.Center, composed), overflow
@@ -3767,7 +3976,7 @@ func (m AppModel) currentHints() []Hint {
 		return []Hint{
 			{Key: "↑↓", Desc: "view"},
 			{Key: "←→", Desc: "tab"},
-			{Key: "⏎", Desc: "enter"},
+			{Key: "Ent", Desc: "enter"},
 			{Key: "r", Desc: "ref"},
 			{Key: "?", Desc: "help"},
 			{Key: "q", Desc: "quit"},
@@ -3781,30 +3990,30 @@ func (m AppModel) currentHints() []Hint {
 		case scanModeActions:
 			return []Hint{
 				{Key: "↑↓", Desc: "sel"},
-				{Key: "⏎", Desc: "run"},
+				{Key: "Ent", Desc: "run"},
 				{Key: "Esc", Desc: "back"},
 			}
 		case scanModeDetail:
 			return []Hint{
 				{Key: "↑↓", Desc: "scr"},
-				{Key: "⏎", Desc: "conn"},
+				{Key: "Ent", Desc: "conn"},
 				{Key: "Esc", Desc: "back"},
 			}
 		case scanModePickIface:
 			return []Hint{
 				{Key: "↑↓", Desc: "if"},
-				{Key: "⏎", Desc: "use"},
+				{Key: "Ent", Desc: "use"},
 				{Key: "Esc", Desc: "back"},
 				{Key: "q", Desc: "quit"},
 			}
 		case scanModeSSID:
 			return []Hint{
-				{Key: "⏎", Desc: "next"},
+				{Key: "Ent", Desc: "next"},
 				{Key: "Esc", Desc: "back"},
 			}
 		case scanModePassword:
 			return []Hint{
-				{Key: "⏎", Desc: "conn"},
+				{Key: "Ent", Desc: "conn"},
 				{Key: "Tab", Desc: "vis"},
 				{Key: "Esc", Desc: "back"},
 			}
@@ -3817,9 +4026,9 @@ func (m AppModel) currentHints() []Hint {
 			}
 			return []Hint{{Key: "Esc", Desc: "back"}, {Key: "q", Desc: "quit"}}
 		case scanModeWPSMenu:
-			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "⏎", Desc: "run"}, {Key: "Esc", Desc: "back"}}
+			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "run"}, {Key: "Esc", Desc: "back"}}
 		case scanModeWPSPin:
-			return []Hint{{Key: "⏎", Desc: "run"}, {Key: "Esc", Desc: "back"}}
+			return []Hint{{Key: "Ent", Desc: "run"}, {Key: "Esc", Desc: "back"}}
 		case scanModeWPSRun:
 			if m.WifiScan.WPSActive {
 				return []Hint{{Key: "Esc", Desc: "stop"}, {Key: "q", Desc: "stop"}}
@@ -3837,7 +4046,7 @@ func (m AppModel) currentHints() []Hint {
 				{Key: "←→", Desc: "if"},
 				{Key: "s", Desc: "scan"},
 				{Key: "o", Desc: "color"},
-				{Key: "⏎", Desc: "act"},
+				{Key: "Ent", Desc: "act"},
 				{Key: "Esc", Desc: "tabs"},
 			}
 		}
@@ -3851,61 +4060,61 @@ func (m AppModel) currentHints() []Hint {
 		}
 		switch m.Local.Mode {
 		case localModeOptions:
-			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "⏎", Desc: "scan"}, {Key: "Esc", Desc: "back"}}
+			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "scan"}, {Key: "Esc", Desc: "back"}}
 		case localModeRunning:
 			return []Hint{{Key: "Esc", Desc: "stop"}, {Key: "q", Desc: "stop"}}
 		case localModeResults:
 			if len(m.Local.Result.Hosts) > 0 {
-				return []Hint{{Key: "↑↓", Desc: "host"}, {Key: "⏎", Desc: "ports"}, {Key: "s", Desc: "scan"}, {Key: "Esc", Desc: "opts"}}
+				return []Hint{{Key: "↑↓", Desc: "host"}, {Key: "Ent", Desc: "ports"}, {Key: "s", Desc: "scan"}, {Key: "Esc", Desc: "opts"}}
 			}
-			return []Hint{{Key: "⏎", Desc: "rescan"}, {Key: "Esc", Desc: "back"}}
+			return []Hint{{Key: "Ent", Desc: "rescan"}, {Key: "Esc", Desc: "back"}}
 		case localModeHostDetail:
 			return []Hint{{Key: "↑↓", Desc: "scr"}, {Key: "s", Desc: "scan"}, {Key: "Esc", Desc: "back"}}
 		default:
-			return []Hint{{Key: "↑↓", Desc: "if"}, {Key: "⏎", Desc: "next"}, {Key: "r", Desc: "ref"}, {Key: "Esc", Desc: "tabs"}}
+			return []Hint{{Key: "↑↓", Desc: "if"}, {Key: "Ent", Desc: "next"}, {Key: "r", Desc: "ref"}, {Key: "Esc", Desc: "tabs"}}
 		}
 	}
 	if m.ActiveView == ViewBluetooth {
 		if m.ActiveTabs[ViewBluetooth] == BTTabEmu {
 			switch m.BluetoothEmu.Mode {
 			case btEmuEditName, btEmuEditCoD, btEmuEditUUID:
-				return []Hint{{Key: "⏎", Desc: "save"}, {Key: "Esc", Desc: "cancel"}}
+				return []Hint{{Key: "Ent", Desc: "save"}, {Key: "Esc", Desc: "cancel"}}
 			case btEmuPlayWAV:
-				return []Hint{{Key: "Esc", Desc: "stop"}, {Key: "⏎", Desc: "stop"}}
+				return []Hint{{Key: "Esc", Desc: "stop"}, {Key: "Ent", Desc: "stop"}}
 			case btEmuActive:
 				switch m.BluetoothEmu.SubMode {
 				case btEmuCtrlLiveKB:
 					return []Hint{{Key: "key", Desc: "type"}, {Key: "Esc", Desc: "menu"}}
 				case btEmuCtrlSendText:
-					return []Hint{{Key: "⏎", Desc: "send"}, {Key: "Esc", Desc: "menu"}}
+					return []Hint{{Key: "Ent", Desc: "send"}, {Key: "Esc", Desc: "menu"}}
 				case btEmuCtrlMacros:
-					return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "⏎", Desc: "send"}, {Key: "Esc", Desc: "menu"}}
+					return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "send"}, {Key: "Esc", Desc: "menu"}}
 				case btEmuCtrlMouse:
-					return []Hint{{Key: "↑↓←→", Desc: "move"}, {Key: "⏎/r", Desc: "click"}, {Key: "+/-", Desc: "spd"}, {Key: "Esc", Desc: "menu"}}
+					return []Hint{{Key: "↑↓←→", Desc: "move"}, {Key: "Ent/r", Desc: "click"}, {Key: "+/-", Desc: "spd"}, {Key: "Esc", Desc: "menu"}}
 				case btEmuCtrlGamepad:
 					return []Hint{{Key: "↑↓←→", Desc: "pad"}, {Key: "zxcv", Desc: "btn"}, {Key: "Esc", Desc: "menu"}}
 				case btEmuCtrlMedia:
-					return []Hint{{Key: "⏎", Desc: "play"}, {Key: "←→", Desc: "trk"}, {Key: "↑↓", Desc: "vol"}, {Key: "Esc", Desc: "menu"}}
+					return []Hint{{Key: "Ent", Desc: "play"}, {Key: "←→", Desc: "trk"}, {Key: "↑↓", Desc: "vol"}, {Key: "Esc", Desc: "menu"}}
 				case btEmuCtrlLog:
 					return []Hint{{Key: "↑↓", Desc: "scr"}, {Key: "Esc", Desc: "menu"}}
 				default:
-					return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "⏎", Desc: "run"}, {Key: "Esc", Desc: "stop"}}
+					return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "run"}, {Key: "Esc", Desc: "stop"}}
 				}
 			default:
-				return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "←→", Desc: "chg"}, {Key: "⏎", Desc: "ok"}, {Key: "Esc", Desc: "tabs"}}
+				return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "←→", Desc: "chg"}, {Key: "Ent", Desc: "ok"}, {Key: "Esc", Desc: "tabs"}}
 			}
 		}
 		switch m.BluetoothScan.Mode {
 		case btModeActions:
-			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "⏎", Desc: "run"}, {Key: "Esc", Desc: "back"}}
+			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "run"}, {Key: "Esc", Desc: "back"}}
 		case btModeCWMenu:
-			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "⏎", Desc: "run"}, {Key: "Esc", Desc: "back"}}
+			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "run"}, {Key: "Esc", Desc: "back"}}
 		case btModeCWAudio:
-			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "⏎", Desc: "play"}, {Key: "Esc", Desc: "back"}}
+			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "play"}, {Key: "Esc", Desc: "back"}}
 		case btModeCWRecord:
-			return []Hint{{Key: "Esc", Desc: "stop"}, {Key: "⏎", Desc: "stop"}}
+			return []Hint{{Key: "Esc", Desc: "stop"}, {Key: "Ent", Desc: "stop"}}
 		case btModeCWTarget:
-			return []Hint{{Key: "⏎", Desc: "save"}, {Key: "Esc", Desc: "cancel"}}
+			return []Hint{{Key: "Ent", Desc: "save"}, {Key: "Esc", Desc: "cancel"}}
 		case btModeDetail:
 			return []Hint{{Key: "↑↓", Desc: "scr"}, {Key: "Esc", Desc: "back"}}
 		case btModeRunning:
@@ -3919,7 +4128,7 @@ func (m AppModel) currentHints() []Hint {
 				{Key: "←→", Desc: "if"},
 				{Key: "s", Desc: "scan"},
 				{Key: "m", Desc: "mode"},
-				{Key: "⏎", Desc: "act"},
+				{Key: "Ent", Desc: "act"},
 				{Key: "Esc", Desc: "tabs"},
 			}
 		}
@@ -3929,18 +4138,18 @@ func (m AppModel) currentHints() []Hint {
 		case filesModeText:
 			return []Hint{{Key: "Ctrl+S", Desc: "save"}, {Key: "Esc", Desc: "back"}}
 		case filesModeInput:
-			return []Hint{{Key: "⏎", Desc: "ok"}, {Key: "Esc", Desc: "cancel"}}
+			return []Hint{{Key: "Ent", Desc: "ok"}, {Key: "Esc", Desc: "cancel"}}
 		case filesModeDelete:
 			return []Hint{{Key: "y", Desc: "delete"}, {Key: "n", Desc: "cancel"}}
 		case filesModeImage:
 			return []Hint{{Key: "Esc", Desc: "back"}}
 		case filesModeRecord:
-			return []Hint{{Key: "Esc", Desc: "stop"}, {Key: "⏎", Desc: "stop"}}
+			return []Hint{{Key: "Esc", Desc: "stop"}, {Key: "Ent", Desc: "stop"}}
 		case filesModePlay:
-			return []Hint{{Key: "⏎", Desc: "pause"}, {Key: "←→", Desc: "±5s"}, {Key: "Esc", Desc: "stop"}}
+			return []Hint{{Key: "Ent", Desc: "pause"}, {Key: "←→", Desc: "±5s"}, {Key: "Esc", Desc: "stop"}}
 		default:
 			return []Hint{
-				{Key: "⏎", Desc: "open"},
+				{Key: "Ent", Desc: "open"},
 				{Key: "n", Desc: "file"},
 				{Key: "m", Desc: "dir"},
 				{Key: "a", Desc: "rec"},
@@ -3963,7 +4172,7 @@ func (m AppModel) currentHints() []Hint {
 		switch m.IR.Tab {
 		case IRTabLearn:
 			if m.IR.NewRemoteInput || m.IR.AwaitBindLabel {
-				return []Hint{{Key: "⏎", Desc: "save"}, {Key: "Esc", Desc: "back"}}
+				return []Hint{{Key: "Ent", Desc: "save"}, {Key: "Esc", Desc: "back"}}
 			}
 			if m.IR.Capturing {
 				return []Hint{{Key: "Esc", Desc: "cancel"}, {Key: "q", Desc: "stop"}}
@@ -3972,9 +4181,9 @@ func (m AppModel) currentHints() []Hint {
 				return []Hint{{Key: "key", Desc: "bind"}, {Key: "Esc", Desc: "back"}}
 			}
 			if m.IR.AwaitBinding {
-				return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "⏎", Desc: "run"}, {Key: "Esc", Desc: "discard"}}
+				return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "run"}, {Key: "Esc", Desc: "discard"}}
 			}
-			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "⏎", Desc: "run"}, {Key: "Esc", Desc: "tabs"}}
+			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "run"}, {Key: "Esc", Desc: "tabs"}}
 		case IRTabBrowse:
 			if m.IR.Remote != nil {
 				if m.IR.GridMode {
@@ -3984,52 +4193,69 @@ func (m AppModel) currentHints() []Hint {
 			}
 			switch m.IR.BrowseMode {
 			case browseModeMatchType:
-				return []Hint{{Key: "↑↓", Desc: "type"}, {Key: "⏎", Desc: "brands"}, {Key: "Esc", Desc: "back"}}
+				return []Hint{{Key: "↑↓", Desc: "type"}, {Key: "Ent", Desc: "brands"}, {Key: "Esc", Desc: "back"}}
 			case browseModeMatchBrand:
 				if m.IR.MatchBrandSearching {
-					return []Hint{{Key: "⏎", Desc: "done"}, {Key: "Esc", Desc: "clear"}}
+					return []Hint{{Key: "Ent", Desc: "done"}, {Key: "Esc", Desc: "clear"}}
 				}
-				return []Hint{{Key: "↑↓", Desc: "brand"}, {Key: "/", Desc: "find"}, {Key: "⏎", Desc: "test"}, {Key: "Esc", Desc: "back"}}
+				return []Hint{{Key: "↑↓", Desc: "brand"}, {Key: "/", Desc: "find"}, {Key: "Ent", Desc: "test"}, {Key: "Esc", Desc: "back"}}
 			case browseModeMatchTest:
-				return []Hint{{Key: "⏎", Desc: "run"}, {Key: "←→", Desc: "step"}, {Key: "y", Desc: "save"}, {Key: "Esc", Desc: "back"}}
+				return []Hint{{Key: "Ent", Desc: "run"}, {Key: "←→", Desc: "step"}, {Key: "y", Desc: "save"}, {Key: "Esc", Desc: "back"}}
 			case browseModeUnivType:
-				return []Hint{{Key: "↑↓", Desc: "type"}, {Key: "⏎", Desc: "open"}, {Key: "Esc", Desc: "back"}}
+				return []Hint{{Key: "↑↓", Desc: "type"}, {Key: "Ent", Desc: "open"}, {Key: "Esc", Desc: "back"}}
 			case browseModeUnivRemote:
 				if m.IR.UnivBlasting {
 					return []Hint{{Key: "Esc", Desc: "stop"}, {Key: "Space", Desc: "stop"}}
 				}
-				return []Hint{{Key: "key/⏎", Desc: "blast"}, {Key: "↑↓", Desc: "sel"}, {Key: "Esc", Desc: "back"}}
+				return []Hint{{Key: "key/Ent", Desc: "blast"}, {Key: "↑↓", Desc: "sel"}, {Key: "Esc", Desc: "back"}}
 			}
 			if m.IR.BrowseSearching {
-				return []Hint{{Key: "⏎", Desc: "done"}, {Key: "Esc", Desc: "clear"}}
+				return []Hint{{Key: "Ent", Desc: "done"}, {Key: "Esc", Desc: "clear"}}
 			}
-			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "m", Desc: "match"}, {Key: "u", Desc: "univ"}, {Key: "/", Desc: "find"}, {Key: "⏎", Desc: "open"}}
+			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "m", Desc: "match"}, {Key: "u", Desc: "univ"}, {Key: "/", Desc: "find"}, {Key: "Ent", Desc: "open"}}
 		default:
 			if m.IR.RemoteMode == remoteModeRemap {
 				if m.IR.RemapAwaitLabel {
-					return []Hint{{Key: "⏎", Desc: "save"}, {Key: "Esc", Desc: "cancel"}}
+					return []Hint{{Key: "Ent", Desc: "save"}, {Key: "Esc", Desc: "cancel"}}
 				}
 				if m.IR.RemapAwaitKey {
 					return []Hint{{Key: "key", Desc: "bind"}, {Key: "Esc", Desc: "cancel"}}
 				}
-				return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "⏎", Desc: "remap"}, {Key: "n", Desc: "name"}, {Key: "x", Desc: "del"}, {Key: "Esc", Desc: "done"}}
+				return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "remap"}, {Key: "n", Desc: "name"}, {Key: "x", Desc: "del"}, {Key: "Esc", Desc: "done"}}
 			}
 			if m.IR.RemoteMode == remoteModeNew {
-				return []Hint{{Key: "⏎", Desc: "create"}, {Key: "Esc", Desc: "cancel"}}
+				return []Hint{{Key: "Ent", Desc: "create"}, {Key: "Esc", Desc: "cancel"}}
 			}
 			if m.IR.RemoteMode == remoteModeList {
-				return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "⏎", Desc: "use"}, {Key: "e", Desc: "map"}, {Key: "l", Desc: "learn"}, {Key: "x", Desc: "del"}}
+				return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "use"}, {Key: "e", Desc: "map"}, {Key: "l", Desc: "learn"}, {Key: "x", Desc: "del"}}
 			}
 			if len(m.IR.Store.Profiles) == 0 {
-				return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "⏎", Desc: "open"}, {Key: "Esc", Desc: "tabs"}}
+				return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "open"}, {Key: "Esc", Desc: "tabs"}}
 			}
 			return []Hint{{Key: "key", Desc: "send"}, {Key: "←→", Desc: "rem"}, {Key: "=", Desc: "remap"}, {Key: "Tab", Desc: "list"}}
 		}
 	}
 	if m.ActiveView == ViewSystem {
+		if m.ActiveTabs[ViewSystem] == SystemTabConfig {
+			if m.SystemConfig.ConfirmReset {
+				return []Hint{{Key: "y/Ent", Desc: "reset"}, {Key: "n/Esc", Desc: "cancel"}}
+			}
+			if m.SystemConfig.IsTextInput() {
+				return []Hint{{Key: "Ent", Desc: "save"}, {Key: "Esc", Desc: "cancel"}}
+			}
+			return []Hint{
+				{Key: "↑↓", Desc: "sel"},
+				{Key: "←→", Desc: "chg"},
+				{Key: "Ent", Desc: "edit"},
+				{Key: "Esc", Desc: "tabs"},
+			}
+		}
+		if m.System.Confirm != "" {
+			return []Hint{{Key: "y/Ent", Desc: m.System.Confirm}, {Key: "n/Esc", Desc: "cancel"}}
+		}
 		return []Hint{
 			{Key: "↑↓", Desc: "sel"},
-			{Key: "⏎", Desc: "run"},
+			{Key: "Ent", Desc: "run"},
 			{Key: "Esc", Desc: "tabs"},
 			{Key: "q", Desc: "quit"},
 		}

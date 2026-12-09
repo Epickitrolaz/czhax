@@ -46,16 +46,23 @@ const (
 	LocalTabTap
 )
 
+const (
+	SystemTabTools = iota
+	SystemTabConfig
+)
+
 // SubGHzTab selects a Sub-GHz sub-tab.
 type SubGHzTab int
 
 const (
-	SubTabRead SubGHzTab = iota
-	SubTabRaw
-	SubTabSaved
-	SubTabSpec
-	SubTabFreq
+	SubTabSpec  SubGHzTab = iota // Spectrum / Waterfall (entry tab)
+	SubTabRead                   // Capture (Classic read / Raw read + RF settings)
+	SubTabSaved                  // Play recorded / decode rolling code
+	SubTabJam                    // Sub-GHz jammer (power/range/freq/hop/mode)
 )
+
+// SubTabRaw is kept as a compatibility alias pointing to SubTabRead (Raw mode lives inside Read).
+const SubTabRaw = SubTabRead
 
 // G24Tab selects a 2.4 GHz sub-tab.
 type G24Tab int
@@ -89,11 +96,11 @@ var TopViews = []ViewDef{
 	{ID: ViewLocal, Name: "Local", Short3: "Loc", Tabs: []string{"Scan", "DHCP", "Tap"}},
 	{ID: ViewBluetooth, Name: "BT", Short3: "BT", Tabs: []string{"Scan", "Emu"}},
 	{ID: ViewIR, Name: "IR", Short3: "IR", Tabs: []string{"Remote", "Learn", "Browse"}},
-	{ID: ViewSubGHz, Name: "SubGHz", Short3: "Sub", Tabs: []string{"Read", "Raw", "Saved", "Spec", "Freq"}},
+	{ID: ViewSubGHz, Name: "SubGHz", Short3: "Sub", Tabs: []string{"Spec", "Read", "Play", "Jam"}},
 	{ID: View24GHz, Name: "2.4GHz", Short3: "2.4", Tabs: []string{"Scan", "Jam", "Sniff", "Mouse"}},
 	{ID: ViewSDR, Name: "SDR", Short3: "SDR", Tabs: []string{"Radio", "Spec", "433", "Srv"}},
 	{ID: ViewFiles, Name: "Files", Short3: "Fil", Tabs: []string{"Files"}},
-	{ID: ViewSystem, Name: "System", Short3: "Sys", Tabs: []string{"Tools"}},
+	{ID: ViewSystem, Name: "System", Short3: "Sys", Tabs: []string{"Tools", "Config"}},
 }
 
 // ResolveViewport computes inner TUI width and height (and whether a desktop CZ bezel should be drawn).

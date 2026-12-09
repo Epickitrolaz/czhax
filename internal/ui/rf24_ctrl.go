@@ -685,6 +685,8 @@ func (m AppModel) handleG24Key(k string) (tea.Model, tea.Cmd) {
 			}
 		case k == "m":
 			v.JamMode = (v.JamMode + 1) % 3
+		case k == "r":
+			return m.startG24Probe()
 		case m.isLeft(k):
 			v.JamPreset = len(subghz.NRF24JamPresets) - 1
 			v.Cfg.Channel = clampInt(v.Cfg.Channel-1, 0, 125)
@@ -707,6 +709,8 @@ func (m AppModel) handleG24Key(k string) (tea.Model, tea.Cmd) {
 		case k == "c":
 			v.SniffPkts = nil
 			v.SniffSaved = 0
+		case k == "r" && !v.SniffActive:
+			return m.startG24Probe()
 		case m.isLeft(k) && !v.SniffActive:
 			v.Cfg.Channel = clampInt(v.Cfg.Channel-1, 0, 125)
 		case m.isRight(k) && !v.SniffActive:
@@ -759,6 +763,8 @@ func (m AppModel) handleG24Key(k string) (tea.Model, tea.Cmd) {
 		case k == "c":
 			next, cmd := m.startG24MouseCapture()
 			return next, cmd
+		case k == "r":
+			return m.startG24Probe()
 		case k == "enter":
 			if len(v.MousePkts) == 0 {
 				return m, nil
@@ -809,7 +815,7 @@ func (m AppModel) g24Hints() []Hint {
 	tab := G24Tab(m.ActiveTabs[View24GHz])
 	v := m.G24GHz
 	if v.JamConfirm || v.MouseConfirm {
-		return []Hint{{Key: "y/⏎", Desc: "confirm"}, {Key: "n/Esc", Desc: "cancel"}}
+		return []Hint{{Key: "y/Ent", Desc: "confirm"}, {Key: "n/Esc", Desc: "cancel"}}
 	}
 	switch tab {
 	case G24TabScan:
@@ -821,7 +827,7 @@ func (m AppModel) g24Hints() []Hint {
 		if v.JamActive {
 			return []Hint{{Key: "Esc", Desc: "stop"}}
 		}
-		return []Hint{{Key: "⏎", Desc: "start"}, {Key: "p", Desc: "preset"}, {Key: "m", Desc: "mode"}, {Key: "Esc", Desc: "tabs"}}
+		return []Hint{{Key: "Ent", Desc: "start"}, {Key: "p", Desc: "preset"}, {Key: "m", Desc: "mode"}, {Key: "Esc", Desc: "tabs"}}
 	case G24TabSniff:
 		if v.SniffActive {
 			return []Hint{{Key: "Space", Desc: "stop"}, {Key: "c", Desc: "clear"}}
@@ -831,6 +837,6 @@ func (m AppModel) g24Hints() []Hint {
 		if v.MouseFind || v.MouseCapturing {
 			return []Hint{{Key: "Esc", Desc: "stop"}, {Key: "↑↓", Desc: "sel"}}
 		}
-		return []Hint{{Key: "f", Desc: "find"}, {Key: "c", Desc: "capture"}, {Key: "⏎", Desc: "replay"}, {Key: "Esc", Desc: "tabs"}}
+		return []Hint{{Key: "f", Desc: "find"}, {Key: "c", Desc: "capture"}, {Key: "Ent", Desc: "replay"}, {Key: "Esc", Desc: "tabs"}}
 	}
 }

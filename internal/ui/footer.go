@@ -24,7 +24,7 @@ func RenderFooter(w int, pal theme.Palette, cfg config.Config, hints []Hint, sta
 
 	keyStyle := lipgloss.NewStyle().
 		Bold(true).
-		Foreground(pal.Secondary).
+		Foreground(pal.Accent).
 		Background(pal.FooterBg)
 
 	descStyle := lipgloss.NewStyle().

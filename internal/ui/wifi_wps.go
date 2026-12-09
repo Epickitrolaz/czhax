@@ -396,18 +396,21 @@ func (v *WifiScanView) FinishWPSRun(seq int, err error) {
 	}
 }
 func (v WifiScanView) renderWPSMenu(w, h int, pal theme.Palette, focused bool) []string {
-	accent := styleAccent(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
 	danger := styleDangerBold(pal)
 	muted := styleMuted(pal)
-	txt := styleText(pal)
-	sel := styleSelected(pal)
 
 	net, _ := v.SelectedNetwork()
-	title := "WPS · " + net.DisplaySSID()
+	badge := RenderBadge(BadgeReady, pal)
+	if !v.OneShot.Found() {
+		badge = RenderBadge(BadgeErr, pal)
+	}
 	lines := []string{
-		" " + accent.Render(v.Marquee.Truncate(title, max(6, w-2))),
+		PaneHeaderMarquee(DrillTitle("WPS · "+net.DisplaySSID(), v.ASCII), badge, w, pal, v.Marquee),
+	}
+	if h <= 1 {
+		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 	status := "OneShot"
 	if v.OneShot.Found() {
@@ -419,14 +422,15 @@ func (v WifiScanView) renderWPSMenu(w, h int, pal theme.Palette, focused bool) [
 	} else {
 		status = "OneShot · missing"
 	}
-	if info, ok := v.WPSInfoFor(net); ok && info.WPS {
+	if info, okInfo := v.WPSInfoFor(net); okInfo && info.WPS {
 		status = info.Label()
 	}
-	lines = append(lines, " "+muted.Render(v.Marquee.Truncate(status, max(6, w-2))))
+	lines = append(lines, " "+muted.Render(v.Marquee.Truncate(status, max(6, w-1))))
 
-	listH := max(1, h-3)
-	if v.WPSNote != "" {
-		listH = max(1, h-4)
+	hasNote := v.WPSNote != ""
+	listH := max(1, h-2)
+	if hasNote && h >= 4 {
+		listH = max(1, h-3)
 	}
 	items := v.wpsMenuItems()
 	cursor := clampIndex(v.WPSMenuCursor, len(items))
@@ -439,69 +443,38 @@ func (v WifiScanView) renderWPSMenu(w, h int, pal theme.Palette, focused bool) [
 		} else if m.Back {
 			val = "esc"
 		}
-		nameW := max(8, w-len(val)-5)
-		if i == cursor && focused {
-			row := " ▸ " + FitLine(m.Label, nameW) + " " + val
-			lines = append(lines, sel.Width(w).Render(Truncate(row, w)))
-		} else {
-			pfx := "   "
-			if i == cursor {
-				pfx = accent.Render(" ▸ ")
-			}
-			vSty := muted
-			switch {
-			case m.Back:
-				vSty = muted
-			case i == 0:
-				vSty = ok
-			case m.Custom:
-				vSty = warn
-			}
-			lines = append(lines, pfx+txt.Render(FitLine(m.Label, nameW))+" "+vSty.Render(val))
+		vSty := muted
+		switch {
+		case m.Back:
+			vSty = muted
+		case i == 0:
+			vSty = ok
+		case m.Custom:
+			vSty = warn
 		}
+		lines = append(lines, MenuRow(m.Label, val, i == cursor, focused, v.ASCII, vSty, w, pal))
 	}
-	if v.WPSNote != "" {
-		lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.WPSNote, max(6, w-2))))
-	}
-	for len(lines) < h-1 {
-		lines = append(lines, "")
-	}
-	lines = append(lines, " "+muted.Render(v.Marquee.Truncate("↑↓:sel ⏎:run Esc:back", max(6, w-2))))
-	if len(lines) > h && h >= 2 {
-		lines = append(lines[:h-1], lines[len(lines)-1])
+	if hasNote && len(lines) < h {
+		for len(lines) < h-1 {
+			lines = append(lines, "")
+		}
+		lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.WPSNote, max(6, w-1))))
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
 func (v WifiScanView) renderWPSPin(w, h int, pal theme.Palette) []string {
-	accent := styleAccent(pal)
-	sec := styleSecondaryBold(pal)
-	danger := styleDangerBold(pal)
-	muted := styleMuted(pal)
-	txt := styleText(pal)
-
 	net, _ := v.SelectedNetwork()
-	lines := []string{
-		" " + accent.Render(v.Marquee.Truncate("WPS PIN · "+net.DisplaySSID(), max(6, w-2))),
-		" " + sec.Render("Enter WPS PIN (4/8 digits):"),
-	}
-	fieldW := max(6, w-5)
-	lines = append(lines, " > "+txt.Render(tailWindow(v.WPSPinInput, fieldW-1)+"_"))
-	if v.WPSNote != "" {
-		lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.WPSNote, max(6, w-2))))
-	}
-	if h >= 5 {
-		for len(lines) < h-1 {
-			lines = append(lines, "")
-		}
-		lines = append(lines, " "+muted.Render(v.Marquee.Truncate("⏎:run  Esc:back", max(6, w-2))))
-	}
-	return v.Marquee.SplitLinesPadded(lines, w, h)
+	return RenderPrompt(PromptOpts{
+		Title:    DrillTitle("WPS PIN · "+net.DisplaySSID(), v.ASCII),
+		Subtitle: "Enter WPS PIN (4/8 digits):",
+		Value:    v.WPSPinInput,
+		Err:      v.WPSNote,
+		Focused:  true,
+	}, w, h, pal, v.Marquee)
 }
 
 func (v WifiScanView) renderWPSRun(w, h int, pal theme.Palette) []string {
-	accent := styleAccent(pal)
-	sec := styleSecondaryBold(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
 	danger := styleDangerBold(pal)
@@ -509,16 +482,20 @@ func (v WifiScanView) renderWPSRun(w, h int, pal theme.Palette) []string {
 	txt := styleText(pal)
 
 	net, _ := v.SelectedNetwork()
+	badge := RenderBadge(BadgeRun, pal)
 	state := "running"
 	stStyle := warn
 	if !v.WPSActive {
 		switch {
 		case v.WPSErr != "":
 			state, stStyle = "failed", danger
+			badge = RenderBadge(BadgeErr, pal)
 		case strings.Contains(v.WPSDone, "Stopped"):
 			state, stStyle = "stopped", muted
+			badge = RenderBadge(BadgeIdle, pal)
 		default:
 			state, stStyle = "done", ok
+			badge = RenderBadge(BadgeReady, pal)
 		}
 	}
 	elapsed := v.WPSElapsed
@@ -529,21 +506,22 @@ func (v WifiScanView) renderWPSRun(w, h int, pal theme.Palette) []string {
 	if title == "" {
 		title = "OneShot"
 	}
+	const labelW = 5
+	valW := max(6, w-labelW-2)
 	lines := []string{
-		" " + accent.Render(v.Marquee.Truncate("WPS · "+net.DisplaySSID(), max(6, w-2))),
-		" " + sec.Render("Mode ") + txt.Render(v.Marquee.Truncate(title+" · "+strings.Join(v.WPSArgs, " "), max(6, w-5))),
-		" " + stStyle.Render(state) + " " + muted.Render(fmt.Sprintf("%ds", int(elapsed.Seconds()))),
+		PaneHeaderMarquee(DrillTitle("WPS · "+net.DisplaySSID(), v.ASCII), badge, w, pal, v.Marquee),
+		PaneRow("Mode", title+" · "+strings.Join(v.WPSArgs, " "), labelW, w, pal),
+		PaneRowStyled("Stat", stStyle.Render(state)+" "+muted.Render(fmt.Sprintf("%ds", int(elapsed.Seconds()))), labelW, w, pal),
 	}
 	if v.WPSErr != "" {
-		lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.WPSErr, max(6, w-2))))
+		lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.WPSErr, max(6, w-1))))
 	}
 	if v.WPSFoundPIN != "" {
-		lines = append(lines, " "+sec.Render("PIN ")+ok.Render(v.Marquee.Truncate(v.WPSFoundPIN, max(6, w-6))))
+		lines = append(lines, PaneRowStyled("PIN", ok.Render(v.Marquee.Truncate(v.WPSFoundPIN, valW)), labelW, w, pal))
 	}
 	if v.WPSFoundPSK != "" {
-		lines = append(lines, " "+sec.Render("PSK ")+ok.Render(v.Marquee.Truncate(v.WPSFoundPSK, max(6, w-6))))
+		lines = append(lines, PaneRowStyled("PSK", ok.Render(v.Marquee.Truncate(v.WPSFoundPSK, valW)), labelW, w, pal))
 	}
-	// Output tail fills the remaining rows above the hint.
 	avail := h - len(lines) - 1
 	if avail < 0 {
 		avail = 0
@@ -553,25 +531,17 @@ func (v WifiScanView) renderWPSRun(w, h int, pal theme.Palette) []string {
 		tail = tail[len(tail)-avail:]
 	}
 	for _, ln := range tail {
-		lines = append(lines, " "+txt.Render(v.Marquee.Truncate(ln, max(6, w-2))))
+		lines = append(lines, " "+txt.Render(v.Marquee.Truncate(ln, max(6, w-1))))
 	}
-	for len(lines) < h-1 {
-		lines = append(lines, "")
-	}
-	hint := "Esc:stop"
-	if !v.WPSActive {
-		switch {
-		case v.WPSFoundPSK != "":
-			hint = "c:connect  Esc:back"
-		case v.WPSFoundPIN != "":
-			hint = "p:retry psk  Esc:back"
-		default:
-			hint = "Esc:back"
+	if !v.WPSActive && (v.WPSFoundPSK != "" || v.WPSFoundPIN != "") {
+		for len(lines) < h-1 {
+			lines = append(lines, "")
 		}
-	}
-	lines = append(lines, " "+muted.Render(v.Marquee.Truncate(hint, max(6, w-2))))
-	if len(lines) > h && h >= 2 {
-		lines = append(lines[:h-1], lines[len(lines)-1])
+		hint := "p:retry psk  Esc:back"
+		if v.WPSFoundPSK != "" {
+			hint = "c:connect  Esc:back"
+		}
+		lines = append(lines, " "+ok.Render(v.Marquee.Truncate(hint, max(6, w-1))))
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }

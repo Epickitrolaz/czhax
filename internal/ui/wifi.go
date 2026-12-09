@@ -14,6 +14,7 @@ type WifiView struct {
 	Selected   int
 	Scroll     int
 	Scanning   bool
+	ASCII      bool
 	Interfaces []wifi.Interface
 	Marquee    Marquee
 }
@@ -65,16 +66,15 @@ func (v *WifiView) MoveScroll(delta int, w, h int, pal theme.Palette) {
 }
 
 func (v WifiView) BuildRows(w int, pal theme.Palette, inf wifi.Interface) []string {
-	sec := styleSecondaryBold(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
 	danger := styleDangerBold(pal)
 	muted := styleMuted(pal)
 	txt := styleText(pal)
 
-	valW := max(6, w-8)
+	const labelW = 6
+	valW := max(6, w-labelW-2)
 
-	// State line
 	var stateView string
 	if inf.Up {
 		stateView = ok.Render("UP")
@@ -86,7 +86,6 @@ func (v WifiView) BuildRows(w int, pal theme.Palette, inf wifi.Interface) []stri
 		stateView = danger.Render("DOWN")
 	}
 
-	// Mode line
 	modeStr := inf.Mode
 	if modeStr == "" {
 		modeStr = "unknown"
@@ -96,7 +95,6 @@ func (v WifiView) BuildRows(w int, pal theme.Palette, inf wifi.Interface) []stri
 		modeStyled = warn.Render(modeStr)
 	}
 
-	// Vendor / Product line
 	vendorStr := joinNonEmpty(" ", inf.Manufacturer, inf.Product)
 	if inf.Manufacturer != "" && inf.Product != "" && strings.Contains(strings.ToLower(inf.Product), strings.ToLower(inf.Manufacturer)) {
 		vendorStr = inf.Product
@@ -106,7 +104,6 @@ func (v WifiView) BuildRows(w int, pal theme.Palette, inf wifi.Interface) []stri
 		vendorView = txt.Render(v.Marquee.Truncate(vendorStr, valW))
 	}
 
-	// Driver / Bus line
 	driverView := muted.Render("n/a")
 	if inf.Driver != "" && inf.Bus != "" {
 		driverView = txt.Render(v.Marquee.Truncate(inf.Driver+" ("+inf.Bus+")", valW))
@@ -116,42 +113,41 @@ func (v WifiView) BuildRows(w int, pal theme.Palette, inf wifi.Interface) []stri
 		driverView = txt.Render(v.Marquee.Truncate(inf.Bus, valW))
 	}
 
-	// MAC line
 	macView := muted.Render("n/a")
 	if inf.MAC != "" {
 		macView = txt.Render(v.Marquee.Truncate(inf.MAC, valW))
 	}
 
 	rows := []string{
-		" " + sec.Render("State  ") + stateView,
-		" " + sec.Render("Mode   ") + modeStyled,
-		" " + sec.Render("Vendor ") + vendorView,
-		" " + sec.Render("Driver ") + driverView,
-		" " + sec.Render("MAC    ") + macView,
+		PaneRowStyled("State", stateView, labelW, w, pal),
+		PaneRowStyled("Mode", modeStyled, labelW, w, pal),
+		PaneRowStyled("Vendor", vendorView, labelW, w, pal),
+		PaneRowStyled("Driver", driverView, labelW, w, pal),
+		PaneRowStyled("MAC", macView, labelW, w, pal),
 	}
 
 	if inf.Phy != "" || inf.Bands != "" {
 		phyStr := joinNonEmpty(" · ", inf.Phy, inf.Bands)
-		rows = append(rows, " "+sec.Render("Phy    ")+txt.Render(v.Marquee.Truncate(phyStr, valW)))
+		rows = append(rows, PaneRowStyled("Phy", txt.Render(v.Marquee.Truncate(phyStr, valW)), labelW, w, pal))
 	}
 	if inf.SSID != "" {
-		rows = append(rows, " "+sec.Render("SSID   ")+ok.Render(v.Marquee.Truncate(inf.SSID, valW)))
+		rows = append(rows, PaneRowStyled("SSID", ok.Render(v.Marquee.Truncate(inf.SSID, valW)), labelW, w, pal))
 	}
 	if inf.Channel != "" {
-		rows = append(rows, " "+sec.Render("Chan   ")+txt.Render(v.Marquee.Truncate(inf.Channel, valW)))
+		rows = append(rows, PaneRowStyled("Chan", txt.Render(v.Marquee.Truncate(inf.Channel, valW)), labelW, w, pal))
 	}
 	if inf.TxPower != "" {
-		rows = append(rows, " "+sec.Render("TxPwr  ")+txt.Render(v.Marquee.Truncate(inf.TxPower, valW)))
+		rows = append(rows, PaneRowStyled("TxPwr", txt.Render(v.Marquee.Truncate(inf.TxPower, valW)), labelW, w, pal))
 	}
 	if len(inf.Addrs) > 0 {
-		rows = append(rows, " "+sec.Render("IP     ")+txt.Render(v.Marquee.Truncate(strings.Join(inf.Addrs, ", "), valW)))
+		rows = append(rows, PaneRowStyled("IP", txt.Render(v.Marquee.Truncate(strings.Join(inf.Addrs, ", "), valW)), labelW, w, pal))
 	}
 	if inf.VendorID != "" || inf.ProductID != "" {
 		hwID := strings.Trim(inf.VendorID+":"+inf.ProductID, ":")
-		rows = append(rows, " "+sec.Render("HW ID  ")+muted.Render(v.Marquee.Truncate(hwID, valW)))
+		rows = append(rows, PaneRowStyled("HW ID", muted.Render(v.Marquee.Truncate(hwID, valW)), labelW, w, pal))
 	}
 	if inf.MTU > 0 {
-		rows = append(rows, " "+sec.Render("MTU    ")+muted.Render(strconv.Itoa(inf.MTU)))
+		rows = append(rows, PaneRowStyled("MTU", muted.Render(strconv.Itoa(inf.MTU)), labelW, w, pal))
 	}
 
 	return rows
@@ -161,14 +157,18 @@ func (v WifiView) RenderLines(w, h int, pal theme.Palette, focused bool) []strin
 	muted := styleMuted(pal)
 
 	if len(v.Interfaces) == 0 {
-		var out []string
+		badge := RenderBadge(BadgeIdle, pal)
+		msg := "No WiFi interfaces found"
 		if v.Scanning {
-			out = []string{" " + muted.Render("Scanning WiFi interfaces...")}
-		} else {
-			out = []string{
-				" " + muted.Render("No WiFi interfaces found"),
-				" " + muted.Render("Press r to rescan"),
-			}
+			badge = RenderBadge(BadgeRun, pal)
+			msg = "Scanning WiFi interfaces…"
+		}
+		out := []string{
+			PaneHeader("WiFi Radios", badge, w, pal),
+			" " + muted.Render(msg),
+		}
+		if !v.Scanning {
+			out = append(out, " "+muted.Render("r: rescan"))
 		}
 		return SplitLinesPadded(out, w, h)
 	}
@@ -179,7 +179,7 @@ func (v WifiView) RenderLines(w, h int, pal theme.Palette, focused bool) []strin
 		names[i] = inf.Name
 	}
 
-	header := renderSelectorBar(names, selIdx, w, pal, focused)
+	header := renderSelectorBar(names, selIdx, w, pal, focused, v.ASCII)
 	if h <= 1 {
 		return SplitLinesPadded([]string{header}, w, h)
 	}
@@ -204,7 +204,7 @@ func (v WifiView) RenderLines(w, h int, pal theme.Palette, focused bool) []strin
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
-func renderSelectorBar(names []string, selected, w int, pal theme.Palette, focused bool) string {
+func renderSelectorBar(names []string, selected, w int, pal theme.Palette, focused, ascii bool) string {
 	accent := styleAccent(pal)
 	muted := styleMuted(pal)
 	sel := styleSelected(pal)
@@ -213,9 +213,9 @@ func renderSelectorBar(names []string, selected, w int, pal theme.Palette, focus
 	badgeStr := muted.Render(badge)
 	badgeW := lipgloss.Width(badgeStr)
 
-	avail := w - 1 - badgeW - 1
+	avail := w - badgeW - 1
 	if avail < 8 {
-		avail = w - 1
+		avail = w
 		badgeStr = ""
 	}
 
@@ -245,10 +245,14 @@ func renderSelectorBar(names []string, selected, w int, pal theme.Palette, focus
 		start++
 	}
 
+	morePrev := "‹"
+	if ascii {
+		morePrev = "<"
+	}
 	var parts []string
 	used := 0
 	if start > 0 {
-		parts = append(parts, muted.Render("‹"))
+		parts = append(parts, muted.Render(morePrev))
 		used += 2
 	}
 	for i := start; i < len(names); i++ {
@@ -265,7 +269,7 @@ func renderSelectorBar(names []string, selected, w int, pal theme.Palette, focus
 		used += sep + pw
 	}
 
-	left := " " + strings.Join(parts, " ")
+	left := strings.Join(parts, " ")
 	if badgeStr == "" {
 		return FitLine(left, w)
 	}

@@ -56,6 +56,7 @@ type LocalDHCPView struct {
 
 	Note      string
 	NoteIsErr bool
+	ASCII     bool
 	Marquee   Marquee
 }
 
@@ -245,10 +246,8 @@ func (v *LocalDHCPView) Finish(seq int, err error) {
 }
 
 func (v LocalDHCPView) RenderLines(w, h int, pal theme.Palette, focused bool) []string {
-	hdr := styleAccent(pal)
 	mut := styleMuted(pal)
 	sec := styleSecondary(pal)
-	sel := styleSelected(pal)
 	txt := styleText(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
@@ -259,9 +258,9 @@ func (v LocalDHCPView) RenderLines(w, h int, pal theme.Palette, focused bool) []
 		if !v.Probe {
 			kind = "Flood"
 		}
-		head := fmt.Sprintf("● %s %s %d/s %s", kind, v.EffectiveIface(), v.Rate, formatClock(int(v.Elapsed.Seconds())))
+		head := fmt.Sprintf("%s %s · %d/s · %s", kind, v.EffectiveIface(), v.Rate, formatClock(int(v.Elapsed.Seconds())))
 		lines := []string{
-			ok.Render(v.Marquee.FitLine(head, w)),
+			PaneHeaderMarquee(head, RenderBadge(BadgeRun, pal), w, pal, v.Marquee),
 			sec.Render(v.Marquee.FitLine(v.Stats, w)),
 		}
 		if v.Err != "" {
@@ -278,33 +277,32 @@ func (v LocalDHCPView) RenderLines(w, h int, pal theme.Palette, focused bool) []
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 
-	head := "DHCP starvation"
+	badge := RenderBadge(BadgeIdle, pal)
+	if v.Err != "" {
+		badge = RenderBadge(BadgeErr, pal)
+	}
+	lines := []string{PaneHeaderMarquee("DHCP Starvation", badge, w, pal, v.Marquee)}
 	if v.Note != "" {
 		st := ok
 		if v.NoteIsErr {
 			st = bad
 		}
-		lines := []string{
-			hdr.Render(v.Marquee.FitLine(head, w)),
-			st.Render(v.Marquee.FitLine(v.Note, w)),
-		}
-		return v.appendDHCPFields(lines, w, h, pal, focused, txt, sec, mut, sel, ok, warn)
-	}
-	lines := []string{hdr.Render(v.Marquee.FitLine(head, w))}
-	if v.Err != "" {
+		lines = append(lines, st.Render(v.Marquee.FitLine(v.Note, w)))
+	} else if v.Err != "" {
 		lines = append(lines, bad.Render(v.Marquee.FitLine(v.Err, w)))
 	} else if v.wirelessSelected() {
 		lines = append(lines, warn.Render(v.Marquee.FitLine("WiFi client: AP may drop spoofed MACs", w)))
 	}
-	return v.appendDHCPFields(lines, w, h, pal, focused, txt, sec, mut, sel, ok, warn)
+	return v.appendDHCPFields(lines, w, h, pal, focused, txt, ok, warn)
 }
 
 func (v LocalDHCPView) appendDHCPFields(lines []string, w, h int, pal theme.Palette, focused bool,
-	txt, sec, mut, sel, ok, warn lipgloss.Style) []string {
+	txt, ok, warn lipgloss.Style) []string {
 
 	body := max(1, h-len(lines))
 	fields := v.fields()
 	start, end := ScrollWindow(len(fields), v.Cursor, body)
+	const labelW = 8
 	for i := start; i < end; i++ {
 		var lbl, val string
 		style := txt
@@ -331,7 +329,7 @@ func (v LocalDHCPView) appendDHCPFields(lines []string, w, h int, pal theme.Pale
 				val, style = "Start flood", warn
 			}
 		}
-		lines = append(lines, fieldRow(w, focused, i == v.Cursor, lbl, val, style, sec, mut, sel))
+		lines = append(lines, FormRow(lbl, val, labelW, i == v.Cursor, focused, v.ASCII, style, w, pal))
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }

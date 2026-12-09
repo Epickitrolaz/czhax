@@ -11,7 +11,6 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/czhax/czhax/internal/config"
 	"github.com/czhax/czhax/internal/theme"
 	"github.com/czhax/czhax/internal/wifi"
 )
@@ -77,6 +76,7 @@ type WifiScanView struct {
 	Mode         WifiScanMode
 	PrevMode     WifiScanMode
 	DetailReturn WifiScanMode
+	ASCII        bool
 	Interfaces   []wifi.Interface
 	ScanIface    string
 	Scanning     bool
@@ -824,7 +824,6 @@ func (v WifiScanView) RenderLines(w, h int, pal theme.Palette, focused bool) []s
 
 func (v WifiScanView) renderList(w, h int, pal theme.Palette, focused bool) []string {
 	accent := styleAccent(pal)
-	sec := styleSecondaryBold(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
 	danger := styleDangerBold(pal)
@@ -840,39 +839,40 @@ func (v WifiScanView) renderList(w, h int, pal theme.Palette, focused bool) []st
 			break
 		}
 	}
-	ifacePart := sec.Render("If:") + accent.Render(v.Marquee.Truncate(ifaceName, max(5, w-22)))
+
+	title := "WiFi " + ifaceName
 	if len(ifaces) > 1 {
-		ifacePart += muted.Render("◂▸")
+		if v.ASCII {
+			title += "<>"
+		} else {
+			title += "◂▸"
+		}
 	}
-	ifacePart += muted.Render("·") + ok.Render(v.ColorModeLabel())
+	title += " · " + v.ColorModeLabel()
+	if ifaceBands != "" && len(title)+1+len(ifaceBands) <= w-8 {
+		title += " " + ifaceBands
+	}
 
-	var rightPart string
+	var badge string
 	switch {
-	case v.Connecting:
-		rightPart = warn.Render("conn…")
-	case v.Scanning:
-		rightPart = warn.Render("scanning…")
+	case v.Connecting || v.Scanning:
+		badge = RenderBadge(BadgeRun, pal)
 	case v.ScanErr != "":
-		rightPart = danger.Render("err ") + sec.Render("[s]") + muted.Render("Scan")
+		badge = RenderBadge(BadgeErr, pal)
 	case v.HasScanned:
-		rightPart = muted.Render(fmt.Sprintf("%d APs ", len(v.Networks))) + sec.Render("[s]") + muted.Render("Scan")
+		badge = RenderInfoBadge(fmt.Sprintf("%d APs", len(v.Networks)), pal)
 	default:
-		rightPart = sec.Render("[s]") + muted.Render("Scan")
+		badge = RenderBadge(BadgeIdle, pal)
 	}
 
-	rightW := lipgloss.Width(rightPart)
-	leftMax := max(6, w-rightW-3)
-	if ifaceBands != "" && lipgloss.Width(ifacePart)+1+len(ifaceBands) <= leftMax {
-		ifacePart += " " + muted.Render(ifaceBands)
-	}
-	header := " " + v.Marquee.FitLine(ifacePart, leftMax) + " " + rightPart + " "
+	header := PaneHeaderMarquee(title, badge, w, pal, v.Marquee)
 	if h <= 1 {
 		return v.Marquee.SplitLinesPadded([]string{header}, w, h)
 	}
 
-	showBottom := (h >= 11 || v.Note != "") && h >= 4
+	hasStatus := v.Note != "" || v.WPSNote != ""
 	listH := h - 1
-	if showBottom {
+	if hasStatus && h >= 4 {
 		listH = h - 2
 	}
 
@@ -880,20 +880,20 @@ func (v WifiScanView) renderList(w, h int, pal theme.Palette, focused bool) []st
 
 	switch {
 	case v.Scanning && len(v.Networks) == 0:
-		lines = append(lines, " "+warn.Render(v.Marquee.Truncate("Scanning "+ifaceName+"...", max(6, w-2))))
+		lines = append(lines, " "+warn.Render(v.Marquee.Truncate("Scanning "+ifaceName+"…", max(6, w-1))))
 
 	case v.ScanErr != "" && len(v.Networks) == 0:
-		lines = append(lines, " "+danger.Render("Scan failed:"))
-		lines = append(lines, " "+muted.Render(v.Marquee.Truncate(v.ScanErr, max(6, w-2))))
-		lines = append(lines, " "+muted.Render("Press s to retry"))
+		lines = append(lines, " "+danger.Render("Scan failed"))
+		lines = append(lines, " "+muted.Render(v.Marquee.Truncate(v.ScanErr, max(6, w-1))))
+		lines = append(lines, " "+muted.Render("s: retry"))
 
 	case len(v.Networks) == 0:
 		if !v.HasScanned {
 			lines = append(lines, " "+muted.Render("No scan yet"))
-			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("Press s or ⏎ to scan "+ifaceName, max(6, w-2))))
+			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("s / Ent: scan "+ifaceName, max(6, w-1))))
 		} else {
-			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("No networks on "+ifaceName, max(6, w-2))))
-			lines = append(lines, " "+muted.Render("Press s to rescan"))
+			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("No networks on "+ifaceName, max(6, w-1))))
+			lines = append(lines, " "+muted.Render("s: rescan"))
 		}
 
 	default:
@@ -906,27 +906,28 @@ func (v WifiScanView) renderList(w, h int, pal theme.Palette, focused bool) []st
 			sigTxt := fmt.Sprintf("%3d%%", n.Signal)
 			rightPlain := sigTxt + " " + secLbl
 			rightPlainW := lipgloss.Width(rightPlain)
-			ssidW := max(4, w-2-1-rightPlainW-1)
+			ssidW := max(4, w-3-rightPlainW-1)
 			ssidTxt := v.Marquee.FitLine(n.DisplaySSID(), ssidW)
 			inUse := v.NetworkInUse(n)
 			ssidColor := v.NetworkColor(n, pal)
 			ssidStyle := lipgloss.NewStyle().Foreground(ssidColor)
 
+			mark := " "
+			if inUse {
+				mark = "*"
+			}
+			pfxPlain := SelectionMarker(selected, v.ASCII)
 			if selected && focused {
-				mark := " "
-				if inUse {
-					mark = "*"
-				}
-				row := fmt.Sprintf("▸%s%s %s ", mark, ssidTxt, rightPlain)
-				lines = append(lines, sel.Width(w).Render(Truncate(row, w)))
+				row := fmt.Sprintf("%s%s%s %s", pfxPlain, mark, ssidTxt, rightPlain)
+				lines = append(lines, sel.Render(FitLine(row, w)))
 			} else {
-				pfx := " "
+				pfx := pfxPlain
 				if selected {
-					pfx = accent.Render("▸")
+					pfx = accent.Render(pfxPlain)
 				}
-				mark := " "
+				markView := mark
 				if inUse {
-					mark = ok.Render("*")
+					markView = ok.Render("*")
 				}
 				ssidStyled := ssidStyle.Render(ssidTxt)
 				if strings.TrimSpace(n.SSID) == "" {
@@ -938,13 +939,13 @@ func (v WifiScanView) renderList(w, h int, pal theme.Palette, focused bool) []st
 				} else if n.Signal >= 30 {
 					sigStyle = warn
 				}
-				row := pfx + mark + ssidStyled + " " + sigStyle.Render(sigTxt) + " " + muted.Render(secLbl)
+				row := pfx + markView + ssidStyled + " " + sigStyle.Render(sigTxt) + " " + muted.Render(secLbl)
 				lines = append(lines, row)
 			}
 		}
 	}
 
-	if showBottom {
+	if hasStatus && h >= 4 {
 		for len(lines) < h-1 {
 			lines = append(lines, "")
 		}
@@ -953,18 +954,9 @@ func (v WifiScanView) renderList(w, h int, pal theme.Palette, focused bool) []st
 			if v.NoteIsErr {
 				st = danger
 			}
-			lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-2))))
+			lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-1))))
 		} else if v.WPSNote != "" {
-			lines = append(lines, " "+warn.Render(v.Marquee.Truncate(v.WPSNote, max(6, w-2))))
-		} else {
-			hint := "⏎:act s:scan o:color Esc:tabs"
-			if v.ColorMode == config.WiFiColorOneShot {
-				vuln, wps := v.VulnerableCount()
-				if wps > 0 {
-					hint = fmt.Sprintf("⏎:act s:scan o:color %d/%d vuln", vuln, wps)
-				}
-			}
-			lines = append(lines, " "+muted.Render(v.Marquee.Truncate(hint, max(6, w-2))))
+			lines = append(lines, " "+warn.Render(v.Marquee.Truncate(v.WPSNote, max(6, w-1))))
 		}
 	}
 
@@ -977,43 +969,36 @@ func (v WifiScanView) renderActions(w, h int, pal theme.Palette, focused bool) [
 		return v.renderList(w, h, pal, focused)
 	}
 
-	accent := styleAccent(pal)
 	okStyle := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
 	danger := styleDangerBold(pal)
 	muted := styleMuted(pal)
-	txt := styleText(pal)
-	sel := styleSelected(pal)
 
-	rightPlain := fmt.Sprintf("%d%% %s", net.Signal, compactSec(net.ShortSecurity(), w))
-	titleW := max(6, w-len([]rune(rightPlain))-3)
 	sigStyle := danger
 	if net.Signal >= 60 {
 		sigStyle = okStyle
 	} else if net.Signal >= 30 {
 		sigStyle = warn
 	}
-	header := " " + FitLine(muted.Render("◂ ")+accent.Render(v.Marquee.Truncate(net.DisplaySSID(), max(4, titleW-2))), titleW) +
-		" " + sigStyle.Render(fmt.Sprintf("%d%%", net.Signal)) + " " + muted.Render(compactSec(net.ShortSecurity(), w)) + " "
+	badge := sigStyle.Render(fmt.Sprintf("%d%%", net.Signal)) + " " + muted.Render(compactSec(net.ShortSecurity(), w))
+	header := PaneHeaderMarquee(DrillTitle(net.DisplaySSID(), v.ASCII), badge, w, pal, v.Marquee)
 	if h <= 1 {
 		return v.Marquee.SplitLinesPadded([]string{header}, w, h)
 	}
 
 	lines := []string{header}
-	showSummary := h >= 8
-	if showSummary {
+	if h >= 9 {
 		sub := joinNonEmpty(" · ", net.BSSID, prefixIfNonEmpty("ch ", net.Channel))
 		if sub == "" {
 			sub = net.ShortSecurity()
 		}
-		lines = append(lines, " "+muted.Render(v.Marquee.Truncate(sub, max(6, w-2))))
+		lines = append(lines, " "+muted.Render(v.Marquee.Truncate(sub, max(6, w-1))))
 	}
 
 	items := wifiActions
-
-	showBottom := (h >= 8 || v.Note != "") && h >= 4
+	hasNote := v.Note != "" && h >= 4
 	listH := h - len(lines)
-	if showBottom {
+	if hasNote {
 		listH--
 	}
 	if listH < 1 {
@@ -1024,53 +1009,38 @@ func (v WifiScanView) renderActions(w, h int, pal theme.Palette, focused bool) [
 	start, end := ScrollWindow(len(items), cursor, listH)
 	for i := start; i < end; i++ {
 		it := items[i]
-		selected := i == cursor
-		nameW := max(8, w-len(it.val)-5)
-		if selected && focused {
-			row := fmt.Sprintf(" ▸ %s %s", v.Marquee.FitLine(it.name, nameW), it.val)
-			lines = append(lines, sel.Width(w).Render(Truncate(row, w)))
-		} else {
-			pfx := "   "
-			if selected {
-				pfx = accent.Render(" ▸ ")
-			}
-			valStyle := muted
-			if it.ok {
-				valStyle = okStyle
-			} else if it.warn {
-				valStyle = warn
-			}
-			lines = append(lines, fmt.Sprintf("%s%s %s", pfx, txt.Render(v.Marquee.FitLine(it.name, nameW)), valStyle.Render(it.val)))
+		valStyle := muted
+		if it.ok {
+			valStyle = okStyle
+		} else if it.warn {
+			valStyle = warn
 		}
+		lines = append(lines, MenuRow(it.name, it.val, i == cursor, focused, v.ASCII, valStyle, w, pal))
 	}
 
-	if showBottom {
+	if hasNote {
 		for len(lines) < h-1 {
 			lines = append(lines, "")
 		}
-		if v.Note != "" {
-			st := okStyle
-			if v.NoteIsErr {
-				st = danger
-			}
-			lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-2))))
-		} else {
-			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("↑↓:sel  ⏎:run  Esc:back", max(6, w-2))))
+		st := okStyle
+		if v.NoteIsErr {
+			st = danger
 		}
+		lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-1))))
 	}
 
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
 func (v WifiScanView) buildDetailRows(w int, pal theme.Palette, net wifi.Network) []string {
-	sec := styleSecondaryBold(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
 	danger := styleDangerBold(pal)
 	muted := styleMuted(pal)
 	txt := styleText(pal)
 
-	valW := max(6, w-8)
+	const labelW = 6
+	valW := max(6, w-labelW-2)
 
 	ssidVal := txt.Render(v.Marquee.Truncate(net.DisplaySSID(), valW))
 	if strings.TrimSpace(net.SSID) == "" {
@@ -1104,24 +1074,24 @@ func (v WifiScanView) buildDetailRows(w int, pal theme.Palette, net wifi.Network
 	}
 
 	rows := []string{
-		" " + sec.Render("SSID   ") + ssidVal,
-		" " + sec.Render("BSSID  ") + bssidVal,
-		" " + sec.Render("Signal ") + sigStyle.Render(v.Marquee.Truncate(sigStr, valW)),
-		" " + sec.Render("Sec    ") + txt.Render(v.Marquee.Truncate(secStr, valW)),
-		" " + sec.Render("State  ") + stateVal,
+		PaneRowStyled("SSID", ssidVal, labelW, w, pal),
+		PaneRowStyled("BSSID", bssidVal, labelW, w, pal),
+		PaneRowStyled("Signal", sigStyle.Render(v.Marquee.Truncate(sigStr, valW)), labelW, w, pal),
+		PaneRowStyled("Sec", txt.Render(v.Marquee.Truncate(secStr, valW)), labelW, w, pal),
+		PaneRowStyled("State", stateVal, labelW, w, pal),
 	}
 
 	chanStr := joinNonEmpty(" · ", prefixIfNonEmpty("ch ", net.Channel), net.Freq)
 	if chanStr != "" {
-		rows = append(rows, " "+sec.Render("Chan   ")+txt.Render(v.Marquee.Truncate(chanStr, valW)))
+		rows = append(rows, PaneRowStyled("Chan", txt.Render(v.Marquee.Truncate(chanStr, valW)), labelW, w, pal))
 	}
 	if net.Rate != "" {
-		rows = append(rows, " "+sec.Render("Rate   ")+txt.Render(v.Marquee.Truncate(net.Rate, valW)))
+		rows = append(rows, PaneRowStyled("Rate", txt.Render(v.Marquee.Truncate(net.Rate, valW)), labelW, w, pal))
 	}
 	if net.Mode != "" {
-		rows = append(rows, " "+sec.Render("Mode   ")+txt.Render(v.Marquee.Truncate(net.Mode, valW)))
+		rows = append(rows, PaneRowStyled("Mode", txt.Render(v.Marquee.Truncate(net.Mode, valW)), labelW, w, pal))
 	}
-	rows = append(rows, " "+sec.Render("ScanIf ")+muted.Render(v.Marquee.Truncate(v.EffectiveScanIface(), valW)))
+	rows = append(rows, PaneRowStyled("ScanIf", muted.Render(v.Marquee.Truncate(v.EffectiveScanIface(), valW)), labelW, w, pal))
 	if info, ok := v.WPSInfoFor(net); ok {
 		wpsVal := info.Label()
 		if !info.WPS {
@@ -1129,7 +1099,7 @@ func (v WifiScanView) buildDetailRows(w int, pal theme.Palette, net wifi.Network
 		} else if info.Vulnerable(v.VulnList) {
 			wpsVal += " · vuln"
 		}
-		rows = append(rows, " "+sec.Render("WPS    ")+txt.Render(v.Marquee.Truncate(wpsVal, valW)))
+		rows = append(rows, PaneRowStyled("WPS", txt.Render(v.Marquee.Truncate(wpsVal, valW)), labelW, w, pal))
 	}
 
 	return rows
@@ -1141,23 +1111,17 @@ func (v WifiScanView) renderDetail(w, h int, pal theme.Palette, focused bool) []
 		return v.renderList(w, h, pal, focused)
 	}
 
-	accent := styleAccent(pal)
-	sec := styleSecondaryBold(pal)
 	okStyle := styleSuccessBold(pal)
 	danger := styleDangerBold(pal)
-	muted := styleMuted(pal)
 
-	action := sec.Render("[⏎]") + okStyle.Render("Conn")
-	actionW := lipgloss.Width(action)
-	titleW := max(6, w-actionW-3)
-	header := " " + FitLine(muted.Render("◂ ")+accent.Render(v.Marquee.Truncate(net.DisplaySSID(), max(4, titleW-2))), titleW) + " " + action + " "
+	header := PaneHeaderMarquee(DrillTitle(net.DisplaySSID(), v.ASCII), RenderInfoBadge(compactSec(net.ShortSecurity(), w), pal), w, pal, v.Marquee)
 	if h <= 1 {
 		return v.Marquee.SplitLinesPadded([]string{header}, w, h)
 	}
 
-	showBottom := (h >= 10 || v.Note != "") && h >= 4
+	hasNote := v.Note != "" && h >= 4
 	detailH := h - 1
-	if showBottom {
+	if hasNote {
 		detailH = h - 2
 	}
 
@@ -1169,19 +1133,15 @@ func (v WifiScanView) renderDetail(w, h int, pal theme.Palette, focused bool) []
 	lines := []string{header}
 	lines = append(lines, rows[sc:end]...)
 
-	if showBottom {
+	if hasNote {
 		for len(lines) < h-1 {
 			lines = append(lines, "")
 		}
-		if v.Note != "" {
-			st := okStyle
-			if v.NoteIsErr {
-				st = danger
-			}
-			lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-2))))
-		} else {
-			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("↑↓:scroll  ⏎:conn  Esc:back", max(6, w-2))))
+		st := okStyle
+		if v.NoteIsErr {
+			st = danger
 		}
+		lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-1))))
 	}
 
 	return v.Marquee.SplitLinesPadded(lines, w, h)
@@ -1189,36 +1149,30 @@ func (v WifiScanView) renderDetail(w, h int, pal theme.Palette, focused bool) []
 
 func (v WifiScanView) renderPickIface(w, h int, pal theme.Palette, focused bool) []string {
 	net, _ := v.SelectedNetwork()
-	accent := styleAccent(pal)
-	sec := styleSecondaryBold(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
 	danger := styleDangerBold(pal)
-	muted := styleMuted(pal)
-	txt := styleText(pal)
-	sel := styleSelected(pal)
 
+	badge := RenderBadge(BadgeIdle, pal)
+	if v.Connecting {
+		badge = RenderBadge(BadgeRun, pal)
+	}
 	lines := []string{
-		" " + accent.Render(v.Marquee.Truncate("Connect: "+net.DisplaySSID(), max(6, w-2))),
+		PaneHeaderMarquee(DrillTitle("Connect · "+net.DisplaySSID(), v.ASCII), badge, w, pal, v.Marquee),
 	}
 	if h <= 1 {
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 
 	if v.Connecting {
-		lines = append(lines, " "+warn.Render(v.Marquee.Truncate("Connecting via "+v.ConnectIface+"...", max(6, w-2))))
+		lines = append(lines, " "+warn.Render(v.Marquee.Truncate("Connecting via "+v.ConnectIface+"…", max(6, w-1))))
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 
-	lines = append(lines, " "+sec.Render("Use which interface?"))
-	if h <= 2 {
-		return SplitLinesPadded(lines, w, h)
-	}
-
-	showBottom := h >= 5
-	listH := h - 2
-	if showBottom {
-		listH = h - 3
+	hasErr := v.ConnectErr != "" && h >= 4
+	listH := h - 1
+	if hasErr {
+		listH--
 	}
 
 	ifaces := v.AvailableIfaces()
@@ -1226,10 +1180,10 @@ func (v WifiScanView) renderPickIface(w, h int, pal theme.Palette, focused bool)
 	start, end := ScrollWindow(len(ifaces), cursor, max(1, listH))
 	for i := start; i < end; i++ {
 		inf := ifaces[i]
-		selected := i == cursor
-
 		stPlain := "DOWN"
+		stStyle := danger
 		if inf.Up {
+			stStyle = ok
 			if inf.SSID != "" {
 				stPlain = "UP:" + inf.SSID
 			} else {
@@ -1237,134 +1191,77 @@ func (v WifiScanView) renderPickIface(w, h int, pal theme.Palette, focused bool)
 			}
 		} else if strings.EqualFold(inf.Mode, "monitor") {
 			stPlain = "MON"
+			stStyle = warn
 		}
-
-		maxStW := max(4, w/2-1)
-		stPlain = v.Marquee.Truncate(stPlain, maxStW)
-		nameW := max(5, w-5-lipgloss.Width(stPlain))
-		nameTxt := v.Marquee.FitLine(inf.Name, nameW)
-
-		if selected && focused {
-			row := fmt.Sprintf(" ▸ %s %s ", nameTxt, stPlain)
-			lines = append(lines, sel.Width(w).Render(Truncate(row, w)))
-		} else {
-			pfx := "   "
-			if selected {
-				pfx = accent.Render(" ▸ ")
-			}
-			stStyle := danger
-			if inf.Up {
-				stStyle = ok
-			} else if strings.EqualFold(inf.Mode, "monitor") {
-				stStyle = warn
-			}
-			lines = append(lines, pfx+txt.Render(nameTxt)+" "+stStyle.Render(stPlain))
-		}
+		stPlain = v.Marquee.Truncate(stPlain, max(4, w/2-1))
+		lines = append(lines, MenuRow(inf.Name, stPlain, i == cursor, focused, v.ASCII, stStyle, w, pal))
 	}
 
-	if showBottom {
+	if hasErr {
 		for len(lines) < h-1 {
 			lines = append(lines, "")
 		}
-		if v.ConnectErr != "" {
-			lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.ConnectErr, max(6, w-2))))
-		} else {
-			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("⏎:choose  Esc:back", max(6, w-2))))
-		}
+		lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.ConnectErr, max(6, w-1))))
 	}
 
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
 func (v WifiScanView) renderSSIDInput(w, h int, pal theme.Palette) []string {
-	accent := styleAccent(pal)
-	sec := styleSecondaryBold(pal)
 	warn := styleWarningBold(pal)
-	danger := styleDangerBold(pal)
-	muted := styleMuted(pal)
-	txt := styleText(pal)
-
 	net, _ := v.SelectedNetwork()
-	lines := []string{
-		" " + accent.Render(v.Marquee.Truncate("Hidden AP ("+v.ConnectIface+")", max(6, w-2))),
-	}
 	if v.Connecting {
-		lines = append(lines, " "+warn.Render(v.Marquee.Truncate("Connecting via "+v.ConnectIface+"...", max(6, w-2))))
-		return v.Marquee.SplitLinesPadded(lines, w, h)
+		return v.Marquee.SplitLinesPadded([]string{
+			PaneHeaderMarquee(DrillTitle("Hidden AP ("+v.ConnectIface+")", v.ASCII), RenderBadge(BadgeRun, pal), w, pal, v.Marquee),
+			" " + warn.Render(v.Marquee.Truncate("Connecting via "+v.ConnectIface+"…", max(6, w-1))),
+		}, w, h)
 	}
-
-	lines = append(lines, " "+sec.Render("Enter SSID:"))
-	fieldW := max(6, w-5)
-	lines = append(lines, " > "+txt.Render(tailWindow(v.SSIDInput, fieldW-1)+"_"))
+	extra := ""
 	if net.BSSID != "" {
-		lines = append(lines, " "+muted.Render(v.Marquee.Truncate("BSSID: "+net.BSSID, max(6, w-2))))
+		extra = "BSSID: " + net.BSSID
 	}
-	if v.ConnectErr != "" {
-		lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.ConnectErr, max(6, w-2))))
-	}
-	if h >= 6 {
-		for len(lines) < h-1 {
-			lines = append(lines, "")
-		}
-		lines = append(lines, " "+muted.Render(v.Marquee.Truncate("⏎:next  Esc:back", max(6, w-2))))
-	}
-	return v.Marquee.SplitLinesPadded(lines, w, h)
+	return RenderPrompt(PromptOpts{
+		Title:    DrillTitle("Hidden AP ("+v.ConnectIface+")", v.ASCII),
+		Subtitle: "Enter SSID:",
+		Value:    v.SSIDInput,
+		Extra:    extra,
+		Err:      v.ConnectErr,
+		Focused:  true,
+	}, w, h, pal, v.Marquee)
 }
 
 func (v WifiScanView) renderPasswordInput(w, h int, pal theme.Palette) []string {
 	net, _ := v.SelectedNetwork()
-	accent := styleAccent(pal)
-	sec := styleSecondaryBold(pal)
 	warn := styleWarningBold(pal)
-	danger := styleDangerBold(pal)
-	muted := styleMuted(pal)
-	txt := styleText(pal)
 
 	ssid := net.SSID
 	if strings.TrimSpace(ssid) == "" {
 		ssid = v.SSIDInput
 	}
-
-	lines := []string{
-		" " + accent.Render(v.Marquee.Truncate(ssid+" ("+v.ConnectIface+")", max(6, w-2))),
-	}
+	title := DrillTitle(ssid+" ("+v.ConnectIface+")", v.ASCII)
 	if v.Connecting {
-		lines = append(lines, " "+warn.Render(v.Marquee.Truncate("Connecting "+ssid+"...", max(6, w-2))))
-		lines = append(lines, " "+muted.Render(v.Marquee.Truncate("Interface: "+v.ConnectIface, max(6, w-2))))
-		return v.Marquee.SplitLinesPadded(lines, w, h)
+		return v.Marquee.SplitLinesPadded([]string{
+			PaneHeaderMarquee(title, RenderBadge(BadgeRun, pal), w, pal, v.Marquee),
+			" " + warn.Render(v.Marquee.Truncate("Connecting "+ssid+"…", max(6, w-1))),
+			PaneRow("Iface", v.ConnectIface, 6, w, pal),
+		}, w, h)
 	}
-
-	lines = append(lines, " "+sec.Render(v.Marquee.Truncate("Password (blank=saved):", max(6, w-2))))
 
 	disp := v.Password
 	if !v.ShowPassword {
 		disp = strings.Repeat("•", utf8.RuneCountInString(v.Password))
 	}
-	fieldW := max(6, w-5)
-	lines = append(lines, " > "+txt.Render(tailWindow(disp, fieldW-1)+"_"))
-	lines = append(lines, " "+muted.Render(v.Marquee.Truncate("Sec: "+net.ShortSecurity(), max(6, w-2))))
-
-	if v.ConnectErr != "" {
-		lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.ConnectErr, max(6, w-2))))
-	}
-
-	if h >= 6 {
-		for len(lines) < h-1 {
-			lines = append(lines, "")
-		}
-		visLbl := "Tab:show"
-		if v.ShowPassword {
-			visLbl = "Tab:hide"
-		}
-		lines = append(lines, " "+muted.Render(v.Marquee.Truncate("⏎:conn  "+visLbl+"  Esc:back", max(6, w-2))))
-	}
-
-	return v.Marquee.SplitLinesPadded(lines, w, h)
+	return RenderPrompt(PromptOpts{
+		Title:    title,
+		Subtitle: "Password (blank=saved):",
+		Value:    disp,
+		Extra:    "Sec: " + net.ShortSecurity(),
+		Err:      v.ConnectErr,
+		Focused:  true,
+	}, w, h, pal, v.Marquee)
 }
 
 func (v WifiScanView) renderPentest(w, h int, pal theme.Palette) []string {
-	accent := styleAccent(pal)
-	sec := styleSecondaryBold(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
 	danger := styleDangerBold(pal)
@@ -1374,14 +1271,27 @@ func (v WifiScanView) renderPentest(w, h int, pal theme.Palette) []string {
 	net, _ := v.SelectedNetwork()
 	res := v.PentestResult
 
-	lines := []string{
-		" " + accent.Render(v.Marquee.Truncate("Pentest · "+v.PentestMode.String(), max(6, w-2))),
+	badge := RenderBadge(BadgeIdle, pal)
+	switch {
+	case v.PentestActive:
+		badge = RenderBadge(BadgeRun, pal)
+	case v.PentestErr != "":
+		badge = RenderBadge(BadgeErr, pal)
+	case res.HandshakeComplete || res.EAPOLFrames > 0 || res.DeauthFrames > 0:
+		badge = RenderBadge(BadgeReady, pal)
 	}
+
+	lines := []string{
+		PaneHeaderMarquee(DrillTitle("Pentest · "+v.PentestMode.String(), v.ASCII), badge, w, pal, v.Marquee),
+	}
+	const labelW = 6
+	valW := max(6, w-labelW-2)
+
 	ssid := net.DisplaySSID()
 	if strings.TrimSpace(net.SSID) == "" {
 		ssid = "<hidden>"
 	}
-	lines = append(lines, " "+sec.Render("AP     ")+txt.Render(v.Marquee.Truncate(ssid, max(6, w-8))))
+	lines = append(lines, PaneRow("AP", ssid, labelW, w, pal))
 
 	if h >= 4 {
 		iface := res.MonitorIface
@@ -1396,7 +1306,7 @@ func (v WifiScanView) renderPentest(w, h int, pal theme.Palette) []string {
 		if ch > 0 {
 			radio += fmt.Sprintf(" · ch %d", ch)
 		}
-		lines = append(lines, " "+sec.Render("Radio  ")+txt.Render(v.Marquee.Truncate(radio, max(6, w-8))))
+		lines = append(lines, PaneRow("Radio", radio, labelW, w, pal))
 	}
 
 	if h >= 5 {
@@ -1440,39 +1350,25 @@ func (v WifiScanView) renderPentest(w, h int, pal theme.Palette) []string {
 		case v.Note == "No handshake captured":
 			state = warn.Render("no capture")
 		}
-		line := " " + state
+		line := state
 		if phase != "" {
-			line += " " + muted.Render(v.Marquee.Truncate(phase, max(6, w-4-lipgloss.Width(state))))
+			line += " " + muted.Render(v.Marquee.Truncate(phase, max(6, valW-lipgloss.Width(state)-1)))
 		}
-		lines = append(lines, line)
+		lines = append(lines, PaneRowStyled("State", line, labelW, w, pal))
 	}
 
 	if h >= 6 {
-		parts := []string{sec.Render("EAPOL ") + txt.Render(fmt.Sprintf("%d", res.EAPOLFrames))}
+		stat := fmt.Sprintf("EAPOL %d", res.EAPOLFrames)
 		if v.PentestMode != wifi.PentestHandshake || res.DeauthFrames > 0 {
-			parts = append(parts, sec.Render("Deauth ")+txt.Render(fmt.Sprintf("%d", res.DeauthFrames)))
+			stat += fmt.Sprintf(" · Deauth %d", res.DeauthFrames)
 		}
-		lines = append(lines, " "+strings.Join(parts, muted.Render(" · ")))
+		lines = append(lines, PaneRowStyled("Count", txt.Render(stat), labelW, w, pal))
 	}
 
 	if v.PentestErr != "" {
-		lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.PentestErr, max(6, w-2))))
+		lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.PentestErr, max(6, w-1))))
 	} else if res.CapturePath != "" && !v.PentestActive {
-		lines = append(lines, " "+ok.Render("Saved ")+muted.Render(v.Marquee.Truncate(filepath.Base(res.CapturePath), max(6, w-8))))
-	}
-
-	if h >= 4 {
-		for len(lines) < h-1 {
-			lines = append(lines, "")
-		}
-		hint := "Esc:back"
-		if v.PentestActive {
-			hint = "Esc:stop"
-			if v.PentestMode == wifi.PentestDeauth {
-				hint = "any key:deauth  Esc:stop"
-			}
-		}
-		lines = append(lines, " "+muted.Render(v.Marquee.Truncate(hint, max(6, w-2))))
+		lines = append(lines, PaneRowStyled("Saved", ok.Render(v.Marquee.Truncate(filepath.Base(res.CapturePath), valW)), labelW, w, pal))
 	}
 
 	return v.Marquee.SplitLinesPadded(lines, w, h)

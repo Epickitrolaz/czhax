@@ -39,6 +39,7 @@ type NavKeyMode string
 
 const (
 	NavArrowsVim NavKeyMode = "arrows_vim"
+	NavWASD      NavKeyMode = "wasd"
 	NavArrows    NavKeyMode = "arrows"
 	NavFnSoft    NavKeyMode = "fn_soft"
 )
@@ -156,7 +157,7 @@ func (c *Config) normalize() {
 		c.Border = BorderCompact
 	}
 	switch c.NavMode {
-	case NavArrowsVim, NavArrows, NavFnSoft:
+	case NavArrowsVim, NavWASD, NavArrows, NavFnSoft:
 	default:
 		c.NavMode = NavArrowsVim
 	}

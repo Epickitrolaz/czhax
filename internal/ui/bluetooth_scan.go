@@ -96,6 +96,7 @@ type BluetoothScanView struct {
 	Mode         BTViewMode
 	PrevMode     BTViewMode
 	DetailReturn BTViewMode
+	ASCII        bool
 
 	WorkDir string
 
@@ -897,7 +898,6 @@ func (v BluetoothScanView) RenderLines(w, h int, pal theme.Palette, focused bool
 
 func (v BluetoothScanView) renderList(w, h int, pal theme.Palette, focused bool) []string {
 	accent := styleAccent(pal)
-	sec := styleSecondaryBold(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
 	danger := styleDangerBold(pal)
@@ -905,34 +905,36 @@ func (v BluetoothScanView) renderList(w, h int, pal theme.Palette, focused bool)
 	sel := styleSelected(pal)
 
 	hci := v.EffectiveHCI()
-	ifacePart := sec.Render("If:") + accent.Render(v.Marquee.Truncate(hci, max(5, w-22)))
+	title := "BT " + hci
 	if len(v.Adapters) > 1 {
-		ifacePart += muted.Render("◂▸")
+		if v.ASCII {
+			title += "<>"
+		} else {
+			title += "◂▸"
+		}
 	}
-	ifacePart += muted.Render("·") + ok.Render(v.ScanMode.Short())
+	title += " · " + v.ScanMode.Short()
 
-	var rightPart string
+	var badge string
 	switch {
 	case v.Scanning:
-		rightPart = warn.Render("scanning…")
+		badge = RenderBadge(BadgeRun, pal)
 	case v.ScanErr != "":
-		rightPart = danger.Render("err ") + sec.Render("[s]") + muted.Render("Scan")
+		badge = RenderBadge(BadgeErr, pal)
 	case v.HasScanned:
-		rightPart = muted.Render(fmt.Sprintf("%d devs ", len(v.Devices))) + sec.Render("[s]") + muted.Render("Scan")
+		badge = RenderInfoBadge(fmt.Sprintf("%d devs", len(v.Devices)), pal)
 	default:
-		rightPart = sec.Render("[s]") + muted.Render("Scan")
+		badge = RenderBadge(BadgeIdle, pal)
 	}
 
-	rightW := lipgloss.Width(rightPart)
-	leftMax := max(6, w-rightW-3)
-	header := " " + v.Marquee.FitLine(ifacePart, leftMax) + " " + rightPart + " "
+	header := PaneHeaderMarquee(title, badge, w, pal, v.Marquee)
 	if h <= 1 {
 		return v.Marquee.SplitLinesPadded([]string{header}, w, h)
 	}
 
-	showBottom := (h >= 11 || v.Note != "") && h >= 4
+	hasBottom := (v.Note != "" || v.ScanErr != "") && h >= 4
 	listH := h - 1
-	if showBottom {
+	if hasBottom {
 		listH = h - 2
 	}
 
@@ -940,20 +942,20 @@ func (v BluetoothScanView) renderList(w, h int, pal theme.Palette, focused bool)
 
 	switch {
 	case v.Scanning && len(v.Devices) == 0:
-		lines = append(lines, " "+warn.Render(v.Marquee.Truncate("Scanning "+hci+" ("+v.ScanMode.String()+")...", max(6, w-2))))
+		lines = append(lines, " "+warn.Render(v.Marquee.Truncate("Scanning "+hci+" ("+v.ScanMode.String()+")…", max(6, w-1))))
 
 	case v.ScanErr != "" && len(v.Devices) == 0:
-		lines = append(lines, " "+danger.Render("Scan failed:"))
-		lines = append(lines, " "+muted.Render(v.Marquee.Truncate(v.ScanErr, max(6, w-2))))
-		lines = append(lines, " "+muted.Render("Press s to retry"))
+		lines = append(lines, " "+danger.Render("Scan failed"))
+		lines = append(lines, " "+muted.Render(v.Marquee.Truncate(v.ScanErr, max(6, w-1))))
+		lines = append(lines, " "+muted.Render("s: retry"))
 
 	case len(v.Devices) == 0:
 		if !v.HasScanned {
 			lines = append(lines, " "+muted.Render("No scan yet"))
-			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("Press s or ⏎ to scan "+hci, max(6, w-2))))
+			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("s / Ent: scan "+hci, max(6, w-1))))
 		} else {
-			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("No devices on "+hci, max(6, w-2))))
-			lines = append(lines, " "+muted.Render("Press s to rescan"))
+			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("No devices on "+hci, max(6, w-1))))
+			lines = append(lines, " "+muted.Render("s: rescan"))
 		}
 
 	default:
@@ -963,6 +965,9 @@ func (v BluetoothScanView) renderList(w, h int, pal theme.Palette, focused bool)
 			selected := i == v.Cursor
 
 			kind := d.ShortKind()
+			if d.FastPair {
+				kind = "FP"
+			}
 			signal := d.SignalLabel()
 			mark := " "
 			if d.Connected {
@@ -970,23 +975,17 @@ func (v BluetoothScanView) renderList(w, h int, pal theme.Palette, focused bool)
 			}
 			rightPlain := fmt.Sprintf("%4s %s%s", signal, kind, mark)
 			rightW := lipgloss.Width(rightPlain)
-			nameW := max(4, w-2-1-rightW-1)
+			nameW := max(4, w-3-rightW-1)
 			nameTxt := v.Marquee.FitLine(d.DisplayName(), nameW)
-			if d.FastPair {
-				kind = "FP"
-				rightPlain = fmt.Sprintf("%4s FP%s", signal, mark)
-				rightW = lipgloss.Width(rightPlain)
-				nameW = max(4, w-2-1-rightW-1)
-				nameTxt = v.Marquee.FitLine(d.DisplayName(), nameW)
-			}
+			pfxPlain := SelectionMarker(selected, v.ASCII)
 
 			if selected && focused {
-				row := fmt.Sprintf("▸%s%s %s", mark, nameTxt, rightPlain)
-				lines = append(lines, sel.Width(w).Render(Truncate(row, w)))
+				row := fmt.Sprintf("%s%s%s %s", pfxPlain, mark, nameTxt, rightPlain)
+				lines = append(lines, sel.Render(FitLine(row, w)))
 			} else {
-				pfx := " "
+				pfx := pfxPlain
 				if selected {
-					pfx = accent.Render("▸")
+					pfx = accent.Render(pfxPlain)
 				}
 				sigStyle := danger
 				if d.HasRSSI {
@@ -1009,13 +1008,13 @@ func (v BluetoothScanView) renderList(w, h int, pal theme.Palette, focused bool)
 				if d.Connected {
 					markStyle = ok
 				}
-				row := pfx + markStyle.Render(mark) + nameTxt + " " + sigStyle.Render(fmt.Sprintf("%4s", signal)) + " " + kindStyle.Render(kind) + " "
+				row := pfx + markStyle.Render(mark) + nameTxt + " " + sigStyle.Render(fmt.Sprintf("%4s", signal)) + " " + kindStyle.Render(kind)
 				lines = append(lines, row)
 			}
 		}
 	}
 
-	if showBottom {
+	if hasBottom {
 		for len(lines) < h-1 {
 			lines = append(lines, "")
 		}
@@ -1024,11 +1023,9 @@ func (v BluetoothScanView) renderList(w, h int, pal theme.Palette, focused bool)
 			if v.NoteIsErr {
 				st = danger
 			}
-			lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-2))))
-		} else if v.ScanErr != "" {
-			lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.ScanErr, max(6, w-2))))
+			lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-1))))
 		} else {
-			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("⏎:act s:scan m:mode Esc:tabs", max(6, w-2))))
+			lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.ScanErr, max(6, w-1))))
 		}
 	}
 
@@ -1041,37 +1038,30 @@ func (v BluetoothScanView) renderActions(w, h int, pal theme.Palette, focused bo
 		return v.renderList(w, h, pal, focused)
 	}
 
-	accent := styleAccent(pal)
-	sec := styleSecondaryBold(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
 	danger := styleDangerBold(pal)
 	muted := styleMuted(pal)
-	txt := styleText(pal)
-	sel := styleSelected(pal)
 
-	rightPlain := sec.Render("Esc")
-	titleW := max(6, w-lipgloss.Width(rightPlain)-4)
-	header := " " + FitLine(muted.Render("◂ ")+accent.Render(v.Marquee.Truncate(dev.DisplayName(), max(4, titleW-2))), titleW) + " " + rightPlain + " "
+	header := PaneHeaderMarquee(DrillTitle(dev.DisplayName(), v.ASCII), RenderInfoBadge(dev.Kind, pal), w, pal, v.Marquee)
 	if h <= 1 {
 		return v.Marquee.SplitLinesPadded([]string{header}, w, h)
 	}
 
 	lines := []string{header}
-	showSummary := h >= 8
-	if showSummary {
+	if h >= 9 {
 		sig := "n/a"
 		if dev.HasRSSI {
 			sig = fmt.Sprintf("%d dBm", dev.RSSI)
 		}
 		sub := joinNonEmpty(" · ", dev.Address, sig, dev.Kind)
-		lines = append(lines, " "+muted.Render(v.Marquee.Truncate(sub, max(6, w-2))))
+		lines = append(lines, " "+muted.Render(v.Marquee.Truncate(sub, max(6, w-1))))
 	}
 
 	items := btActions
-	showBottom := (h >= 8 || v.Note != "") && h >= 4
+	hasNote := v.Note != "" && h >= 4
 	listH := h - len(lines)
-	if showBottom {
+	if hasNote {
 		listH--
 	}
 	if listH < 1 {
@@ -1082,52 +1072,37 @@ func (v BluetoothScanView) renderActions(w, h int, pal theme.Palette, focused bo
 	start, end := ScrollWindow(len(items), cursor, listH)
 	for i := start; i < end; i++ {
 		it := items[i]
-		selected := i == cursor
-		nameW := max(8, w-len(it.val)-5)
-		if selected && focused {
-			row := fmt.Sprintf(" ▸ %s %s", v.Marquee.FitLine(it.name, nameW), it.val)
-			lines = append(lines, sel.Width(w).Render(Truncate(row, w)))
-		} else {
-			pfx := "   "
-			if selected {
-				pfx = accent.Render(" ▸ ")
-			}
-			valStyle := muted
-			if it.ok {
-				valStyle = ok
-			} else if it.warn {
-				valStyle = warn
-			}
-			lines = append(lines, fmt.Sprintf("%s%s %s", pfx, txt.Render(v.Marquee.FitLine(it.name, nameW)), valStyle.Render(it.val)))
+		valStyle := muted
+		if it.ok {
+			valStyle = ok
+		} else if it.warn {
+			valStyle = warn
 		}
+		lines = append(lines, MenuRow(it.name, it.val, i == cursor, focused, v.ASCII, valStyle, w, pal))
 	}
 
-	if showBottom {
+	if hasNote {
 		for len(lines) < h-1 {
 			lines = append(lines, "")
 		}
-		if v.Note != "" {
-			st := ok
-			if v.NoteIsErr {
-				st = danger
-			}
-			lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-2))))
-		} else {
-			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("↑↓:sel  ⏎:run  Esc:back", max(6, w-2))))
+		st := ok
+		if v.NoteIsErr {
+			st = danger
 		}
+		lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-1))))
 	}
 
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
 func (v BluetoothScanView) buildDetailRows(w int, pal theme.Palette, d bluetooth.Device) []string {
-	sec := styleSecondaryBold(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
 	muted := styleMuted(pal)
 	txt := styleText(pal)
 
-	valW := max(6, w-9)
+	const labelW = 7
+	valW := max(6, w-labelW-2)
 	val := func(s string) string {
 		if strings.TrimSpace(s) == "" {
 			return muted.Render("n/a")
@@ -1140,22 +1115,22 @@ func (v BluetoothScanView) buildDetailRows(w int, pal theme.Palette, d bluetooth
 	}
 
 	rows := []string{
-		" " + sec.Render("Name   ") + val(d.DisplayName()),
-		" " + sec.Render("Address") + val(d.Address),
+		PaneRowStyled("Name", val(d.DisplayName()), labelW, w, pal),
+		PaneRowStyled("Address", val(d.Address), labelW, w, pal),
 	}
 	sig := "n/a"
 	if d.HasRSSI {
 		sig = fmt.Sprintf("%d dBm", d.RSSI)
 	}
 	rows = append(rows,
-		" "+sec.Render("Signal ")+val(sig),
-		" "+sec.Render("Kind   ")+val(kind),
+		PaneRowStyled("Signal", val(sig), labelW, w, pal),
+		PaneRowStyled("Kind", val(kind), labelW, w, pal),
 	)
 	if d.Class != "" {
-		rows = append(rows, " "+sec.Render("Class  ")+val(d.Class))
+		rows = append(rows, PaneRowStyled("Class", val(d.Class), labelW, w, pal))
 	}
 	if d.Icon != "" {
-		rows = append(rows, " "+sec.Render("Icon   ")+val(d.Icon))
+		rows = append(rows, PaneRowStyled("Icon", val(d.Icon), labelW, w, pal))
 	}
 	fp := "no"
 	if d.FastPair {
@@ -1168,9 +1143,9 @@ func (v BluetoothScanView) buildDetailRows(w int, pal theme.Palette, d bluetooth
 	if d.FastPair {
 		fpStyle = warn
 	}
-	rows = append(rows, " "+sec.Render("FastPr ")+fpStyle.Render(v.Marquee.Truncate(fp, valW)))
+	rows = append(rows, PaneRowStyled("FastPr", fpStyle.Render(v.Marquee.Truncate(fp, valW)), labelW, w, pal))
 	if len(d.ServiceData) > 0 {
-		rows = append(rows, " "+sec.Render("SvcData")+muted.Render(fmt.Sprintf("%d bytes", len(d.ServiceData))))
+		rows = append(rows, PaneRowStyled("SvcData", muted.Render(fmt.Sprintf("%d bytes", len(d.ServiceData))), labelW, w, pal))
 	}
 	var flags []string
 	if d.Paired {
@@ -1186,11 +1161,13 @@ func (v BluetoothScanView) buildDetailRows(w int, pal theme.Palette, d bluetooth
 	if len(flags) > 0 {
 		flagStyle = ok
 	}
-	rows = append(rows, " "+sec.Render("Flags  ")+flagStyle.Render(v.Marquee.Truncate(joinNonEmpty(" · ", flags...), valW)))
-	rows = append(rows, " "+sec.Render("HCI    ")+val(v.EffectiveHCI()))
-	rows = append(rows, " "+sec.Render("Mode   ")+val(v.ScanMode.String()))
+	rows = append(rows,
+		PaneRowStyled("Flags", flagStyle.Render(v.Marquee.Truncate(joinNonEmpty(" · ", flags...), valW)), labelW, w, pal),
+		PaneRowStyled("HCI", val(v.EffectiveHCI()), labelW, w, pal),
+		PaneRowStyled("Mode", val(v.ScanMode.String()), labelW, w, pal),
+	)
 	for _, u := range d.UUIDs {
-		rows = append(rows, " "+sec.Render("UUID   ")+muted.Render(v.Marquee.Truncate(u, valW)))
+		rows = append(rows, PaneRowStyled("UUID", muted.Render(v.Marquee.Truncate(u, valW)), labelW, w, pal))
 	}
 	return rows
 }
@@ -1200,26 +1177,22 @@ func (v BluetoothScanView) renderCWMenu(w, h int, pal theme.Palette, focused boo
 	if !okDev {
 		return v.renderList(w, h, pal, focused)
 	}
-	accent := styleAccent(pal)
-	sec := styleSecondaryBold(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
 	danger := styleDangerBold(pal)
 	muted := styleMuted(pal)
-	txt := styleText(pal)
-	sel := styleSelected(pal)
 
-	header := " " + muted.Render("◂ ") + accent.Render(v.Marquee.Truncate("Carwhisperer · "+dev.DisplayName(), max(6, w-4)))
+	header := PaneHeaderMarquee(DrillTitle("Carwhisperer · "+dev.DisplayName(), v.ASCII), RenderInfoBadge(v.EffectiveHCI(), pal), w, pal, v.Marquee)
 	if h <= 1 {
 		return v.Marquee.SplitLinesPadded([]string{header}, w, h)
 	}
 	lines := []string{header}
-	if h >= 8 {
-		lines = append(lines, " "+sec.Render("Radio  ")+txt.Render(v.Marquee.Truncate(v.EffectiveHCI()+" · "+v.CWTarget, max(6, w-9))))
+	if h >= 9 {
+		lines = append(lines, PaneRow("Target", v.CWTarget, 7, w, pal))
 	}
-	showBottom := (h >= 8 || v.Note != "") && h >= 4
+	hasNote := v.Note != "" && h >= 4
 	listH := h - len(lines)
-	if showBottom {
+	if hasNote {
 		listH--
 	}
 	if listH < 1 {
@@ -1229,7 +1202,6 @@ func (v BluetoothScanView) renderCWMenu(w, h int, pal theme.Palette, focused boo
 	start, end := ScrollWindow(len(cwActions), cursor, listH)
 	for i := start; i < end; i++ {
 		it := cwActions[i]
-		selected := i == cursor
 		check := ""
 		switch it.kind {
 		case cwTap:
@@ -1247,36 +1219,23 @@ func (v BluetoothScanView) renderCWMenu(w, h int, pal theme.Palette, focused boo
 		if it.kind == cwTarget && v.CWTarget != "" {
 			val = v.CWTarget
 		}
-		nameW := max(8, w-len(val)-5)
-		if selected && focused {
-			lines = append(lines, sel.Width(w).Render(Truncate(fmt.Sprintf(" ▸ %s %s", v.Marquee.FitLine(name, nameW), val), w)))
-		} else {
-			pfx := "   "
-			if selected {
-				pfx = accent.Render(" ▸ ")
-			}
-			valStyle := muted
-			if it.ok {
-				valStyle = ok
-			} else if it.warn {
-				valStyle = warn
-			}
-			lines = append(lines, pfx+txt.Render(v.Marquee.FitLine(name, nameW))+" "+valStyle.Render(val))
+		valStyle := muted
+		if it.ok {
+			valStyle = ok
+		} else if it.warn {
+			valStyle = warn
 		}
+		lines = append(lines, MenuRow(name, val, i == cursor, focused, v.ASCII, valStyle, w, pal))
 	}
-	if showBottom {
+	if hasNote {
 		for len(lines) < h-1 {
 			lines = append(lines, "")
 		}
-		if v.Note != "" {
-			st := ok
-			if v.NoteIsErr {
-				st = danger
-			}
-			lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-2))))
-		} else {
-			lines = append(lines, " "+muted.Render("↑↓:sel  ⏎:run  Esc:back"))
+		st := ok
+		if v.NoteIsErr {
+			st = danger
 		}
+		lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-1))))
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
@@ -1298,20 +1257,16 @@ func checkbox(on bool) string {
 }
 
 func (v BluetoothScanView) renderCWAudio(w, h int, pal theme.Palette, focused bool) []string {
-	accent := styleAccent(pal)
-	sec := styleSecondaryBold(pal)
 	muted := styleMuted(pal)
 	danger := styleDangerBold(pal)
-	txt := styleText(pal)
-	sel := styleSelected(pal)
 
-	lines := []string{" " + accent.Render("Play audio")}
+	lines := []string{PaneHeaderMarquee(DrillTitle("Play Audio", v.ASCII), RenderInfoBadge(fmt.Sprintf("%d", len(v.CWAudio)), pal), w, pal, v.Marquee)}
 	if h <= 1 {
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
-	showBottom := (h >= 8 || v.Note != "") && h >= 4
+	hasNote := v.Note != "" && h >= 4
 	listH := h - 1
-	if showBottom {
+	if hasNote {
 		listH--
 	}
 	if len(v.CWAudio) == 0 {
@@ -1320,81 +1275,51 @@ func (v BluetoothScanView) renderCWAudio(w, h int, pal theme.Palette, focused bo
 			root = workdir.Resolve("")
 		}
 		lines = append(lines, " "+muted.Render("No audio files in user/audio"))
-		lines = append(lines, " "+muted.Render(v.Marquee.Truncate("Put audio in "+workdir.Audio(root), max(6, w-2))))
+		lines = append(lines, " "+muted.Render(v.Marquee.Truncate("Put audio in "+workdir.Audio(root), max(6, w-1))))
 	} else {
 		cursor := clampIndex(v.CWAudioCur, len(v.CWAudio))
 		start, end := ScrollWindow(len(v.CWAudio), cursor, max(1, listH))
 		for i := start; i < end; i++ {
 			e := v.CWAudio[i]
-			selected := i == cursor
 			right := files.HumanSize(e.Size)
-			nameW := max(4, w-4-len(right))
-			name := v.Marquee.FitLine(e.Rel, nameW)
-			if selected && focused {
-				lines = append(lines, sel.Width(w).Render(Truncate(fmt.Sprintf(" ▸ %s %s", name, right), w)))
-			} else {
-				pfx := "   "
-				if selected {
-					pfx = accent.Render(" ▸ ")
-				}
-				lines = append(lines, pfx+txt.Render(name)+" "+muted.Render(right))
-			}
+			lines = append(lines, MenuRow(e.Rel, right, i == cursor, focused, v.ASCII, muted, w, pal))
 		}
 	}
-	if showBottom {
+	if hasNote {
 		for len(lines) < h-1 {
 			lines = append(lines, "")
 		}
-		if v.Note != "" {
-			lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.Note, max(6, w-2))))
-		} else {
-			lines = append(lines, " "+muted.Render("↑↓:sel  ⏎:play  Esc:back"))
-		}
+		lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.Note, max(6, w-1))))
 	}
-	_ = sec
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
 func (v BluetoothScanView) renderCWTarget(w, h int, pal theme.Palette) []string {
-	accent := styleAccent(pal)
-	sec := styleSecondaryBold(pal)
-	muted := styleMuted(pal)
-	txt := styleText(pal)
-	danger := styleDangerBold(pal)
-	lines := []string{" " + accent.Render("Carwhisperer target address")}
-	lines = append(lines, " "+sec.Render("AA:BB:CC:DD:EE:FF"))
-	fieldW := max(6, w-5)
-	lines = append(lines, " > "+txt.Render(tailWindow(v.CWTargetInput, fieldW-1)+"_"))
-	if v.Note != "" {
-		st := muted
-		if v.NoteIsErr {
-			st = danger
-		}
-		lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-2))))
+	errMsg := ""
+	if v.NoteIsErr {
+		errMsg = v.Note
 	}
-	for len(lines) < h-1 {
-		lines = append(lines, "")
-	}
-	lines = append(lines, " "+muted.Render("⏎:save  Esc:cancel"))
-	return v.Marquee.SplitLinesPadded(lines, w, h)
+	return RenderPrompt(PromptOpts{
+		Title:    DrillTitle("Carwhisperer Target", v.ASCII),
+		Subtitle: "AA:BB:CC:DD:EE:FF",
+		Value:    v.CWTargetInput,
+		Err:      errMsg,
+		Focused:  true,
+	}, w, h, pal, v.Marquee)
 }
 
 func (v BluetoothScanView) renderCWRecord(w, h int, pal theme.Palette) []string {
-	accent := styleAccent(pal)
-	sec := styleSecondaryBold(pal)
 	warn := styleWarningBold(pal)
 	muted := styleMuted(pal)
-	lines := []string{" " + accent.Render("Record message")}
-	lines = append(lines, " "+sec.Render("Target ")+muted.Render(v.Marquee.Truncate(v.CWTarget, max(6, w-8))))
-	lines = append(lines, " "+warn.Render(fmt.Sprintf("● REC %s", formatClock(int(v.CWRecordFor.Seconds())))))
-	lines = append(lines, " "+muted.Render(v.Marquee.Truncate("Temp only · not saved", max(6, w-2))))
+	lines := []string{
+		PaneHeaderMarquee(DrillTitle("Record Message", v.ASCII), RenderBadge(BadgeRun, pal), w, pal, v.Marquee),
+		PaneRow("Target", v.CWTarget, 7, w, pal),
+		" " + warn.Render(fmt.Sprintf("● REC %s", formatClock(int(v.CWRecordFor.Seconds())))),
+		" " + muted.Render(v.Marquee.Truncate("Temp only · not saved", max(6, w-1))),
+	}
 	if v.CWRecordErr != "" {
-		lines = append(lines, " "+muted.Render(v.Marquee.Truncate(v.CWRecordErr, max(6, w-2))))
+		lines = append(lines, " "+styleDangerBold(pal).Render(v.Marquee.Truncate(v.CWRecordErr, max(6, w-1))))
 	}
-	for len(lines) < h-1 {
-		lines = append(lines, "")
-	}
-	lines = append(lines, " "+muted.Render("⏎:stop & send  Esc:cancel"))
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
@@ -1404,22 +1329,17 @@ func (v BluetoothScanView) renderDetail(w, h int, pal theme.Palette, focused boo
 		return v.renderList(w, h, pal, focused)
 	}
 
-	accent := styleAccent(pal)
 	okStyle := styleSuccessBold(pal)
 	danger := styleDangerBold(pal)
-	muted := styleMuted(pal)
 
-	action := muted.Render("[Esc]") + okStyle.Render("Back")
-	actionW := lipgloss.Width(action)
-	titleW := max(6, w-actionW-3)
-	header := " " + FitLine(muted.Render("◂ ")+accent.Render(v.Marquee.Truncate(dev.DisplayName(), max(4, titleW-2))), titleW) + " " + action + " "
+	header := PaneHeaderMarquee(DrillTitle(dev.DisplayName(), v.ASCII), RenderInfoBadge(dev.Kind, pal), w, pal, v.Marquee)
 	if h <= 1 {
 		return v.Marquee.SplitLinesPadded([]string{header}, w, h)
 	}
 
-	showBottom := (h >= 10 || v.Note != "") && h >= 4
+	hasNote := v.Note != "" && h >= 4
 	detailH := h - 1
-	if showBottom {
+	if hasNote {
 		detailH = h - 2
 	}
 
@@ -1431,39 +1351,45 @@ func (v BluetoothScanView) renderDetail(w, h int, pal theme.Palette, focused boo
 	lines := []string{header}
 	lines = append(lines, rows[sc:end]...)
 
-	if showBottom {
+	if hasNote {
 		for len(lines) < h-1 {
 			lines = append(lines, "")
 		}
-		if v.Note != "" {
-			st := okStyle
-			if v.NoteIsErr {
-				st = danger
-			}
-			lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-2))))
-		} else {
-			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("↑↓:scroll  Esc:back", max(6, w-2))))
+		st := okStyle
+		if v.NoteIsErr {
+			st = danger
 		}
+		lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-1))))
 	}
 
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
 func (v BluetoothScanView) renderRunning(w, h int, pal theme.Palette) []string {
-	accent := styleAccent(pal)
-	sec := styleSecondaryBold(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
 	danger := styleDangerBold(pal)
 	muted := styleMuted(pal)
-	txt := styleText(pal)
 
 	label := v.attackLabel()
+	badge := RenderBadge(BadgeRun, pal)
+	if !v.RunActive {
+		switch {
+		case v.RunErr != "":
+			badge = RenderBadge(BadgeErr, pal)
+		case v.Note == "Stopped":
+			badge = RenderBadge(BadgeIdle, pal)
+		default:
+			badge = RenderBadge(BadgeReady, pal)
+		}
+	}
 	lines := []string{
-		" " + accent.Render(v.Marquee.Truncate("Attack · "+label, max(6, w-2))),
+		PaneHeaderMarquee(DrillTitle("Attack · "+label, v.ASCII), badge, w, pal, v.Marquee),
 	}
 	target := v.RunDevice.DisplayName() + " · " + v.RunDevice.Address
-	lines = append(lines, " "+sec.Render("Target ")+txt.Render(v.Marquee.Truncate(target, max(6, w-9))))
+	const labelW = 6
+	valW := max(6, w-labelW-2)
+	lines = append(lines, PaneRow("Target", target, labelW, w, pal))
 
 	if h >= 4 {
 		state := muted.Render("done")
@@ -1481,43 +1407,34 @@ func (v BluetoothScanView) renderRunning(w, h int, pal theme.Palette) []string {
 		default:
 			state = ok.Render("done")
 		}
-		line := " " + state
+		line := state
 		if phase != "" {
-			line += " " + muted.Render(v.Marquee.Truncate(phase, max(4, w-4-lipgloss.Width(state))))
+			line += " " + muted.Render(v.Marquee.Truncate(phase, max(4, valW-lipgloss.Width(state)-1)))
 		}
-		lines = append(lines, line)
+		lines = append(lines, PaneRowStyled("State", line, labelW, w, pal))
 	}
 
 	if v.RunRecordPath != "" && h >= 5 {
-		lines = append(lines, " "+sec.Render("Record ")+muted.Render(v.Marquee.Truncate(v.RunRecordPath, max(6, w-9))))
+		lines = append(lines, PaneRowStyled("Record", muted.Render(v.Marquee.Truncate(v.RunRecordPath, valW)), labelW, w, pal))
 	}
 	if v.RunPlayPath != "" && h >= 6 {
-		lines = append(lines, " "+sec.Render("Play   ")+muted.Render(v.Marquee.Truncate(filepath.Base(v.RunPlayPath), max(6, w-9))))
+		lines = append(lines, PaneRowStyled("Play", muted.Render(v.Marquee.Truncate(filepath.Base(v.RunPlayPath), valW)), labelW, w, pal))
 	}
 	if v.RunErr != "" {
-		lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.RunErr, max(6, w-2))))
+		lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.RunErr, max(6, w-1))))
 	}
 
-	outH := h - len(lines) - 1
+	outH := h - len(lines)
 	if outH > 0 {
 		if len(v.RunLines) == 0 {
 			lines = append(lines, " "+muted.Render("Starting…"))
 		} else {
 			start := max(0, len(v.RunLines)-outH)
 			for _, raw := range v.RunLines[start:] {
-				lines = append(lines, " "+muted.Render(v.Marquee.Truncate(raw, max(6, w-2))))
+				lines = append(lines, " "+muted.Render(v.Marquee.Truncate(raw, max(6, w-1))))
 			}
 		}
 	}
-
-	for len(lines) < h-1 {
-		lines = append(lines, "")
-	}
-	hint := "Esc:back"
-	if v.RunActive {
-		hint = "Esc:stop"
-	}
-	lines = append(lines, " "+muted.Render(v.Marquee.Truncate(hint, max(6, w-2))))
 
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }

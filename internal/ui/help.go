@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"fmt"
+
 	"github.com/czhax/czhax/internal/theme"
 )
 
@@ -17,42 +19,50 @@ func (v *HelpView) Move(delta int) {
 }
 
 func (v HelpView) RenderLines(w, h int, pal theme.Palette) []string {
-	sec := styleSecondaryBold(pal)
-	txt := styleText(pal)
-	descW := max(6, w-11)
-
-	rows := []string{
-		" " + sec.Render("↑↓/Fn+F,X ") + txt.Render(v.Marquee.Truncate("Vertical tabs / scroll", descW)),
-		" " + sec.Render("←→/Fn+Z,C ") + txt.Render(v.Marquee.Truncate("Horizontal tabs", descW)),
-		" " + sec.Render("Enter     ") + txt.Render(v.Marquee.Truncate("Enter tab content", descW)),
-		" " + sec.Render("Esc       ") + txt.Render(v.Marquee.Truncate("Return to tabs", descW)),
-		" " + sec.Render("r         ") + txt.Render(v.Marquee.Truncate("Refresh / rescan", descW)),
-		" " + sec.Render("s / ⏎     ") + txt.Render(v.Marquee.Truncate("WiFi scan / AP actions", descW)),
-		" " + sec.Render("pcap      ") + txt.Render(v.Marquee.Truncate("Saved ~/czhax/captures", descW)),
-		" " + sec.Render("BT Scan   ") + txt.Render(v.Marquee.Truncate("s:scan m:mode ⏎:actions", descW)),
-		" " + sec.Render("BT Emu    ") + txt.Render(v.Marquee.Truncate("emulate HID/speaker/custom", descW)),
-		" " + sec.Render("Files     ") + txt.Render(v.Marquee.Truncate("⏎:open n:file m:dir a:rec x:del r:ren", descW)),
-		" " + sec.Render("IR Remote ") + txt.Render(v.Marquee.Truncate("keys:send ←→:rem Tab:list =:remap", descW)),
-		" " + sec.Render("IR Learn  ") + txt.Render(v.Marquee.Truncate("⏎:listen/remote/bind key", descW)),
-		" " + sec.Render("IR Browse ") + txt.Render(v.Marquee.Truncate("m:match u:univ /:find [/]:brand", descW)),
-		" " + sec.Render("SDR Radio ") + txt.Render(v.Marquee.Truncate("←→:tune gain/sq live p:presets ⏎:go", descW)),
-		" " + sec.Render("SDR Spec  ") + txt.Render(v.Marquee.Truncate("start/end z/x:zoom c:cont m:top50", descW)),
-		" " + sec.Render("SDR 433   ") + txt.Render(v.Marquee.Truncate("rtl_433 ISM decoder + JSONL log", descW)),
-		" " + sec.Render("SDR Srv   ") + txt.Render(v.Marquee.Truncate("rtl_tcp IQ server for LAN clients", descW)),
-		" " + sec.Render("SubGHz    ") + txt.Render(v.Marquee.Truncate("Spec:m wfall f:full z/x:zoom p:preset", descW)),
-		" " + sec.Render("2.4GHz    ") + txt.Render(v.Marquee.Truncate("Scan b:preset  Jam p:preset m:mode", descW)),
-		" " + sec.Render("WiFi List ") + txt.Render(v.Marquee.Truncate("o:color ⏎:actions (WPS)", descW)),
-		" " + sec.Render("Local     ") + txt.Render(v.Marquee.Truncate("pick if → nmap scan → hosts", descW)),
-		" " + sec.Render("Local DHCP") + txt.Render(v.Marquee.Truncate("m:probe/flood ⏎:exhaust the pool", descW)),
-		" " + sec.Render("Local Tap ") + txt.Render(v.Marquee.Truncate("bridge 2 eth ports, record + DNS spoof", descW)),
-		" " + sec.Render("Evil DNS  ") + txt.Render(v.Marquee.Truncate("⏎ on DNS: host=ip redirects", descW)),
-		" " + sec.Render("Evil Port ") + txt.Render(v.Marquee.Truncate("portal off/login/custom page", descW)),
-		" " + sec.Render("?         ") + txt.Render(v.Marquee.Truncate("Toggle help", descW)),
-		" " + sec.Render("q / ^C    ") + txt.Render(v.Marquee.Truncate("Quit CZHax", descW)),
+	type helpItem struct {
+		key  string
+		desc string
+	}
+	items := []helpItem{
+		{"↑↓ / W,S", "Sidebar views / scroll list"},
+		{"←→ / A,D", "Top tabs / adjust value"},
+		{"Enter", "Enter tab / primary action"},
+		{"Esc", "Back / stop / return to tabs"},
+		{"Space", "Start or pause scan/listen"},
+		{"r", "Refresh / probe / rescan"},
+		{"?", "Toggle this key reference"},
+		{"q / ^C", "Stop run, or quit CZHax"},
+		{"WiFi Scan", "s:scan o:color Ent:actions"},
+		{"WiFi Evil", "clone AP, NAT, portal, DNS"},
+		{"Local", "Scan:nmap  DHCP:m  Tap:bridge"},
+		{"BT Scan", "s:scan m:mode Ent:actions"},
+		{"BT Emu", "HID/speaker/custom emulation"},
+		{"IR", "Remote / Learn / Browse (m,u,/)"},
+		{"SubGHz", "Spec(Ent:cap) Read(m:raw) Play(d) Jam"},
+		{"2.4GHz", "Scan:p,a  Jam:p,m  Mouse:f,c"},
+		{"SDR", "Radio:p  Spec:m,f,z/x,c  433/Srv"},
+		{"Files", "Ent:open n:file m:dir a:rec x:del"},
+		{"Sys Config", "Viewport, borders, WASD/hjkl, band"},
 	}
 
-	maxScroll := max(0, len(rows)-h)
+	if h <= 1 {
+		return v.Marquee.SplitLinesPadded([]string{
+			PaneHeader("Key Reference", RenderInfoBadge("?", pal), w, pal),
+		}, w, h)
+	}
+
+	bodyH := h - 1
+	maxScroll := max(0, len(items)-bodyH)
 	scroll := min(v.Scroll, maxScroll)
-	end := min(len(rows), scroll+h)
-	return v.Marquee.SplitLinesPadded(rows[scroll:end], w, h)
+	end := min(len(items), scroll+bodyH)
+
+	badge := fmt.Sprintf("%d-%d/%d", scroll+1, end, len(items))
+	lines := []string{
+		PaneHeader("Key Reference", RenderInfoBadge(badge, pal), w, pal),
+	}
+	const labelW = 10
+	for _, it := range items[scroll:end] {
+		lines = append(lines, PaneRow(it.key, v.Marquee.Truncate(it.desc, max(6, w-labelW-2)), labelW, w, pal))
+	}
+	return v.Marquee.SplitLinesPadded(lines, w, h)
 }

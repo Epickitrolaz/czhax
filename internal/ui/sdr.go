@@ -1017,20 +1017,29 @@ func (v SDRView) cursorPixel(pxW int) int {
 	return clampIndex(col, pxW)
 }
 
-// specBinWidthHz is the frequency covered by one chart column.
+// specBinWidthHz is the frequency covered by one chart column on the active pane.
 func (v SDRView) specBinWidthHz() int64 {
-	span := v.ZoomedSpanHz()
+	lo, hi := v.sweepWindow()
+	span := hi - lo
+	if span <= 0 {
+		span = v.ZoomedSpanHz()
+	}
 	if span <= 0 {
 		span = v.SpecSpanHz()
 	}
-	bins := v.SpecLastWidth
-	if len(v.SpecFrame.Bins) > 0 {
-		bins = min(len(v.SpecFrame.Bins), max(v.SpecLastWidth, 44))
+	cols := v.SpecLastWidth
+	if cols <= 0 {
+		cols = 34
 	}
-	if bins <= 0 {
-		bins = 34
+	if len(v.SpecFrame.Bins) > 0 && len(v.SpecFrame.Bins) < cols {
+		cols = len(v.SpecFrame.Bins)
 	}
-	step := span / int64(bins)
+	if cols <= 1 {
+		cols = 1
+	} else {
+		cols-- // match cursorColumn/cursorPixel denominator (cols - 1) so 1 step = >= 1 column
+	}
+	step := (span + int64(cols) - 1) / int64(cols)
 	if step < 1 {
 		step = 1
 	}
@@ -1413,98 +1422,70 @@ func (v SDRView) RenderLines(w, h int, pal theme.Palette, focused bool) []string
 	}
 }
 
-func (v SDRView) dongleHeader(w int, pal theme.Palette) string {
-	ok := styleSuccessBold(pal)
-	bad := styleDangerBold(pal)
-	warn := styleWarningBold(pal)
-	mut := styleMuted(pal)
-
+func (v SDRView) dongleHeader(title string, w int, pal theme.Palette) string {
 	if v.Probing && len(v.Probe.Devices) == 0 {
-		return warn.Render(v.Marquee.FitLine("Probing RTL-SDR...", w))
+		return PaneHeaderMarquee("Probing RTL-SDR…", RenderBadge(BadgeRun, pal), w, pal, v.Marquee)
 	}
 	if len(v.Probe.Devices) == 0 {
 		msg := "No RTL-SDR USB dongle"
 		if v.Probe.Tools.RTLFM == "" && v.Probe.Tools.RTLSDR == "" {
 			msg = "rtl-sdr not installed"
 		}
-		return bad.Render(v.Marquee.FitLine(msg, w))
+		return PaneHeaderMarquee(msg, RenderBadge(BadgeErr, pal), w, pal, v.Marquee)
 	}
 	dev := v.Probe.Devices[clampIndex(v.DeviceIdx, len(v.Probe.Devices))]
 	if v.Probe.Err != "" && dev.ClaimErr != "" {
-		return bad.Render(v.Marquee.FitLine(v.Probe.Err, w))
+		return PaneHeaderMarquee(v.Probe.Err, RenderBadge(BadgeErr, pal), w, pal, v.Marquee)
 	}
 	if dev.DVBDriver {
-		return warn.Render(v.Marquee.FitLine(dev.Label()+" (DVB busy)", w))
+		return PaneHeaderMarquee(dev.Label()+" (DVB busy)", RenderBadge(BadgeErr, pal), w, pal, v.Marquee)
 	}
 	if v.Probe.Tools.RTLFM == "" {
-		return mut.Render(v.Marquee.FitLine(dev.Label()+" (no rtl_fm)", w))
+		return PaneHeaderMarquee(dev.Label()+" (no rtl_fm)", RenderBadge(BadgeIdle, pal), w, pal, v.Marquee)
 	}
-	return ok.Render(v.Marquee.FitLine(dev.Label(), w))
-}
-
-// fieldRow renders one "label value" line, selected or passive.
-func fieldRow(w int, focused bool, active bool, lbl, val string, valStyle, sec, mut, sel lipgloss.Style) string {
-	const labelW = 8
-	valW := max(8, w-labelW-3)
-	pfx := "  "
-	if active {
-		pfx = "> "
-	}
-	row := fmt.Sprintf("%s%-*s %s", pfx, labelW, lbl, Truncate(val, valW))
-	if active && focused {
-		return sel.Width(w).Render(Truncate(row, w))
-	}
-	return fmt.Sprintf("%s%s %s", mut.Render(pfx), sec.Render(fmt.Sprintf("%-*s", labelW, lbl)), valStyle.Render(Truncate(val, valW)))
+	return PaneHeaderMarquee(title+" · "+dev.Label(), RenderBadge(BadgeReady, pal), w, pal, v.Marquee)
 }
 
 func (v SDRView) renderRadio(w, h int, pal theme.Palette, focused bool) []string {
-	hdr := styleAccent(pal)
 	mut := styleMuted(pal)
 	sec := styleSecondary(pal)
-	sel := styleSelected(pal)
 	txt := styleText(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
 	bad := styleDangerBold(pal)
 
 	if v.RadioMode == sdrRadioEditFreq || v.RadioMode == sdrRadioSaveName {
-		title := "Tune frequency (MHz)"
+		title := DrillTitle("Tune Frequency (MHz)", v.ASCII)
 		hint := "e.g. 98.5, 162.55, 433.92M"
 		if v.RadioMode == sdrRadioSaveName {
-			title = "Bookmark name"
+			title = DrillTitle("Bookmark Name", v.ASCII)
 			hint = sdr.FormatFreqMHz(v.RadioFreqHz) + " · " + v.RadioMod.String() + " " + sdr.FormatBandwidth(v.RadioBwHz)
 		}
-		lines := []string{
-			hdr.Render(v.Marquee.FitLine(title, w)),
-			mut.Render(v.Marquee.FitLine(hint, w)),
-			txt.Render(v.Marquee.FitLine("> "+v.Input+"_", w)),
-		}
-		if v.InputErr != "" {
-			lines = append(lines, bad.Render(v.Marquee.FitLine(v.InputErr, w)))
-		}
-		return v.Marquee.SplitLinesPadded(lines, w, h)
+		return RenderPrompt(PromptOpts{
+			Title:    title,
+			Subtitle: hint,
+			Value:    v.Input,
+			Err:      v.InputErr,
+			Focused:  focused,
+		}, w, h, pal, v.Marquee)
 	}
 
 	if v.RadioMode == sdrRadioPresets {
-		lines := []string{hdr.Render(v.Marquee.FitLine(fmt.Sprintf("Presets & Bookmarks (%d)", len(v.Presets)), w))}
+		lines := []string{PaneHeaderMarquee(DrillTitle("Presets & Bookmarks", v.ASCII), RenderInfoBadge(fmt.Sprintf("%d", len(v.Presets)), pal), w, pal, v.Marquee)}
 		body := max(1, h-1)
 		start, end := ScrollWindow(len(v.Presets), v.PresetCursor, body)
 		for i := start; i < end; i++ {
 			p := v.Presets[i]
 			tag := ""
 			if p.User {
-				tag = "*"
+				tag = "* "
 			}
 			right := fmt.Sprintf("%.2fM %s", float64(p.FreqHz)/1e6, p.Mode.String())
-			nameW := max(6, w-len(right)-4)
-			row := fmt.Sprintf(" %s%-*s %s", tag, nameW-len(tag), Truncate(p.Name, max(4, nameW-len(tag))), right)
-			if i == v.PresetCursor && focused {
-				lines = append(lines, sel.Width(w).Render(Truncate(row, w)))
-			} else if p.User {
-				lines = append(lines, warn.Render(v.Marquee.FitLine(row, w)))
-			} else {
-				lines = append(lines, txt.Render(v.Marquee.FitLine(row, w)))
+			rSty := mut
+			if p.User {
+				rSty = warn
 			}
+			lines = append(lines, MenuRow(tag+p.Name, right, i == v.PresetCursor, focused, v.ASCII, rSty, w, pal))
 		}
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
@@ -1517,16 +1498,17 @@ func (v SDRView) renderRadio(w, h int, pal theme.Palette, focused bool) []string
 		if v.RadioRecPath != "" {
 			flags += " REC"
 		}
-		head := fmt.Sprintf("● %s %s %s", sdr.FormatFreqShort(v.RadioFreqHz), flags, formatClock(int(v.RadioElapsed.Seconds())))
+		head := fmt.Sprintf("%s %s %s", sdr.FormatFreqShort(v.RadioFreqHz), flags, formatClock(int(v.RadioElapsed.Seconds())))
 		barW := max(6, w-12)
 		lvlRow := fmt.Sprintf("Lvl %s %3.0fdB", MiniBar(v.RadioLevel, barW, v.ASCII), v.RadioDBFS)
 		lines := []string{
-			ok.Render(v.Marquee.FitLine(head, w)),
+			PaneHeaderMarquee(head, RenderBadge(BadgeRun, pal), w, pal, v.Marquee),
 			sec.Render(v.Marquee.FitLine(lvlRow, w)),
 		}
 		fields := v.runFields()
 		body := max(1, h-len(lines))
 		start, end := ScrollWindow(len(fields), v.RunCursor, body)
+		const labelW = 8
 		for i := start; i < end; i++ {
 			var lbl, val string
 			style := txt
@@ -1551,13 +1533,13 @@ func (v SDRView) renderRadio(w, h int, pal theme.Palette, focused bool) []string
 			case sdrRunStop:
 				lbl, val, style = "Action", "Stop radio", warn
 			}
-			lines = append(lines, fieldRow(w, focused, i == v.RunCursor, lbl, val, style, sec, mut, sel))
+			lines = append(lines, FormRow(lbl, val, labelW, i == v.RunCursor, focused, v.ASCII, style, w, pal))
 		}
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 
 	// Setup mode.
-	lines := []string{v.dongleHeader(w, pal)}
+	lines := []string{v.dongleHeader("Radio", w, pal)}
 	if v.RadioErr != "" {
 		lines = append(lines, bad.Render(v.Marquee.FitLine(v.RadioErr, w)))
 	} else if v.Note != "" {
@@ -1571,6 +1553,7 @@ func (v SDRView) renderRadio(w, h int, pal theme.Palette, focused bool) []string
 	fields := v.radioFields()
 	body := max(1, h-len(lines))
 	start, end := ScrollWindow(len(fields), v.RadioCursor, body)
+	const labelW = 8
 	for i := start; i < end; i++ {
 		var lbl, val string
 		style := txt
@@ -1605,7 +1588,7 @@ func (v SDRView) renderRadio(w, h int, pal theme.Palette, focused bool) []string
 		case sdrFieldSave:
 			lbl, val, style = "Bookmark", "Save current", sec
 		}
-		lines = append(lines, fieldRow(w, focused, i == v.RadioCursor, lbl, val, style, sec, mut, sel))
+		lines = append(lines, FormRow(lbl, val, labelW, i == v.RadioCursor, focused, v.ASCII, style, w, pal))
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
@@ -1626,28 +1609,27 @@ func (v SDRView) renderSpec(w, h int, pal theme.Palette, focused bool) []string 
 		if v.SpecEdit == sdrSpecEditEnd {
 			which = "End"
 		}
-		lines := []string{
-			hdr.Render(v.Marquee.FitLine("Sweep "+which+" frequency (MHz)", w)),
-			mut.Render(v.Marquee.FitLine("e.g. 87.5, 108, 433.92M", w)),
-			txt.Render(v.Marquee.FitLine("> "+v.Input+"_", w)),
-		}
-		if v.InputErr != "" {
-			lines = append(lines, bad.Render(v.Marquee.FitLine(v.InputErr, w)))
-		}
-		return v.Marquee.SplitLinesPadded(lines, w, h)
+		return RenderPrompt(PromptOpts{
+			Title:    DrillTitle("Sweep "+which+" (MHz)", v.ASCII),
+			Subtitle: "e.g. 87.5, 108, 433.92M",
+			Value:    v.Input,
+			Err:      v.InputErr,
+			Focused:  focused,
+		}, w, h, pal, v.Marquee)
 	}
 
 	spanTxt := v.EffectiveSpanLabel()
 
 	// Idle: sweep configuration.
 	if !v.SpecActive && !v.SpecHasFrame {
-		lines := []string{v.dongleHeader(w, pal)}
+		lines := []string{v.dongleHeader("Spectrum", w, pal)}
 		if v.SpecErr != "" {
 			lines = append(lines, bad.Render(v.Marquee.FitLine(v.SpecErr, w)))
 		}
 		fields := v.specFields()
 		body := max(1, h-len(lines))
 		start, end := ScrollWindow(len(fields), v.SpecCursor, body)
+		const labelW = 8
 		for i := start; i < end; i++ {
 			var lbl, val string
 			style := txt
@@ -1670,15 +1652,15 @@ func (v SDRView) renderSpec(w, h int, pal theme.Palette, focused bool) []string 
 			case sdrSpecFAction:
 				lbl, val, style = "Action", "Start sweep", ok
 			}
-			lines = append(lines, fieldRow(w, focused, i == v.SpecCursor, lbl, val, style, sec, mut, sel))
+			lines = append(lines, FormRow(lbl, val, labelW, i == v.SpecCursor, focused, v.ASCII, style, w, pal))
 		}
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 
 	if !v.SpecHasFrame {
 		lines := []string{
-			ok.Render(v.Marquee.FitLine("● Sweeping "+spanTxt+" "+v.SpecZoomLabel(), w)),
-			warn.Render(v.Marquee.FitLine("Capturing first sweep...", w)),
+			PaneHeaderMarquee("Sweeping "+spanTxt+" "+v.SpecZoomLabel(), RenderBadge(BadgeRun, pal), w, pal, v.Marquee),
+			warn.Render(v.Marquee.FitLine("Capturing first sweep…", w)),
 		}
 		if v.SpecErr != "" {
 			lines = append(lines[:1], bad.Render(v.Marquee.FitLine(v.SpecErr, w)))
@@ -1698,51 +1680,52 @@ func (v SDRView) renderSpec(w, h int, pal theme.Palette, focused bool) []string 
 	if v.SpecZoom > 0 {
 		zoomTag = " " + v.SpecZoomLabel()
 	}
-	head := fmt.Sprintf("%s %s%s %s %s",
-		map[bool]string{true: "●", false: "■"}[v.SpecActive],
-		spanTxt, zoomTag, viewTag, formatClock(int(v.SpecElapsed.Seconds())))
+	var headLine string
 	if v.SpecFull && v.SpecView == sdrSpecViewWaterfall {
 		mf, mdb := v.cursorReadout()
-		head = fmt.Sprintf("%s %s%s %s %.0fdB",
-			map[bool]string{true: "●", false: "■"}[v.SpecActive],
-			spanTxt, zoomTag, mf, mdb) + " f:pane Esc"
-
+		dot := "■"
+		if v.SpecActive {
+			dot = "●"
+		}
+		head := fmt.Sprintf("%s %s%s %s %.0fdB f:pane Esc", dot, spanTxt, zoomTag, mf, mdb)
+		headSty := hdr
+		if v.SpecActive {
+			headSty = ok
+		}
+		headLine = headSty.Render(v.Marquee.FitLine(head, w))
+	} else {
+		badge := RenderBadge(BadgeIdle, pal)
+		if v.SpecActive {
+			badge = RenderBadge(BadgeRun, pal)
+		}
+		title := fmt.Sprintf("%s%s %s %s", spanTxt, zoomTag, viewTag, formatClock(int(v.SpecElapsed.Seconds())))
+		headLine = PaneHeaderMarquee(title, badge, w, pal, v.Marquee)
 	}
-	headStyle := ok
-	if !v.SpecActive {
-		headStyle = hdr
-	}
-	lines := []string{headStyle.Render(v.Marquee.FitLine(head, w))}
+	lines := []string{headLine}
 
 	if v.SpecView == sdrSpecViewWaterfall {
 		return v.renderWaterfall(lines[0], w, h, pal)
 	}
 
 	if v.SpecView == sdrSpecViewList {
-		body := max(1, h-2)
+		body := max(1, h-1)
 		sigs := v.SpecFrame.TopSignals
 		if len(sigs) == 0 {
 			lines = append(lines, mut.Render(v.Marquee.FitLine("No signals above the floor", w)))
-			lines = append(lines, mut.Render(v.Marquee.FitLine("Esc to stop", w)))
+			lines = append(lines, mut.Render(v.Marquee.FitLine("Esc: stop", w)))
 			return v.Marquee.SplitLinesPadded(lines, w, h)
 		}
 		start, end := ScrollWindow(len(sigs), v.SpecListCur, body)
 		for i := start; i < end; i++ {
 			s := sigs[i]
-			freq := fmt.Sprintf("%.3f MHz", float64(s.FreqHz)/1e6)
+			label := fmt.Sprintf("%2d %.3f MHz", i+1, float64(s.FreqHz)/1e6)
 			pow := fmt.Sprintf("%.0f dB", s.PowerDB)
-			row := fmt.Sprintf("%2d %s %s", i+1, freq, pow)
-			if i == v.SpecListCur && focused {
-				lines = append(lines, sel.Width(w).Render(Truncate(row, w)))
-			} else {
-				st := txt
-				if i == 0 {
-					st = warn
-				}
-				lines = append(lines, st.Render(v.Marquee.FitLine(row, w)))
+			pSty := txt
+			if i == 0 {
+				pSty = warn
 			}
+			lines = append(lines, MenuRow(label, pow, i == v.SpecListCur, focused, v.ASCII, pSty, w, pal))
 		}
-		lines = append(lines, mut.Render(v.Marquee.FitLine("⏎ tune · m view · Esc stop", w)))
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 
@@ -1968,10 +1951,8 @@ func resampleBins(bins []float64, w int) []float64 {
 }
 
 func (v SDRView) renderISM(w, h int, pal theme.Palette, focused bool) []string {
-	hdr := styleAccent(pal)
 	mut := styleMuted(pal)
 	sec := styleSecondary(pal)
-	sel := styleSelected(pal)
 	txt := styleText(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
@@ -1979,10 +1960,10 @@ func (v SDRView) renderISM(w, h int, pal theme.Palette, focused bool) []string {
 
 	if v.ISMMode == sdrISMDetail && len(v.ISMPackets) > 0 {
 		pkt := v.ISMPackets[clampIndex(v.ISMPktCursor, len(v.ISMPackets))]
-		lines := []string{hdr.Render(v.Marquee.FitLine(pkt.Model+" · "+pkt.Time, w))}
+		lines := []string{PaneHeaderMarquee(DrillTitle(pkt.Model+" · "+pkt.Time, v.ASCII), RenderInfoBadge("ISM", pal), w, pal, v.Marquee)}
 		var rows []string
 		for _, f := range pkt.Fields {
-			rows = append(rows, sec.Render(Truncate(f.Key, 12)+": ")+txt.Render(f.Value))
+			rows = append(rows, PaneRow(f.Key, f.Value, 10, w, pal))
 		}
 		if len(rows) == 0 {
 			rows = append(rows, mut.Render(pkt.RawJSON))
@@ -1999,21 +1980,19 @@ func (v SDRView) renderISM(w, h int, pal theme.Palette, focused bool) []string {
 
 	if v.ISMMode == sdrISMList {
 		freq := sdr.FormatFreqShort(v.CurrentISMFreqHz())
-		var head string
-		headStyle := hdr
+		badge := RenderBadge(BadgeIdle, pal)
+		head := fmt.Sprintf("%s · %d pkts", freq, len(v.ISMPackets))
 		if v.ISMActive {
-			head = fmt.Sprintf("● %s · %d pkts · %s", freq, len(v.ISMPackets), formatClock(int(v.ISMElapsed.Seconds())))
-			headStyle = ok
-		} else {
-			head = fmt.Sprintf("%s · %d pkts · idle", freq, len(v.ISMPackets))
+			badge = RenderBadge(BadgeRun, pal)
+			head = fmt.Sprintf("%s · %d pkts · %s", freq, len(v.ISMPackets), formatClock(int(v.ISMElapsed.Seconds())))
 		}
-		lines := []string{headStyle.Render(v.Marquee.FitLine(head, w))}
+		lines := []string{PaneHeaderMarquee(head, badge, w, pal, v.Marquee)}
 		if v.ISMErr != "" {
 			lines = append(lines, bad.Render(v.Marquee.FitLine(v.ISMErr, w)))
 		}
 		if len(v.ISMPackets) == 0 {
 			if v.ISMActive {
-				lines = append(lines, mut.Render(v.Marquee.FitLine("Listening for ISM signals...", w)))
+				lines = append(lines, mut.Render(v.Marquee.FitLine("Listening for ISM signals…", w)))
 			} else {
 				lines = append(lines, mut.Render(v.Marquee.FitLine("No packets decoded", w)))
 			}
@@ -2023,33 +2002,26 @@ func (v SDRView) renderISM(w, h int, pal theme.Palette, focused bool) []string {
 		start, end := ScrollWindow(len(v.ISMPackets), v.ISMPktCursor, body)
 		for i := start; i < end; i++ {
 			p := v.ISMPackets[i]
-			row := fmt.Sprintf("%s %s", p.Time, p.Model)
+			row := fmt.Sprintf("%s%s %s", SelectionMarker(i == v.ISMPktCursor, v.ASCII), p.Time, p.Model)
 			if p.Summary != "" {
 				row += " · " + p.Summary
 			}
-			if i == v.ISMPktCursor && focused {
-				lines = append(lines, sel.Width(w).Render(Truncate(row, w)))
-			} else {
-				lines = append(lines, txt.Render(v.Marquee.FitLine(row, w)))
-			}
+			lines = append(lines, SelectableRow(row, i == v.ISMPktCursor, focused, w, pal))
 		}
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 
 	// Setup mode.
-	var head string
-	headStyle := hdr
+	var headLine string
 	switch {
 	case v.Probe.Tools.RTL433 == "":
-		head = "rtl_433 missing (apt rtl-433)"
-		headStyle = bad
+		headLine = PaneHeaderMarquee("rtl_433 missing (apt rtl-433)", RenderBadge(BadgeErr, pal), w, pal, v.Marquee)
 	case len(v.Probe.Devices) == 0:
-		head = "No RTL-SDR USB dongle"
-		headStyle = bad
+		headLine = PaneHeaderMarquee("No RTL-SDR USB dongle", RenderBadge(BadgeErr, pal), w, pal, v.Marquee)
 	default:
-		head = "ISM 433/315/868/915 (rtl_433)"
+		headLine = PaneHeaderMarquee("ISM 433/315/868/915", RenderBadge(BadgeReady, pal), w, pal, v.Marquee)
 	}
-	lines := []string{headStyle.Render(v.Marquee.FitLine(head, w))}
+	lines := []string{headLine}
 	if v.ISMErr != "" {
 		lines = append(lines, bad.Render(v.Marquee.FitLine(v.ISMErr, w)))
 	}
@@ -2057,6 +2029,7 @@ func (v SDRView) renderISM(w, h int, pal theme.Palette, focused bool) []string {
 	fields := v.ismFields()
 	body := max(1, h-len(lines))
 	start, end := ScrollWindow(len(fields), v.ISMCursor, body)
+	const labelW = 8
 	for i := start; i < end; i++ {
 		var lbl, val string
 		style := txt
@@ -2080,41 +2053,37 @@ func (v SDRView) renderISM(w, h int, pal theme.Palette, focused bool) []string {
 		case sdrISMViewPkts:
 			lbl, val, style = "Packets", fmt.Sprintf("View %d decoded", len(v.ISMPackets)), sec
 		}
-		lines = append(lines, fieldRow(w, focused, i == v.ISMCursor, lbl, val, style, sec, mut, sel))
+		lines = append(lines, FormRow(lbl, val, labelW, i == v.ISMCursor, focused, v.ASCII, style, w, pal))
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
 func (v SDRView) renderServer(w, h int, pal theme.Palette, focused bool) []string {
-	hdr := styleAccent(pal)
 	mut := styleMuted(pal)
 	sec := styleSecondary(pal)
-	sel := styleSelected(pal)
 	txt := styleText(pal)
 	ok := styleSuccessBold(pal)
 	bad := styleDangerBold(pal)
 
 	if v.SrvEdit != sdrSrvEditNone {
-		title, hint := "rtl_tcp port", "1024-65535"
+		title, hint := "rtl_tcp Port", "1024-65535"
 		if v.SrvEdit == sdrSrvEditFreq {
-			title, hint = "rtl_tcp start frequency (MHz)", "e.g. 100, 433.92"
+			title, hint = "rtl_tcp Frequency (MHz)", "e.g. 100, 433.92"
 		}
-		lines := []string{
-			hdr.Render(v.Marquee.FitLine(title, w)),
-			mut.Render(v.Marquee.FitLine(hint, w)),
-			txt.Render(v.Marquee.FitLine("> "+v.Input+"_", w)),
-		}
-		if v.InputErr != "" {
-			lines = append(lines, bad.Render(v.Marquee.FitLine(v.InputErr, w)))
-		}
-		return v.Marquee.SplitLinesPadded(lines, w, h)
+		return RenderPrompt(PromptOpts{
+			Title:    DrillTitle(title, v.ASCII),
+			Subtitle: hint,
+			Value:    v.Input,
+			Err:      v.InputErr,
+			Focused:  focused,
+		}, w, h, pal, v.Marquee)
 	}
 
 	if v.SrvActive {
-		head := fmt.Sprintf("● rtl_tcp :%d · %s", v.SrvPort, formatClock(int(v.SrvElapsed.Seconds())))
+		head := fmt.Sprintf("rtl_tcp :%d · %s", v.SrvPort, formatClock(int(v.SrvElapsed.Seconds())))
 		addr := fmt.Sprintf("rtl_tcp -a %s:%d %s", v.SrvBind(), v.SrvPort, sdr.FormatSampleRate(v.SrvRate()))
 		lines := []string{
-			ok.Render(v.Marquee.FitLine(head, w)),
+			PaneHeaderMarquee(head, RenderBadge(BadgeRun, pal), w, pal, v.Marquee),
 			sec.Render(v.Marquee.FitLine("Connect to "+sdr.LocalIPHint()+":"+fmt.Sprintf("%d", v.SrvPort), w)),
 			mut.Render(v.Marquee.FitLine(addr, w)),
 		}
@@ -2132,19 +2101,16 @@ func (v SDRView) renderServer(w, h int, pal theme.Palette, focused bool) []strin
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 
-	var head string
-	headStyle := hdr
+	var headLine string
 	switch {
 	case v.Probe.Tools.RTLTCP == "":
-		head = "rtl_tcp missing (apt rtl-sdr)"
-		headStyle = bad
+		headLine = PaneHeaderMarquee("rtl_tcp missing (apt rtl-sdr)", RenderBadge(BadgeErr, pal), w, pal, v.Marquee)
 	case len(v.Probe.Devices) == 0:
-		head = "No RTL-SDR USB dongle"
-		headStyle = bad
+		headLine = PaneHeaderMarquee("No RTL-SDR USB dongle", RenderBadge(BadgeErr, pal), w, pal, v.Marquee)
 	default:
-		head = "rtl_tcp IQ server for remote SDR apps"
+		headLine = PaneHeaderMarquee("rtl_tcp IQ Server", RenderBadge(BadgeReady, pal), w, pal, v.Marquee)
 	}
-	lines := []string{headStyle.Render(v.Marquee.FitLine(head, w))}
+	lines := []string{headLine}
 	if v.SrvErr != "" {
 		lines = append(lines, bad.Render(v.Marquee.FitLine(v.SrvErr, w)))
 	}
@@ -2152,6 +2118,7 @@ func (v SDRView) renderServer(w, h int, pal theme.Palette, focused bool) []strin
 	fields := v.srvFields()
 	body := max(1, h-len(lines))
 	start, end := ScrollWindow(len(fields), v.SrvCursor, body)
+	const labelW = 8
 	for i := start; i < end; i++ {
 		var lbl, val string
 		style := txt
@@ -2169,7 +2136,7 @@ func (v SDRView) renderServer(w, h int, pal theme.Palette, focused bool) []strin
 		case sdrSrvAction:
 			lbl, val, style = "Action", "Start server", ok
 		}
-		lines = append(lines, fieldRow(w, focused, i == v.SrvCursor, lbl, val, style, sec, mut, sel))
+		lines = append(lines, FormRow(lbl, val, labelW, i == v.SrvCursor, focused, v.ASCII, style, w, pal))
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }

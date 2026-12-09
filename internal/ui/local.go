@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
 	"github.com/czhax/czhax/internal/localscan"
 	"github.com/czhax/czhax/internal/theme"
 )
@@ -58,6 +57,7 @@ type LocalView struct {
 
 	Note      string
 	NoteIsErr bool
+	ASCII     bool
 	Marquee   Marquee
 }
 
@@ -454,7 +454,7 @@ func (v *LocalView) MoveHostDetailScroll(delta, w, h int, pal theme.Palette) {
 		return
 	}
 	rows := v.buildHostRows(w, pal, host)
-	bodyH := max(1, h-2)
+	bodyH := max(1, h-1)
 	maxScroll := max(0, len(rows)-bodyH)
 	v.HostDetailScroll += delta
 	if v.HostDetailScroll < 0 {
@@ -511,33 +511,28 @@ func (v LocalView) RenderLines(w, h int, pal theme.Palette, focused bool) []stri
 }
 
 func (v LocalView) renderIfaces(w, h int, pal theme.Palette, focused bool) []string {
-	accent := styleAccent(pal)
-	sec := styleSecondaryBold(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
 	danger := styleDangerBold(pal)
 	muted := styleMuted(pal)
-	txt := styleText(pal)
-	sel := styleSelected(pal)
 
 	var badge string
 	switch {
 	case v.LoadingIfaces && len(v.Interfaces) == 0:
-		badge = warn.Render("loading…")
+		badge = RenderBadge(BadgeRun, pal)
 	case len(v.Interfaces) > 0:
-		badge = muted.Render(fmt.Sprintf("%d/%d up", v.ConnectedCount(), len(v.Interfaces)))
+		badge = RenderInfoBadge(fmt.Sprintf("%d/%d up", v.ConnectedCount(), len(v.Interfaces)), pal)
 	default:
-		badge = sec.Render("[r]") + muted.Render("Ref")
+		badge = RenderBadge(BadgeIdle, pal)
 	}
-	titleW := max(6, w-lipgloss.Width(badge)-3)
-	header := " " + v.Marquee.FitLine(accent.Render("Select Interface"), titleW) + " " + badge + " "
+	header := PaneHeaderMarquee("Select Interface", badge, w, pal, v.Marquee)
 	if h <= 1 {
 		return v.Marquee.SplitLinesPadded([]string{header}, w, h)
 	}
 
-	showBottom := h >= 5
+	hasBottom := (v.Note != "" || (len(v.Interfaces) > 0 && v.ConnectedCount() == 0)) && h >= 4
 	listH := h - 1
-	if showBottom {
+	if hasBottom {
 		listH = h - 2
 	}
 
@@ -545,11 +540,11 @@ func (v LocalView) renderIfaces(w, h int, pal theme.Palette, focused bool) []str
 
 	switch {
 	case v.LoadingIfaces && len(v.Interfaces) == 0:
-		lines = append(lines, " "+warn.Render(v.Marquee.Truncate("Checking interfaces...", max(6, w-2))))
+		lines = append(lines, " "+warn.Render(v.Marquee.Truncate("Checking interfaces…", max(6, w-1))))
 
 	case len(v.Interfaces) == 0:
 		lines = append(lines, " "+muted.Render("No interfaces found"))
-		lines = append(lines, " "+muted.Render("Press r to refresh"))
+		lines = append(lines, " "+muted.Render("r: refresh"))
 
 	default:
 		scrollIdx := v.IfaceCursor
@@ -557,52 +552,30 @@ func (v LocalView) renderIfaces(w, h int, pal theme.Palette, focused bool) []str
 			scrollIdx = 0
 		}
 		start, end := ScrollWindow(len(v.Interfaces), scrollIdx, listH)
-		nameW := 7
-		if w >= 44 {
-			nameW = 9
-		}
-		netW := max(6, w-nameW-5)
-
 		for i := start; i < end; i++ {
 			inf := v.Interfaces[i]
 			netDesc := inf.DisplayNetwork()
-
-			// Disconnected interfaces are greyed out and strictly unselectable.
 			if !inf.Connected {
-				row := "   " + FitLine(inf.Name, nameW) + " " + v.Marquee.Truncate(netDesc, netW)
-				lines = append(lines, muted.Render(Truncate(row, w)))
+				// Disconnected interfaces are muted and unselectable.
+				lines = append(lines, muted.Render("  "+FitLine(inf.Name+" "+netDesc, max(4, w-2))))
 				continue
 			}
-
-			selected := i == v.IfaceCursor
-			if selected && focused {
-				row := " ▸ " + FitLine(inf.Name, nameW) + " " + v.Marquee.FitLine(netDesc, netW)
-				lines = append(lines, sel.Width(w).Render(Truncate(row, w)))
-			} else {
-				pfx := "   "
-				if selected {
-					pfx = accent.Render(" ▸ ")
-				}
-				lines = append(lines, pfx+txt.Render(FitLine(inf.Name, nameW))+" "+ok.Render(v.Marquee.Truncate(netDesc, netW)))
-			}
+			lines = append(lines, MenuRow(inf.Name, v.Marquee.Truncate(netDesc, max(6, w-12)), i == v.IfaceCursor, focused, v.ASCII, ok, w, pal))
 		}
 	}
 
-	if showBottom {
+	if hasBottom {
 		for len(lines) < h-1 {
 			lines = append(lines, "")
 		}
-		switch {
-		case v.Note != "":
+		if v.Note != "" {
 			st := ok
 			if v.NoteIsErr {
 				st = danger
 			}
-			lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-2))))
-		case len(v.Interfaces) > 0 && v.ConnectedCount() == 0:
-			lines = append(lines, " "+warn.Render(v.Marquee.Truncate("No connected interface · r:ref", max(6, w-2))))
-		default:
-			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("↑↓:if ⏎:scan r:ref Esc:tabs", max(6, w-2))))
+			lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-1))))
+		} else {
+			lines = append(lines, " "+warn.Render(v.Marquee.Truncate("No connected interface · r: refresh", max(6, w-1))))
 		}
 	}
 
@@ -610,14 +583,10 @@ func (v LocalView) renderIfaces(w, h int, pal theme.Palette, focused bool) []str
 }
 
 func (v LocalView) renderOptions(w, h int, pal theme.Palette, focused bool) []string {
-	accent := styleAccent(pal)
-	sec := styleSecondaryBold(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
 	danger := styleDangerBold(pal)
 	muted := styleMuted(pal)
-	txt := styleText(pal)
-	sel := styleSelected(pal)
 
 	ifName := v.SelectedIface.Name
 	if ifName == "" {
@@ -627,15 +596,19 @@ func (v LocalView) renderOptions(w, h int, pal theme.Palette, focused bool) []st
 	if strings.TrimSpace(v.TargetHost) != "" {
 		title = "Port Scan · " + strings.TrimSpace(v.TargetHost)
 	}
+	badge := RenderBadge(BadgeReady, pal)
+	if v.NmapPath == "" {
+		badge = RenderBadge(BadgeErr, pal)
+	}
 	lines := []string{
-		" " + accent.Render(v.Marquee.Truncate(title, max(6, w-2))),
-		" " + sec.Render("Net ") + txt.Render(v.Marquee.Truncate(v.ActiveTargetLabel(), max(6, w-6))),
+		PaneHeaderMarquee(DrillTitle(title, v.ASCII), badge, w, pal, v.Marquee),
+		PaneRow("Net", v.ActiveTargetLabel(), 4, w, pal),
 	}
 
 	hasErr := v.ScanErr != "" || v.NmapPath == ""
-	listH := max(1, h-3)
-	if hasErr {
-		listH = max(1, h-4)
+	listH := max(1, h-2)
+	if hasErr && h >= 4 {
+		listH = max(1, h-3)
 	}
 
 	opts := v.activeOptions()
@@ -655,47 +628,33 @@ func (v LocalView) renderOptions(w, h int, pal theme.Palette, focused bool) []st
 			val = "esc"
 			isBack = true
 		}
-		nameW := max(8, w-len(val)-5)
-		if i == cursor && focused {
-			row := " ▸ " + FitLine(label, nameW) + " " + val
-			lines = append(lines, sel.Width(w).Render(Truncate(row, w)))
+		vSty := muted
+		switch {
+		case isBack:
+			vSty = muted
+		case i == 0:
+			vSty = ok
+		case isWarn:
+			vSty = warn
+		}
+		lines = append(lines, MenuRow(label, val, i == cursor, focused, v.ASCII, vSty, w, pal))
+	}
+
+	if hasErr && len(lines) < h {
+		for len(lines) < h-1 {
+			lines = append(lines, "")
+		}
+		if v.ScanErr != "" {
+			lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.ScanErr, max(6, w-1))))
 		} else {
-			pfx := "   "
-			if i == cursor {
-				pfx = accent.Render(" ▸ ")
-			}
-			vSty := muted
-			switch {
-			case isBack:
-				vSty = muted
-			case i == 0:
-				vSty = ok
-			case isWarn:
-				vSty = warn
-			}
-			lines = append(lines, pfx+txt.Render(FitLine(label, nameW))+" "+vSty.Render(val))
+			lines = append(lines, " "+warn.Render(v.Marquee.Truncate("nmap not installed", max(6, w-1))))
 		}
 	}
 
-	if v.ScanErr != "" {
-		lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.ScanErr, max(6, w-2))))
-	} else if v.NmapPath == "" {
-		lines = append(lines, " "+warn.Render(v.Marquee.Truncate("nmap not installed", max(6, w-2))))
-	}
-
-	for len(lines) < h-1 {
-		lines = append(lines, "")
-	}
-	lines = append(lines, " "+muted.Render(v.Marquee.Truncate("↑↓:sel ⏎:run Esc:back", max(6, w-2))))
-	if len(lines) > h && h >= 2 {
-		lines = append(lines[:h-1], lines[len(lines)-1])
-	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
 func (v LocalView) renderRunning(w, h int, pal theme.Palette) []string {
-	accent := styleAccent(pal)
-	sec := styleSecondaryBold(pal)
 	warn := styleWarningBold(pal)
 	muted := styleMuted(pal)
 	txt := styleText(pal)
@@ -717,47 +676,34 @@ func (v LocalView) renderRunning(w, h int, pal theme.Palette) []string {
 	}
 
 	lines := []string{
-		" " + accent.Render(v.Marquee.Truncate("Nmap · "+title, max(6, w-2))),
-		" " + sec.Render("Target ") + txt.Render(v.Marquee.Truncate(v.RunTarget+" ("+v.SelectedIface.Name+")", max(6, w-9))),
-		" " + warn.Render("scanning") + " " + muted.Render(v.Marquee.Truncate(status, max(6, w-11))),
+		PaneHeaderMarquee("Nmap · "+title, RenderBadge(BadgeRun, pal), w, pal, v.Marquee),
+		PaneRow("Target", v.RunTarget+" ("+v.SelectedIface.Name+")", 6, w, pal),
+		PaneRowStyled("State", warn.Render("scanning")+" "+muted.Render(status), 6, w, pal),
 	}
 
-	avail := h - len(lines) - 1
-	if avail < 0 {
-		avail = 0
-	}
+	avail := max(0, h-len(lines))
 	tail := v.RunLines
 	if len(tail) > avail {
 		tail = tail[len(tail)-avail:]
 	}
 	for _, ln := range tail {
-		lines = append(lines, " "+txt.Render(v.Marquee.Truncate(ln, max(6, w-2))))
-	}
-	for len(lines) < h-1 {
-		lines = append(lines, "")
-	}
-	lines = append(lines, " "+muted.Render(v.Marquee.Truncate("Esc:stop  q:stop", max(6, w-2))))
-	if len(lines) > h && h >= 2 {
-		lines = append(lines[:h-1], lines[len(lines)-1])
+		lines = append(lines, " "+txt.Render(v.Marquee.Truncate(ln, max(6, w-1))))
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
 func (v LocalView) renderResults(w, h int, pal theme.Palette, focused bool) []string {
-	accent := styleAccent(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
 	danger := styleDangerBold(pal)
 	muted := styleMuted(pal)
-	txt := styleText(pal)
-	sel := styleSelected(pal)
 
 	var badge string
 	switch {
 	case v.ScanErr != "":
-		badge = danger.Render("err")
+		badge = RenderBadge(BadgeErr, pal)
 	case v.Result.Canceled:
-		badge = muted.Render(fmt.Sprintf("%d up·stop", len(v.Result.Hosts)))
+		badge = RenderInfoBadge(fmt.Sprintf("%d up·stop", len(v.Result.Hosts)), pal)
 	default:
 		badge = ok.Render(fmt.Sprintf("%d up", len(v.Result.Hosts)))
 	}
@@ -766,25 +712,19 @@ func (v LocalView) renderResults(w, h int, pal theme.Palette, focused bool) []st
 	if target == "" {
 		target = v.ActiveTarget()
 	}
-	titleW := max(6, w-lipgloss.Width(badge)-3)
-	lines := []string{
-		" " + v.Marquee.FitLine(accent.Render("Hosts · "+target), titleW) + " " + badge + " ",
-	}
+	header := PaneHeaderMarquee(DrillTitle("Hosts · "+target, v.ASCII), badge, w, pal, v.Marquee)
 	if h <= 1 {
-		return v.Marquee.SplitLinesPadded(lines, w, h)
+		return v.Marquee.SplitLinesPadded([]string{header}, w, h)
 	}
 
-	showBottom := h >= 4
+	lines := []string{header}
 	listH := h - 1
-	if showBottom {
-		listH = h - 2
-	}
 
 	switch {
 	case v.ScanErr != "" && len(v.Result.Hosts) == 0:
 		lines = append(lines, " "+danger.Render("Scan failed:"))
-		lines = append(lines, " "+muted.Render(v.Marquee.Truncate(v.ScanErr, max(6, w-2))))
-		lines = append(lines, " "+muted.Render("Press ⏎ to retry, Esc back"))
+		lines = append(lines, " "+muted.Render(v.Marquee.Truncate(v.ScanErr, max(6, w-1))))
+		lines = append(lines, " "+muted.Render("Ent: retry  Esc: back"))
 
 	case len(v.Result.Hosts) == 0:
 		msg := "No live hosts found"
@@ -792,50 +732,20 @@ func (v LocalView) renderResults(w, h int, pal theme.Palette, focused bool) []st
 			msg = "Scan stopped (0 hosts)"
 		}
 		lines = append(lines, " "+muted.Render(msg))
-		lines = append(lines, " "+muted.Render("Press ⏎ to rescan, Esc back"))
+		lines = append(lines, " "+muted.Render("Ent: rescan  Esc: back"))
 
 	default:
 		cursor := clampIndex(v.HostCursor, len(v.Result.Hosts))
 		start, end := ScrollWindow(len(v.Result.Hosts), cursor, listH)
-		ipW := 15
-		if w < 30 {
-			ipW = 12
-		}
-		infoW := max(4, w-ipW-5)
-
 		for i := start; i < end; i++ {
 			host := v.Result.Hosts[i]
 			info := hostResultSummary(host)
-			selected := i == cursor
-
-			if selected && focused {
-				row := " ▸ " + FitLine(host.IP, ipW) + " " + v.Marquee.FitLine(info, infoW)
-				lines = append(lines, sel.Width(w).Render(Truncate(row, w)))
-			} else {
-				pfx := "   "
-				if selected {
-					pfx = accent.Render(" ▸ ")
-				}
-				ipSty := txt
-				infoSty := muted
-				if len(host.Ports) > 0 {
-					ipSty = ok
-					infoSty = warn
-				}
-				lines = append(lines, pfx+ipSty.Render(FitLine(host.IP, ipW))+" "+infoSty.Render(v.Marquee.Truncate(info, infoW)))
+			infoSty := muted
+			if len(host.Ports) > 0 {
+				infoSty = warn
 			}
+			lines = append(lines, MenuRow(host.IP, v.Marquee.Truncate(info, max(4, w-19)), i == cursor, focused, v.ASCII, infoSty, w, pal))
 		}
-	}
-
-	if showBottom {
-		for len(lines) < h-1 {
-			lines = append(lines, "")
-		}
-		hint := "⏎:rescan Esc:options"
-		if len(v.Result.Hosts) > 0 {
-			hint = "↑↓:host ⏎:ports s:scan Esc:opts"
-		}
-		lines = append(lines, " "+muted.Render(v.Marquee.Truncate(hint, max(6, w-2))))
 	}
 
 	return v.Marquee.SplitLinesPadded(lines, w, h)
@@ -872,44 +782,44 @@ func formatPortList(ports []localscan.Port) string {
 }
 
 func (v LocalView) buildHostRows(w int, pal theme.Palette, host localscan.Host) []string {
-	sec := styleSecondaryBold(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
 	danger := styleDangerBold(pal)
 	muted := styleMuted(pal)
 	txt := styleText(pal)
 
-	valW := max(6, w-9)
+	const labelW = 6
+	valW := max(6, w-labelW-2)
 	var rows []string
 
 	if v.ScanErr != "" {
-		rows = append(rows, " "+danger.Render("Err    ")+danger.Render(v.Marquee.Truncate(v.ScanErr, valW)))
+		rows = append(rows, PaneRowStyled("Err", danger.Render(v.Marquee.Truncate(v.ScanErr, valW)), labelW, w, pal))
 	}
 	if host.Hostname != "" {
-		rows = append(rows, " "+sec.Render("Host   ")+txt.Render(v.Marquee.Truncate(host.Hostname, valW)))
+		rows = append(rows, PaneRow("Host", host.Hostname, labelW, w, pal))
 	}
 	if host.MAC != "" {
-		rows = append(rows, " "+sec.Render("MAC    ")+txt.Render(v.Marquee.Truncate(host.MAC, valW)))
+		rows = append(rows, PaneRow("MAC", host.MAC, labelW, w, pal))
 	}
 	if host.Vendor != "" {
-		rows = append(rows, " "+sec.Render("Vendor ")+txt.Render(v.Marquee.Truncate(host.Vendor, valW)))
+		rows = append(rows, PaneRow("Vendor", host.Vendor, labelW, w, pal))
 	}
 	if host.OS != "" {
-		rows = append(rows, " "+sec.Render("OS     ")+warn.Render(v.Marquee.Truncate(host.OS, valW)))
+		rows = append(rows, PaneRowStyled("OS", warn.Render(v.Marquee.Truncate(host.OS, valW)), labelW, w, pal))
 	}
 	if host.Reason != "" {
-		rows = append(rows, " "+sec.Render("State  ")+ok.Render(host.Status)+" "+muted.Render(v.Marquee.Truncate("("+host.Reason+")", max(4, valW-len(host.Status)-1))))
+		rows = append(rows, PaneRowStyled("State", ok.Render(host.Status)+" "+muted.Render(v.Marquee.Truncate("("+host.Reason+")", max(4, valW-len(host.Status)-1))), labelW, w, pal))
 	}
 	switch {
 	case len(host.Ports) > 0:
-		rows = append(rows, " "+sec.Render("Ports  ")+ok.Render(fmt.Sprintf("%d open", len(host.Ports))))
+		rows = append(rows, PaneRowStyled("Ports", ok.Render(fmt.Sprintf("%d open", len(host.Ports))), labelW, w, pal))
 		for _, p := range host.Ports {
-			rows = append(rows, "  "+txt.Render(v.Marquee.Truncate(p.Summary(), max(6, w-3))))
+			rows = append(rows, "  "+txt.Render(v.Marquee.Truncate(p.Summary(), max(6, w-2))))
 		}
 	case host.PortsScanned:
-		rows = append(rows, " "+sec.Render("Ports  ")+muted.Render("0 open (scanned)"))
+		rows = append(rows, PaneRowStyled("Ports", muted.Render("0 open (scanned)"), labelW, w, pal))
 	default:
-		rows = append(rows, " "+sec.Render("Ports  ")+muted.Render("not scanned (⏎/s:scan)"))
+		rows = append(rows, PaneRowStyled("Ports", muted.Render("not scanned (Ent/s:scan)"), labelW, w, pal))
 	}
 	return rows
 }
@@ -919,33 +829,18 @@ func (v LocalView) renderHostDetail(w, h int, pal theme.Palette, focused bool) [
 	if !ok {
 		return v.renderResults(w, h, pal, focused)
 	}
-	accent := styleAccent(pal)
-	sec := styleSecondaryBold(pal)
-	okSty := styleSuccessBold(pal)
-	muted := styleMuted(pal)
-
-	rightPill := sec.Render("[s]") + okSty.Render("Scan")
-	titleW := max(6, w-lipgloss.Width(rightPill)-3)
-	lines := []string{
-		" " + v.Marquee.FitLine(accent.Render("Host · "+host.IP), titleW) + " " + rightPill + " ",
-	}
+	badge := RenderInfoBadge("s:scan", pal)
+	header := PaneHeaderMarquee(DrillTitle("Host · "+host.IP, v.ASCII), badge, w, pal, v.Marquee)
 	if h <= 1 {
-		return v.Marquee.SplitLinesPadded(lines, w, h)
+		return v.Marquee.SplitLinesPadded([]string{header}, w, h)
 	}
 
 	rows := v.buildHostRows(w, pal, host)
-	bodyH := max(1, h-2)
+	bodyH := max(1, h-1)
 	maxS := max(0, len(rows)-bodyH)
 	sc := min(v.HostDetailScroll, maxS)
 	end := min(len(rows), sc+bodyH)
+	lines := []string{header}
 	lines = append(lines, rows[sc:end]...)
-
-	for len(lines) < h-1 {
-		lines = append(lines, "")
-	}
-	lines = append(lines, " "+muted.Render(v.Marquee.Truncate("↑↓:scr s/⏎:scan ports Esc:back", max(6, w-2))))
-	if len(lines) > h && h >= 2 {
-		lines = append(lines[:h-1], lines[len(lines)-1])
-	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }

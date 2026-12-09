@@ -414,12 +414,12 @@ func (m AppModel) wifiTabHints() []Hint {
 			return []Hint{{Key: "Esc", Desc: "stop"}}
 		}
 		if m.WifiSpam.IsTextInput() {
-			return []Hint{{Key: "⏎", Desc: "save"}, {Key: "Esc", Desc: "cancel"}}
+			return []Hint{{Key: "Ent", Desc: "save"}, {Key: "Esc", Desc: "cancel"}}
 		}
 		return []Hint{
 			{Key: "↑↓", Desc: "sel"},
 			{Key: "←→", Desc: "chg"},
-			{Key: "⏎", Desc: "ok"},
+			{Key: "Ent", Desc: "ok"},
 			{Key: "Esc", Desc: "tabs"},
 		}
 	case WiFiTabEvil:
@@ -427,7 +427,7 @@ func (m AppModel) wifiTabHints() []Hint {
 			return []Hint{{Key: "Esc", Desc: "stop"}}
 		}
 		if m.WifiEvil.IsTextInput() {
-			return []Hint{{Key: "⏎", Desc: "save"}, {Key: "Esc", Desc: "cancel"}}
+			return []Hint{{Key: "Ent", Desc: "save"}, {Key: "Esc", Desc: "cancel"}}
 		}
 		if m.WifiEvil.Mode == evilModeDNS {
 			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "a", Desc: "add"}, {Key: "x", Desc: "del"}, {Key: "Esc", Desc: "back"}}
@@ -435,7 +435,7 @@ func (m AppModel) wifiTabHints() []Hint {
 		return []Hint{
 			{Key: "↑↓", Desc: "sel"},
 			{Key: "←→", Desc: "chg"},
-			{Key: "⏎", Desc: "ok"},
+			{Key: "Ent", Desc: "ok"},
 			{Key: "Esc", Desc: "tabs"},
 		}
 	}

@@ -331,12 +331,36 @@ func (m AppModel) handleSDRKey(k string) (tea.Model, tea.Cmd) {
 				}
 				return m, nil
 			case m.isLeft(k):
+				w, mainW, _ := m.dimensions()
+				if v.SpecFull {
+					v.SpecLastWidth = max(16, w)
+				} else {
+					v.SpecLastWidth = max(16, mainW)
+				}
 				v.MoveSpecMarker(-1)
 			case m.isRight(k):
+				w, mainW, _ := m.dimensions()
+				if v.SpecFull {
+					v.SpecLastWidth = max(16, w)
+				} else {
+					v.SpecLastWidth = max(16, mainW)
+				}
 				v.MoveSpecMarker(1)
 			case m.isUp(k):
+				w, mainW, _ := m.dimensions()
+				if v.SpecFull {
+					v.SpecLastWidth = max(16, w)
+				} else {
+					v.SpecLastWidth = max(16, mainW)
+				}
 				v.JumpSpecMarker(-1)
 			case m.isDown(k):
+				w, mainW, _ := m.dimensions()
+				if v.SpecFull {
+					v.SpecLastWidth = max(16, w)
+				} else {
+					v.SpecLastWidth = max(16, mainW)
+				}
 				v.JumpSpecMarker(1)
 			case k == "s" || k == " ":
 				v.StopSpec()
@@ -377,12 +401,36 @@ func (m AppModel) handleSDRKey(k string) (tea.Model, tea.Cmd) {
 					}
 					return m, nil
 				case m.isLeft(k):
+					w, mainW, _ := m.dimensions()
+					if v.SpecFull {
+						v.SpecLastWidth = max(16, w)
+					} else {
+						v.SpecLastWidth = max(16, mainW)
+					}
 					v.MoveSpecMarker(-1)
 				case m.isRight(k):
+					w, mainW, _ := m.dimensions()
+					if v.SpecFull {
+						v.SpecLastWidth = max(16, w)
+					} else {
+						v.SpecLastWidth = max(16, mainW)
+					}
 					v.MoveSpecMarker(1)
 				case m.isUp(k):
+					w, mainW, _ := m.dimensions()
+					if v.SpecFull {
+						v.SpecLastWidth = max(16, w)
+					} else {
+						v.SpecLastWidth = max(16, mainW)
+					}
 					v.JumpSpecMarker(-1)
 				case m.isDown(k):
+					w, mainW, _ := m.dimensions()
+					if v.SpecFull {
+						v.SpecLastWidth = max(16, w)
+					} else {
+						v.SpecLastWidth = max(16, mainW)
+					}
 					v.JumpSpecMarker(1)
 				case k == "s" || k == " ":
 					return m.startSDRSweep()
@@ -633,12 +681,12 @@ func (m AppModel) sdrHints() []Hint {
 	switch SDRTab(m.ActiveTabs[ViewSDR]) {
 	case SDRTabSpec:
 		if v.IsTextInput() {
-			return []Hint{{Key: "⏎", Desc: "ok"}, {Key: "Esc", Desc: "cancel"}}
+			return []Hint{{Key: "Ent", Desc: "ok"}, {Key: "Esc", Desc: "cancel"}}
 		}
 		if v.SpecActive || v.SpecHasFrame {
 			return []Hint{{Key: "←→", Desc: "sig"}, {Key: "m", Desc: "view"}, {Key: "f", Desc: "full"}, {Key: "z/x", Desc: "zoom"}, {Key: "Esc", Desc: "stop"}}
 		}
-		return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "←→", Desc: "chg"}, {Key: "⏎", Desc: "ok"}, {Key: "Esc", Desc: "tabs"}}
+		return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "←→", Desc: "chg"}, {Key: "Ent", Desc: "ok"}, {Key: "Esc", Desc: "tabs"}}
 
 	case SDRTabISM:
 		switch v.ISMMode {
@@ -646,32 +694,32 @@ func (m AppModel) sdrHints() []Hint {
 			return []Hint{{Key: "↑↓", Desc: "scr"}, {Key: "Esc", Desc: "back"}}
 		case sdrISMList:
 			if v.ISMActive {
-				return []Hint{{Key: "↑↓", Desc: "pkt"}, {Key: "⏎", Desc: "info"}, {Key: "Esc", Desc: "stop"}}
+				return []Hint{{Key: "↑↓", Desc: "pkt"}, {Key: "Ent", Desc: "info"}, {Key: "Esc", Desc: "stop"}}
 			}
-			return []Hint{{Key: "↑↓", Desc: "pkt"}, {Key: "⏎", Desc: "info"}, {Key: "s", Desc: "start"}, {Key: "Esc", Desc: "back"}}
+			return []Hint{{Key: "↑↓", Desc: "pkt"}, {Key: "Ent", Desc: "info"}, {Key: "s", Desc: "start"}, {Key: "Esc", Desc: "back"}}
 		default:
-			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "←→", Desc: "chg"}, {Key: "⏎", Desc: "ok"}, {Key: "Esc", Desc: "tabs"}}
+			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "←→", Desc: "chg"}, {Key: "Ent", Desc: "ok"}, {Key: "Esc", Desc: "tabs"}}
 		}
 
 	case SDRTabServer:
 		if v.IsTextInput() {
-			return []Hint{{Key: "⏎", Desc: "ok"}, {Key: "Esc", Desc: "cancel"}}
+			return []Hint{{Key: "Ent", Desc: "ok"}, {Key: "Esc", Desc: "cancel"}}
 		}
 		if v.SrvActive {
 			return []Hint{{Key: "Esc", Desc: "stop"}, {Key: "q", Desc: "stop"}}
 		}
-		return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "←→", Desc: "chg"}, {Key: "⏎", Desc: "ok"}, {Key: "Esc", Desc: "tabs"}}
+		return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "←→", Desc: "chg"}, {Key: "Ent", Desc: "ok"}, {Key: "Esc", Desc: "tabs"}}
 
 	default:
 		switch v.RadioMode {
 		case sdrRadioEditFreq, sdrRadioSaveName:
-			return []Hint{{Key: "⏎", Desc: "ok"}, {Key: "Esc", Desc: "cancel"}}
+			return []Hint{{Key: "Ent", Desc: "ok"}, {Key: "Esc", Desc: "cancel"}}
 		case sdrRadioPresets:
-			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "⏎", Desc: "use"}, {Key: "x", Desc: "del"}, {Key: "Esc", Desc: "back"}}
+			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "use"}, {Key: "x", Desc: "del"}, {Key: "Esc", Desc: "back"}}
 		case sdrRadioRunning:
 			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "←→", Desc: "tune"}, {Key: "Esc", Desc: "stop"}}
 		default:
-			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "←→", Desc: "chg"}, {Key: "p", Desc: "pre"}, {Key: "⏎", Desc: "ok"}, {Key: "Esc", Desc: "tabs"}}
+			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "←→", Desc: "chg"}, {Key: "p", Desc: "pre"}, {Key: "Ent", Desc: "ok"}, {Key: "Esc", Desc: "tabs"}}
 		}
 	}
 }
