@@ -36,3 +36,33 @@ func TestLoadMissingReturnsDefault(t *testing.T) {
 		t.Fatalf("expected default theme mono-hi, got %q", got.Theme)
 	}
 }
+
+func TestSubGHzBandDefaultAndNormalize(t *testing.T) {
+	cfg := Default()
+	if cfg.SubGHzBand != "424" {
+		t.Fatalf("default SubGHzBand = %q, want 424", cfg.SubGHzBand)
+	}
+	path := filepath.Join(t.TempDir(), "config.json")
+	cfg.SubGHzBand = "824"
+	if err := Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SubGHzBand != "824" {
+		t.Fatalf("loaded band = %q, want 824", got.SubGHzBand)
+	}
+	cfg.SubGHzBand = "nope"
+	if err := Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	got, err = Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SubGHzBand != "424" {
+		t.Fatalf("invalid band normalized to %q, want 424", got.SubGHzBand)
+	}
+}

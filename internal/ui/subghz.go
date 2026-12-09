@@ -23,6 +23,7 @@ type SubGHzView struct {
 
 	BusFactory func() subghz.Bus
 	Dir        string
+	Frontend   subghz.SubGHzFrontend
 
 	Probing  bool
 	ProbeOK  bool
@@ -95,10 +96,12 @@ type subSpecUpdate struct {
 
 // NewSubGHzView creates a Sub-GHz view with safe OOK / lowest-power defaults.
 func NewSubGHzView(dir string) SubGHzView {
+	f := subghz.SubGHzFrontendBySKU("424")
 	return SubGHzView{
 		BusFactory:   func() subghz.Bus { return subghz.NewLinuxBus() },
 		Dir:          dir,
-		FreqIdx:      subghz.NearestPresetIndex(433.92),
+		Frontend:     f,
+		FreqIdx:      subghz.NearestFreqPresetIndex(subghz.FreqPresetsForFrontend(f.SKU), f.DefaultMHz),
 		Mod:          subghz.CCModOOK,
 		Power:        0,
 		SpecPreset:   0,
@@ -113,8 +116,43 @@ func (v *SubGHzView) newBus() subghz.Bus {
 	return subghz.NewLinuxBus()
 }
 
+// FreqPresets returns the manual frequency list for the selected SKU.
+func (v SubGHzView) FreqPresets() []subghz.SubFreqPreset {
+	return subghz.FreqPresetsForFrontend(v.Frontend.SKU)
+}
+
+// SpecPresets returns the spectrum windows allowed for the selected SKU.
+func (v SubGHzView) SpecPresets() []subghz.CC1101SweepPreset {
+	return subghz.SweepPresetsForFrontend(v.Frontend.SKU)
+}
+
+func (v SubGHzView) SpecPresetDef() subghz.CC1101SweepPreset {
+	p := v.SpecPresets()
+	i := clampInt(v.SpecPreset, 0, max(0, len(p)-1))
+	if len(p) == 0 {
+		return subghz.CC1101SweepPreset{Name: "Full", StartMHz: v.Frontend.MinMHz, EndMHz: v.Frontend.MaxMHz, StepMHz: 0.5}
+	}
+	return p[i]
+}
+
+// SetFrontend switches the physical SKU and drops anything that does not
+// belong to the new band, so a 424 cannot keep sweeping 868 from an old state.
+func (v *SubGHzView) SetFrontend(f subghz.SubGHzFrontend) {
+	v.Frontend = f
+	v.FreqIdx = subghz.NearestFreqPresetIndex(v.FreqPresets(), f.DefaultMHz)
+	v.SpecPreset = 0
+	v.SpecPts = nil
+	v.SpecCursor = 0
+	v.SpecCycle = 0
+	v.HasSignal = false
+	v.LastRaw = nil
+	v.LastFreq = 0
+}
+
 func (v *SubGHzView) currentPreset() subghz.SubFreqPreset {
-	p := subghz.PresetByIndex(v.FreqIdx)
+	presets := v.FreqPresets()
+	i := clampInt(v.FreqIdx, 0, max(0, len(presets)-1))
+	p := presets[i]
 	p.Mod = v.Mod
 	if v.Mod != subghz.CCModOOK {
 		p.Preset = subghz.SubPreset2FSKDev
@@ -415,7 +453,7 @@ func (v SubGHzView) renderSpec(w, h int, pal theme.Palette, focused bool) []stri
 	warn := styleWarningBold(pal)
 	errSt := styleDanger(pal)
 
-	preset := subghz.CC1101SweepPresetByIndex(v.SpecPreset)
+	preset := v.SpecPresetDef()
 	title := fmt.Sprintf("Sub-GHz %s", preset.Name)
 	if v.SpecActive && v.SpecCycle > 0 {
 		title = fmt.Sprintf("Sub-GHz %s cycle %d", preset.Name, v.SpecCycle+1)
@@ -482,6 +520,7 @@ func (v SubGHzView) renderFreq(w, h int, pal theme.Palette, focused bool) []stri
 	sel := styleSelected(pal)
 
 	rows := []struct{ K, V string }{
+		{"Band", v.Frontend.SKU + " (" + v.Frontend.Name + ")"},
 		{"Frequency", fmt.Sprintf("%.2f MHz", v.FreqMHz())},
 		{"Modulation", v.Mod.String()},
 		{"Preset", v.currentPreset().Preset},
@@ -495,7 +534,7 @@ func (v SubGHzView) renderFreq(w, h int, pal theme.Palette, focused bool) []stri
 			if i == v.FreqRow && focused {
 				lines = append(lines, sel.Render(FitLine(" [<] Prev freq   [>] Next freq", w)))
 			} else {
-				lines = append(lines, mut.Render("< > change frequency"))
+				lines = append(lines, mut.Render("< > change band / frequency"))
 			}
 			continue
 		}

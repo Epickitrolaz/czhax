@@ -266,3 +266,29 @@ func TestRunCC1101SweepStreamsAndStops(t *testing.T) {
 		t.Fatal("sweep did not stop after cancel")
 	}
 }
+
+func TestSubGHzFrontendsLimitRanges(t *testing.T) {
+	if got := SubGHzFrontendBySKU(""); got.SKU != "424" {
+		t.Fatalf("default frontend = %s, want 424", got.SKU)
+	}
+	for _, f := range SubGHzFrontends {
+		freqs := FreqPresetsForFrontend(f.SKU)
+		if len(freqs) == 0 {
+			t.Fatalf("%s has no frequency presets", f.SKU)
+		}
+		for _, p := range freqs {
+			if p.MHz < f.MinMHz || p.MHz > f.MaxMHz {
+				t.Fatalf("%s freq preset %.2f outside %.0f-%.0f", f.SKU, p.MHz, f.MinMHz, f.MaxMHz)
+			}
+		}
+		sweeps := SweepPresetsForFrontend(f.SKU)
+		if len(sweeps) == 0 || sweeps[0].StartMHz < f.MinMHz || sweeps[0].EndMHz > f.MaxMHz {
+			t.Fatalf("%s bad sweep presets: %+v", f.SKU, sweeps)
+		}
+		for _, p := range sweeps {
+			if p.StartMHz < f.MinMHz || p.EndMHz > f.MaxMHz {
+				t.Fatalf("%s sweep preset %+v outside %.0f-%.0f", f.SKU, p, f.MinMHz, f.MaxMHz)
+			}
+		}
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/czhax/czhax/internal/config"
 	"github.com/czhax/czhax/internal/subghz"
 )
 
@@ -381,7 +382,8 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 			next, cmd := m.startSubListen()
 			return next, cmd
 		case k == "s" && m.SubGHz.HasSignal:
-			p := subghz.PresetByIndex(subghz.NearestPresetIndex(m.SubGHz.LastFreq))
+			freqs := m.SubGHz.FreqPresets()
+			p := freqs[subghz.NearestFreqPresetIndex(freqs, m.SubGHz.LastFreq)]
 			if m.SubGHz.LastPreset != "" {
 				p.Preset = m.SubGHz.LastPreset
 			}
@@ -418,6 +420,10 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 				case "enter", " ":
 					if !f.IsRaw() {
 						m.SubGHz.PlayErr = "Key files can be viewed but not replayed yet"
+						return m, nil
+					}
+					if f.FrequencyMHz() < m.SubGHz.Frontend.MinMHz || f.FrequencyMHz() > m.SubGHz.Frontend.MaxMHz {
+						m.SubGHz.PlayErr = fmt.Sprintf("outside the %s (%s) band", m.SubGHz.Frontend.SKU, m.SubGHz.Frontend.Name)
 						return m, nil
 					}
 					p := subghz.SubFreqPreset{MHz: f.FrequencyMHz(), Preset: f.Preset, Mod: subghz.CCModOOK}
@@ -471,7 +477,7 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 			return m, m.setStatus("Contrast " + radioContrastName(m.SubGHz.SpecContrast))
 		case k == "p":
 			m.SubGHz.StopSpec()
-			m.SubGHz.SpecPreset = (m.SubGHz.SpecPreset + 1) % len(subghz.CC1101SweepPresets)
+			m.SubGHz.SpecPreset = (m.SubGHz.SpecPreset + 1) % len(m.SubGHz.SpecPresets())
 			m.SubGHz.SpecPts = nil
 			m.SubGHz.SpecCursor = 0
 			next, cmd := m.startSubSpec()
@@ -490,7 +496,7 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 		}
 
 	case SubTabFreq:
-		rows := 5
+		rows := 6
 		switch {
 		case m.isUp(k):
 			if m.SubGHz.FreqRow > 0 {
@@ -501,24 +507,41 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 				m.SubGHz.FreqRow++
 			}
 		case m.isLeft(k):
-			m.adjustSubFreq(-1)
+			return m, m.adjustSubFreq(-1)
 		case m.isRight(k):
-			m.adjustSubFreq(1)
+			return m, m.adjustSubFreq(1)
 		case k == "enter" || k == " ":
-			m.adjustSubFreq(1)
+			return m, m.adjustSubFreq(1)
 		}
 	}
 	return m, nil
 }
 
-func (m *AppModel) adjustSubFreq(delta int) {
+func (m *AppModel) adjustSubFreq(delta int) tea.Cmd {
 	switch m.SubGHz.FreqRow {
-	case 0, 4:
-		n := len(subghz.SubFreqPresets)
-		m.SubGHz.FreqIdx = (m.SubGHz.FreqIdx + delta + n) % n
+	case 0:
+		f := subghz.SubGHzFrontendByIndex((m.SubGHz.frontendIndex() + delta + len(subghz.SubGHzFrontends)) % len(subghz.SubGHzFrontends))
+		m.SubGHz.StopSpec()
+		m.SubGHz.SetFrontend(f)
+		m.Cfg.SubGHzBand = f.SKU
+		_ = config.Save(m.ConfigPath, m.Cfg)
+		return m.setStatus("RF front-end " + f.SKU + " (" + f.Name + ")")
 	case 1:
+		n := len(m.SubGHz.FreqPresets())
+		m.SubGHz.FreqIdx = (m.SubGHz.FreqIdx + delta + n) % n
+	case 2:
 		m.SubGHz.Mod = subghz.CC1101Modulation((int(m.SubGHz.Mod) + delta + 3) % 3)
 	}
+	return nil
+}
+
+func (v SubGHzView) frontendIndex() int {
+	for i, f := range subghz.SubGHzFrontends {
+		if f.SKU == v.Frontend.SKU {
+			return i
+		}
+	}
+	return 0
 }
 
 func (m AppModel) startSubSpec() (AppModel, tea.Cmd) {
@@ -526,7 +549,7 @@ func (m AppModel) startSubSpec() (AppModel, tea.Cmd) {
 		return m, nil
 	}
 	m.SubGHz.StopSpec()
-	p := subghz.CC1101SweepPresetByIndex(m.SubGHz.SpecPreset)
+	p := m.SubGHz.SpecPresetDef()
 	ctx, cancel := context.WithCancel(context.Background())
 	ch := make(chan subSpecUpdate, 4)
 	m.SubGHz.SpecCancel = cancel

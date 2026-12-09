@@ -1,5 +1,10 @@
 package subghz
 
+import (
+	"fmt"
+	"sort"
+)
+
 // SubFreqPreset is one Flipper-style Sub-GHz frequency entry.
 type SubFreqPreset struct {
 	Name   string
@@ -179,4 +184,103 @@ func CC1101SweepPresetByIndex(i int) CC1101SweepPreset {
 		i = len(CC1101SweepPresets) - 1
 	}
 	return CC1101SweepPresets[i]
+}
+
+// SubGHzFrontend is the physical Hydra RF Sub-GHz SKU. The CC1101 can tune
+// wider than this, but the matching network and antenna are band-specific.
+type SubGHzFrontend struct {
+	SKU        string
+	Name       string
+	MinMHz     float64
+	MaxMHz     float64
+	DefaultMHz float64
+}
+
+var SubGHzFrontends = []SubGHzFrontend{
+	{SKU: "424", Name: "433 MHz", MinMHz: 387, MaxMHz: 464, DefaultMHz: 433.92},
+	{SKU: "824", Name: "868 MHz", MinMHz: 860, MaxMHz: 880, DefaultMHz: 868.00},
+	{SKU: "924", Name: "915 MHz", MinMHz: 902, MaxMHz: 928, DefaultMHz: 915.00},
+}
+
+// SubGHzFrontendBySKU returns the selected front-end, defaulting to 424.
+func SubGHzFrontendBySKU(sku string) SubGHzFrontend {
+	for _, f := range SubGHzFrontends {
+		if f.SKU == sku {
+			return f
+		}
+	}
+	return SubGHzFrontends[0]
+}
+
+// SubGHzFrontendByIndex cycles through the SKU list.
+func SubGHzFrontendByIndex(i int) SubGHzFrontend {
+	if i < 0 {
+		i = 0
+	}
+	return SubGHzFrontends[i%len(SubGHzFrontends)]
+}
+
+// FreqPresetsForFrontend limits the manual frequency list to the SKU band.
+func FreqPresetsForFrontend(sku string) []SubFreqPreset {
+	f := SubGHzFrontendBySKU(sku)
+	var out []SubFreqPreset
+	for _, p := range SubFreqPresets {
+		if p.MHz >= f.MinMHz && p.MHz <= f.MaxMHz {
+			out = append(out, p)
+		}
+	}
+	// Ensure the SKU's nominal centre is present exactly (not just nearby).
+	found := false
+	for _, p := range out {
+		if p.MHz == f.DefaultMHz {
+			found = true
+			break
+		}
+	}
+	if !found {
+		out = append(out, SubFreqPreset{fmt.Sprintf("%.2f", f.DefaultMHz), f.DefaultMHz, SubPresetOOK650, CCModOOK})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].MHz < out[j].MHz })
+	return out
+}
+
+// SweepPresetsForFrontend limits the spectrum presets to the SKU band. The
+// first entry is always a full sweep of the usable band.
+func SweepPresetsForFrontend(sku string) []CC1101SweepPreset {
+	f := SubGHzFrontendBySKU(sku)
+	switch f.SKU {
+	case "824":
+		return []CC1101SweepPreset{
+			{"Full", 860, 880, 0.10},
+			{"868 ISM", 867, 870, 0.05},
+			{"868 centre", 867.5, 868.5, 0.02},
+		}
+	case "924":
+		return []CC1101SweepPreset{
+			{"Full", 902, 928, 0.10},
+			{"915 ISM", 914, 916, 0.05},
+			{"915 centre", 914.5, 915.5, 0.02},
+		}
+	default:
+		return []CC1101SweepPreset{
+			{"Full", 387, 464, 0.5},
+			{"433 ISM", 425, 445, 0.10},
+			{"433 centre", 433.5, 434.5, 0.02},
+		}
+	}
+}
+
+// NearestFreqPresetIndex finds the closest entry in a band-limited list.
+func NearestFreqPresetIndex(presets []SubFreqPreset, mhz float64) int {
+	best, bestDiff := 0, 1e9
+	for i, p := range presets {
+		d := p.MHz - mhz
+		if d < 0 {
+			d = -d
+		}
+		if d < bestDiff {
+			best, bestDiff = i, d
+		}
+	}
+	return best
 }

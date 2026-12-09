@@ -57,6 +57,7 @@ type Config struct {
 	OneShotDir     string       `json:"oneshot_dir,omitempty"`
 	WorkDir        string       `json:"work_dir,omitempty"`
 	WiFiColor      string       `json:"wifi_color_mode,omitempty"` // security|oneshot
+	SubGHzBand     string       `json:"subghz_band,omitempty"`     // 424|824|924 (default 424)
 }
 
 const (
@@ -75,6 +76,7 @@ func Default() Config {
 		RefreshSeconds: 2,
 		ConfirmQuit:    true,
 		WiFiColor:      WiFiColorSecurity,
+		SubGHzBand:     "424",
 		WorkDir:        workdir.Default(),
 	}
 }
@@ -132,6 +134,11 @@ func (c *Config) normalize() {
 		c.WorkDir = workdir.Default()
 	} else {
 		c.WorkDir = workdir.Resolve(c.WorkDir)
+	}
+	switch c.SubGHzBand {
+	case "424", "824", "924":
+	default:
+		c.SubGHzBand = "424"
 	}
 	switch c.Viewport {
 	case ViewportAuto, ViewportCZ5314, ViewportCZ4510, ViewportCZ4010, ViewportWide:

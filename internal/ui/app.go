@@ -22,6 +22,7 @@ import (
 	"github.com/czhax/czhax/internal/localscan"
 	"github.com/czhax/czhax/internal/power"
 	"github.com/czhax/czhax/internal/sdr"
+	"github.com/czhax/czhax/internal/subghz"
 	"github.com/czhax/czhax/internal/sysinfo"
 	"github.com/czhax/czhax/internal/theme"
 	"github.com/czhax/czhax/internal/updater"
@@ -379,6 +380,7 @@ func NewAppModel(cfg config.Config, cfgPath, version string) AppModel {
 		Files:         NewFilesView(root),
 		WorkDir:       root,
 	}
+	m.SubGHz.SetFrontend(subghz.SubGHzFrontendBySKU(cfg.SubGHzBand))
 	m.BluetoothScan.WorkDir = root
 	m.BluetoothEmu.WorkDir = root
 	m.WifiEvil.BaseDir = root
