@@ -10,10 +10,14 @@ import (
 )
 
 const (
-	serviceName = "czhax.service"
-	servicePath = "/etc/systemd/system/czhax.service"
-	profileBeg  = "# >>> czhax-autostart >>>"
-	profileEnd  = "# <<< czhax-autostart <<<"
+	serviceName        = "czhax.service"
+	servicePath        = "/etc/systemd/system/czhax.service"
+	kmsTerminalService = "cardputer-kms-terminal.service"
+	kmsTerminalUnit    = "/etc/systemd/system/cardputer-kms-terminal.service"
+	kmsLauncherPath    = "/usr/local/bin/czhax-kms"
+	kmsPAMPath         = "/etc/pam.d/czhax-kms"
+	profileBeg         = "# >>> czhax-autostart >>>"
+	profileEnd         = "# <<< czhax-autostart <<<"
 )
 
 type Method string
@@ -62,6 +66,58 @@ func DetectState(homeDir string) State {
 
 func NeedsRootForToggle() bool {
 	return HasSystemd() && os.Geteuid() != 0
+}
+
+func HasKMSTerminal() bool {
+	if st, err := os.Stat(kmsLauncherPath); err != nil || st.IsDir() {
+		return false
+	}
+	if st, err := os.Stat(kmsPAMPath); err != nil || st.IsDir() {
+		return false
+	}
+	return true
+}
+
+func RenderKMSServiceUnit(username, homeDir, exePath string) string {
+	if username == "" {
+		username = "root"
+	}
+	if homeDir == "" {
+		homeDir = "/root"
+	}
+	shellPath := detectUserShell(username)
+	return fmt.Sprintf(`[Unit]
+Description=CZHax TUI (KMS Terminal)
+After=systemd-user-sessions.service plymouth-quit-wait.service rc-local.service network.target systemd-udev-settle.service
+Wants=systemd-udev-settle.service
+Conflicts=%s
+
+[Service]
+Type=simple
+User=%s
+WorkingDirectory=%s
+PAMName=czhax-kms
+Environment=XDG_SEAT=seat-cardputer-zero
+Environment=HOME=%s
+Environment=USER=%s
+Environment=LOGNAME=%s
+Environment=SHELL=%s
+ExecStartPre=+/bin/sh -c 'printf "0 4 0 7\n" >/proc/sys/kernel/printk 2>/dev/null || dmesg -n 1 >/dev/null 2>&1 || true; dmesg -D >/dev/null 2>&1 || true'
+ExecStart=%s %s
+ExecStopPost=+/bin/sh -c 'printf "4 4 1 7\n" >/proc/sys/kernel/printk 2>/dev/null || true; dmesg -E >/dev/null 2>&1 || true'
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target
+`, kmsTerminalService, username, homeDir, homeDir, username, username, shellPath, kmsLauncherPath, exePath)
+}
+
+func RenderPreferredServiceUnit(username, homeDir, exePath string) string {
+	if HasKMSTerminal() {
+		return RenderKMSServiceUnit(username, homeDir, exePath)
+	}
+	return RenderServiceUnit(username, homeDir, exePath)
 }
 
 func RenderServiceUnit(username, homeDir, exePath string) string {
@@ -152,11 +208,14 @@ func SyncInstalledService(exePath string) {
 	if exePath == "" {
 		exePath, _ = os.Executable()
 	}
-	updated := RenderServiceUnit(username, homeDir, exePath)
+	updated := RenderPreferredServiceUnit(username, homeDir, exePath)
 	if string(existing) != updated {
 		if os.WriteFile(servicePath, []byte(updated), 0o644) == nil {
 			_ = exec.Command("systemctl", "daemon-reload").Run()
 		}
+	}
+	if HasKMSTerminal() {
+		_ = exec.Command("systemctl", "disable", kmsTerminalService).Run()
 	}
 }
 
@@ -197,9 +256,12 @@ func Enable(username, homeDir, exePath string) error {
 		if os.Geteuid() != 0 {
 			return fmt.Errorf("root required to enable %s (run with sudo)", serviceName)
 		}
-		unit := RenderServiceUnit(username, homeDir, exePath)
+		unit := RenderPreferredServiceUnit(username, homeDir, exePath)
 		if err := os.WriteFile(servicePath, []byte(unit), 0o644); err != nil {
 			return err
+		}
+		if HasKMSTerminal() {
+			_ = exec.Command("systemctl", "disable", kmsTerminalService).Run()
 		}
 		if out, err := exec.Command("systemctl", "daemon-reload").CombinedOutput(); err != nil {
 			return fmt.Errorf("systemctl daemon-reload: %v (%s)", err, strings.TrimSpace(string(out)))
@@ -220,6 +282,9 @@ func Disable(homeDir string) error {
 		}
 		_ = exec.Command("systemctl", "disable", serviceName).Run()
 		_ = os.Remove(servicePath)
+		if _, err := os.Stat(kmsTerminalUnit); err == nil {
+			_ = exec.Command("systemctl", "enable", kmsTerminalService).Run()
+		}
 		_ = exec.Command("systemctl", "daemon-reload").Run()
 		return nil
 	}

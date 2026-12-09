@@ -67,6 +67,10 @@ type FilesView struct {
 	Image     image.Image
 	ImageErr  string
 
+	Caps      TermCaps
+	SixelRow1 int
+	SixelCol1 int
+
 	DeleteEntry files.Entry
 	InputAction filesInputAction
 	Input       string
@@ -804,13 +808,58 @@ func (v FilesView) renderImage(w, h int, pal theme.Palette) []string {
 		bodyH = 1
 	}
 	if v.Image != nil {
-		lines = append(lines, renderImageHalfBlocks(v.Image, w, bodyH)...)
+		if v.Caps.Sixel && v.SixelRow1 > 0 && v.SixelCol1 > 0 {
+			lines = append(lines, v.renderImageSixel(w, bodyH)...)
+		} else {
+			lines = append(lines, renderImageHalfBlocks(v.Image, w, bodyH)...)
+		}
 	}
 	for len(lines) < h-1 {
 		lines = append(lines, "")
 	}
-	lines = append(lines, " "+muted.Render(v.Marquee.Truncate("Esc:back", max(6, w-2))))
+	foot := " " + muted.Render(v.Marquee.Truncate("Esc:back", max(6, w-2)))
+	if v.Image != nil && v.Caps.Sixel && v.SixelRow1 > 0 && v.SixelCol1 > 0 && max(6, v.Caps.CellH)%6 != 0 {
+		cellW := max(3, v.Caps.CellW)
+		cellH := max(6, v.Caps.CellH)
+		pix, outW, outH := RasterizeImageCube64(v.Image, w*cellW, bodyH*cellH)
+		if len(pix) > 0 {
+			xoffCols := max(0, (w*cellW-outW)/(2*cellW))
+			yoffRows := max(0, (bodyH*cellH-outH)/(2*cellH))
+			foot = FitLine(foot, w) + WrapSixelAt(v.SixelRow1+1+yoffRows, v.SixelCol1+xoffCols, EncodeSixelIndexed(pix, outW, outH, CubePalette64))
+		}
+	}
+	lines = append(lines, foot)
 	return v.Marquee.SplitLinesPadded(lines, w, h)
+}
+
+func (v FilesView) renderImageSixel(w, bodyH int) []string {
+	cellW := max(3, v.Caps.CellW)
+	cellH := max(6, v.Caps.CellH)
+	if cellH%6 != 0 {
+		out := make([]string, bodyH)
+		for i := range out {
+			out[i] = strings.Repeat(" ", w)
+		}
+		return out
+	}
+
+	pix, outW, outH := RasterizeImageCube64(v.Image, w*cellW, bodyH*cellH)
+	if len(pix) == 0 {
+		return renderImageHalfBlocks(v.Image, w, bodyH)
+	}
+	xoffCols := max(0, (w*cellW-outW)/(2*cellW))
+	yoffRows := max(0, (bodyH*cellH-outH)/(2*cellH))
+	strips := EncodeSixelStrips(pix, outW, outH, cellH, CubePalette64)
+	out := make([]string, bodyH)
+	for r := 0; r < bodyH; r++ {
+		line := strings.Repeat(" ", w)
+		sr := r - yoffRows
+		if sr >= 0 && sr < len(strips) {
+			line += WrapSixelAt(v.SixelRow1+1+r, v.SixelCol1+xoffCols, strips[sr])
+		}
+		out[r] = line
+	}
+	return out
 }
 
 func (v FilesView) renderDelete(w, h int, pal theme.Palette) []string {

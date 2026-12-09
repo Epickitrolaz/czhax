@@ -9,12 +9,12 @@
 #      audio, battery gauge, RTC, IR, powerfail switch)
 #   4. Raspberry Pi OS Lite display tweaks (disable fb_load splash, cma-64,
 #      i2c-dev/rtc-ds1307 autoload, hardware user groups)
-#   5. en_US.UTF-8 locale, US keyboard layout, and Terminus 6x12 console font
-#      (53x14 characters on the 320x170 1.9" screen)
-#   6. CardputerZero Sym-layer console keymap systemd service
+#   5. en_US.UTF-8 locale, US keyboard layout, and Terminus 6x12 fallback TTY
+#   6. CardputerZero Sym-layer console keymap systemd service (tty1 fallback)
 #   7. Fn+U / Fn+I backlight brightness daemon & systemd service
 #   8. Passwordless autologin on tty1 (optional --no-autologin)
-#   9. LEDs left in default state (optional --disable-leds for RPi ACT LED)
+#   9. KMS terminal stack (cage + foot + Cardputer Zero XKB + Sixel/TrueColor)
+#  10. LEDs left in default state (optional --disable-leds for RPi ACT LED)
 #
 # Intended to be easy to read, extend, and eventually merge into install.sh.
 # ==============================================================================
@@ -24,6 +24,8 @@ set -euo pipefail
 # ------------------------------------------------------------------------------
 # Default configuration (override via CLI flags)
 # ------------------------------------------------------------------------------
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+KMS_ASSETS_DIR="${SCRIPT_DIR}/kms"
 M5_REPO_URL="https://github.com/m5stack/m5stack-linux-dtoverlays.git"
 DRIVERS_DIR="/usr/local/src/m5stack-linux-dtoverlays"
 KEYMAP_PATH="/usr/share/keymaps/tca8418_keypad_m5stack_keymap.map"
@@ -207,9 +209,15 @@ install_dependencies() {
     console-setup
     kbd
     locales
+    cage
+    foot
+    xkb-data
+    fonts-terminus-otb
+    fonts-dejavu-core
+    libpam-systemd
   )
 
-  DEBIAN_FRONTEND=noninteractive apt-get install -y "${base_pkgs[@]}"
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${base_pkgs[@]}"
 
   # Prefer exact headers for the running kernel; fall back to metapackage.
   if ! DEBIAN_FRONTEND=noninteractive apt-get install -y "linux-headers-${kver}"; then
@@ -331,10 +339,11 @@ configure_boot_and_modules() {
     sed -i -E 's/[[:space:]]*fbcon=map:off//g' "$BOOT_CMDLINE"
   fi
 
-  # Autoload I2C userspace access and the onboard RX8130 RTC driver.
+  # Autoload I2C userspace access, onboard RX8130 RTC, and SPI MIPI-DBI DRM panel.
   cat <<'EOF' > /etc/modules-load.d/cardputerzero.conf
 i2c-dev
 rtc-ds1307
+panel-mipi-dbi-m
 EOF
 
   # Reserve 64 MiB CMA for KMS (only append if not already configured).
@@ -344,7 +353,7 @@ EOF
 
   # Grant target user access to hardware interfaces (add only groups that exist).
   local grp groups_to_add=()
-  for grp in gpio i2c spi video input audio plugdev; do
+  for grp in gpio i2c spi video render input audio plugdev; do
     if getent group "$grp" >/dev/null 2>&1; then
       groups_to_add+=("$grp")
     fi
@@ -570,7 +579,73 @@ EOF
 }
 
 # ------------------------------------------------------------------------------
-# Step 9: Optional LED disable (left ON by default)
+# Step 9: KMS terminal stack (cage + foot + Cardputer Zero XKB)
+# ------------------------------------------------------------------------------
+configure_kms_terminal() {
+  log "Installing KMS terminal stack (cage + foot + CardputerZero XKB)..."
+
+  [[ -d "$KMS_ASSETS_DIR" ]] || die "KMS assets directory missing: ${KMS_ASSETS_DIR}"
+
+  install -d -m 0755 /usr/share/X11/xkb/keycodes /usr/share/X11/xkb/rules /usr/share/X11/xkb/symbols
+  install -m 0644 "${KMS_ASSETS_DIR}/cardputerzero.keycodes" /usr/share/X11/xkb/keycodes/cardputerzero
+  install -m 0644 "${KMS_ASSETS_DIR}/cardputerzero.rules" /usr/share/X11/xkb/rules/cardputerzero
+  install -m 0644 "${KMS_ASSETS_DIR}/cardputerzero.symbols" /usr/share/X11/xkb/symbols/cardputerzero
+
+  install -d -m 0755 /etc/czhax
+  install -m 0644 "${KMS_ASSETS_DIR}/foot.ini" /etc/czhax/foot.ini
+  install -m 0644 "${KMS_ASSETS_DIR}/czhax-kms.pam" /etc/pam.d/czhax-kms
+  install -m 0755 "${KMS_ASSETS_DIR}/czhax-kms" /usr/local/bin/czhax-kms
+
+  local target_home kms_user kms_exec
+  target_home="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
+  [[ -n "$target_home" ]] || target_home="/home/${TARGET_USER}"
+
+  if [[ "$ENABLE_AUTOLOGIN" -eq 1 ]]; then
+    kms_user="$TARGET_USER"
+    kms_exec="/usr/local/bin/czhax-kms"
+  else
+    kms_user="root"
+    target_home="/root"
+    kms_exec="/usr/local/bin/czhax-kms /bin/login"
+  fi
+
+  cat <<EOF > /etc/systemd/system/cardputer-kms-terminal.service
+[Unit]
+Description=Cardputer Zero KMS Terminal (cage + foot)
+After=systemd-user-sessions.service plymouth-quit-wait.service rc-local.service systemd-udev-settle.service
+Wants=systemd-udev-settle.service
+Conflicts=czhax.service
+
+[Service]
+Type=simple
+User=${kms_user}
+WorkingDirectory=${target_home}
+PAMName=czhax-kms
+Environment=XDG_SEAT=seat-cardputer-zero
+Environment=HOME=${target_home}
+ExecStartPre=+/bin/sh -c 'printf "0 4 0 7\n" >/proc/sys/kernel/printk 2>/dev/null || dmesg -n 1 >/dev/null 2>&1 || true; dmesg -D >/dev/null 2>&1 || true'
+ExecStart=${kms_exec}
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+  systemctl daemon-reload
+  if systemctl is-enabled czhax.service >/dev/null 2>&1; then
+    systemctl disable cardputer-kms-terminal.service >/dev/null 2>&1 || true
+    if command -v czhax >/dev/null 2>&1; then
+      czhax boot sync || true
+    fi
+    log "czhax.service is enabled; synced to KMS terminal mode."
+  else
+    systemctl enable cardputer-kms-terminal.service
+  fi
+}
+
+# ------------------------------------------------------------------------------
+# Step 10: Optional LED disable (left ON by default)
 # ------------------------------------------------------------------------------
 configure_leds() {
   if [[ "$DISABLE_LEDS" -eq 0 ]]; then
@@ -604,6 +679,7 @@ main() {
   configure_keymap_service
   configure_brightness_service
   configure_autologin
+  configure_kms_terminal
   configure_leds
 
   systemctl daemon-reload
@@ -615,20 +691,20 @@ main() {
 ========================================================================
  Configured:
    - m5stack-linux-dtoverlays built for kernel $(uname -r) (ARCH=arm64)
-   - fb_load.service disabled so tty1 owns the 1.9" ST7789 display
-   - Locale: en_US.UTF-8 | Keyboard: us | Console font: Terminus 6x12
-   - cardputer-keymap.service enabled (Sym-layer mappings on tty1)
+   - fb_load.service disabled so DRM/KMS owns the 1.9" ST7789 display
+   - KMS Terminal: cage + foot (Terminus 6x12, TrueColor + Sixel, 53x14)
+   - XKB keymap: cardputerzero (Sym-layer symbols in KMS/Wayland)
+   - Fallback TTY: en_US.UTF-8 | Terminus 6x12 | cardputer-keymap.service
    - cardputer-brightness.service enabled (Fn+U dim / Fn+I brighten)
    - IR overlays: gpio-ir GPIO13 (receiver), gpio-ir-tx GPIO12 (transmitter)
-   - tty1 autologin: $( [[ "$ENABLE_AUTOLOGIN" -eq 1 ]] && echo "enabled (${TARGET_USER})" || echo "disabled" )
+   - KMS autologin: $( [[ "$ENABLE_AUTOLOGIN" -eq 1 ]] && echo "enabled (${TARGET_USER})" || echo "login prompt" )
    - LEDs: $( [[ "$DISABLE_LEDS" -eq 1 ]] && echo "ACT LED disabled" || echo "default (enabled)" )
 
  Notes:
    - Reboot now to activate all drivers and services:
        sudo reboot
-   - If Mini-HDMI is plugged in during boot, HDMI claims fb0 and the
-     1.9" LCD gets fb1. Boot with HDMI unplugged for tty1 on the LCD
-     (or switch live with: sudo con2fbmap 1 1).
+   - HDMI stays on seat0 while the 1.9" ST7789 LCD runs on seat-cardputer-zero
+     (/dev/dri/cardputer-zero-internal), so both work independently.
    - After future kernel upgrades, re-run with '--skip-upgrade' so
      m5stack-linux-dtoverlays is rebuilt for the new kernel.
 ========================================================================

@@ -307,8 +307,9 @@ type AppModel struct {
 	Version    string
 	Snap       sysinfo.Snapshot
 
-	TermW int
-	TermH int
+	TermW    int
+	TermH    int
+	TermCaps TermCaps
 
 	ActiveView ViewID
 	ActiveTabs [viewCount]int
@@ -886,6 +887,7 @@ func (m AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.TermW = msg.Width
 		m.TermH = msg.Height
+		m.TermCaps.RefreshCellSize(msg.Width, msg.Height)
 		return m, m.resetMarquee()
 
 	case marqueeStartMsg:
@@ -3485,6 +3487,46 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 	var overflow bool
 	mq := Marquee{Step: marqueeStep, Overflow: &overflow}
 
+	renderCaps := m.TermCaps
+	if bezel || m.ShowHelp || m.OSD.Visible {
+		renderCaps.Sixel = false
+	}
+	if !m.ShowHelp && !m.OSD.Visible && m.ActiveView == ViewSDR &&
+		SDRTab(m.ActiveTabs[ViewSDR]) == SDRTabSpec &&
+		m.SDR.SpecView == sdrSpecViewWaterfall &&
+		m.SDR.SpecFull && (m.SDR.SpecActive || m.SDR.SpecHasFrame) {
+		sdrView := m.SDR
+		sdrView.Tab = SDRTabSpec
+		sdrView.ASCII = m.Cfg.Border == config.BorderAscii
+		sdrView.Marquee = mq
+		sdrView.Caps = renderCaps
+		sdrView.SixelRow1 = 1
+		sdrView.SixelCol1 = 1
+		fullLines := sdrView.RenderLines(w, h, pal, m.Focus == FocusContent)
+		screen := strings.Join(mq.SplitLinesPadded(fullLines, w, h), "\n")
+		if m.OSD.Visible {
+			screen = m.OSD.Overlay(screen, w, h, pal, m.Cfg)
+		}
+		if !bezel {
+			return screen, overflow
+		}
+		bdr := lipgloss.RoundedBorder()
+		if m.Cfg.Border == config.BorderAscii {
+			bdr = lipgloss.ASCIIBorder()
+		}
+		frame := lipgloss.NewStyle().Border(bdr).BorderForeground(pal.Accent).Render(screen)
+		label := lipgloss.NewStyle().Foreground(pal.Muted).Render(fmt.Sprintf("M5Stack Cardputer Zero · %dx%d (320x170 ST7789)", w, h))
+		fnLegend := lipgloss.NewStyle().Foreground(pal.Muted).Render("↑↓ view · ←→ tab · ⏎ enter · Esc tabs · r refresh · ? help")
+		composed := lipgloss.JoinVertical(lipgloss.Center, label, frame, fnLegend)
+		return lipgloss.Place(m.TermW, m.TermH, lipgloss.Center, lipgloss.Center, composed), overflow
+	}
+
+	bodyRow1 := 2
+	if showDivider {
+		bodyRow1 = 3
+	}
+	bodyCol1 := sideW + 2
+
 	overlayTitle := ""
 	if m.ShowHelp {
 		overlayTitle = "HELP"
@@ -3542,6 +3584,9 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 	case m.ActiveView == ViewFiles:
 		filesView := m.Files
 		filesView.Marquee = mq
+		filesView.Caps = renderCaps
+		filesView.SixelRow1 = bodyRow1
+		filesView.SixelCol1 = bodyCol1
 		mainLines = filesView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 	case m.ActiveView == ViewIR:
 		irView := m.IR
@@ -3554,6 +3599,9 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 		sdrView.Tab = SDRTab(m.ActiveTabs[ViewSDR])
 		sdrView.ASCII = m.Cfg.Border == config.BorderAscii
 		sdrView.Marquee = mq
+		sdrView.Caps = renderCaps
+		sdrView.SixelRow1 = bodyRow1
+		sdrView.SixelCol1 = bodyCol1
 		mainLines = sdrView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 	case m.ActiveView == ViewRF:
 		rfView := m.RF

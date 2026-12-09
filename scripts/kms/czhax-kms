@@ -1,0 +1,61 @@
+#!/bin/sh
+# Launch foot inside cage on the Cardputer Zero internal DRM/KMS display.
+set -eu
+
+FOOT_CONF="${CZHAX_FOOT_CONFIG:-/etc/czhax/foot.ini}"
+
+export XDG_SESSION_TYPE=wayland
+export WLR_BACKENDS="${WLR_BACKENDS:-drm,libinput}"
+export WLR_RENDERER="${WLR_RENDERER:-pixman}"
+export WLR_LIBINPUT_NO_DEVICES="${WLR_LIBINPUT_NO_DEVICES:-1}"
+export XCURSOR_SIZE="${XCURSOR_SIZE:-1}"
+export COLORTERM=truecolor
+export CZHAX_KMS=1
+
+export XKB_DEFAULT_RULES="${XKB_DEFAULT_RULES:-cardputerzero}"
+export XKB_DEFAULT_MODEL="${XKB_DEFAULT_MODEL:-pc105}"
+export XKB_DEFAULT_LAYOUT="${XKB_DEFAULT_LAYOUT:-cardputerzero}"
+export XKB_DEFAULT_VARIANT="${XKB_DEFAULT_VARIANT:-}"
+export XKB_DEFAULT_OPTIONS="${XKB_DEFAULT_OPTIONS:-}"
+
+# Wait briefly for the SPI MIPI-DBI DRM symlink on fast boots.
+i=0
+while [ "$i" -lt 30 ] && [ ! -e /dev/dri/cardputer-zero-internal ]; do
+  sleep 0.1
+  i=$((i + 1))
+done
+
+if [ -z "${WLR_DRM_DEVICES:-}" ]; then
+  if [ -e /dev/dri/cardputer-zero-internal ]; then
+    export WLR_DRM_DEVICES=/dev/dri/cardputer-zero-internal
+    : "${XDG_SEAT:=seat-cardputer-zero}"
+  else
+    for c in /sys/class/drm/card*-SPI-*/device/drm/card*; do
+      if [ -e "$c" ]; then
+        dev="/dev/dri/${c##*/}"
+        if [ -e "$dev" ]; then
+          export WLR_DRM_DEVICES="$dev"
+          break
+        fi
+      fi
+    done
+    : "${XDG_SEAT:=seat0}"
+  fi
+fi
+export XDG_SEAT
+
+if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+  uid="$(id -u)"
+  if [ -d "/run/user/${uid}" ]; then
+    export XDG_RUNTIME_DIR="/run/user/${uid}"
+  else
+    export XDG_RUNTIME_DIR="/tmp/czhax-runtime-${uid}"
+    mkdir -p "$XDG_RUNTIME_DIR"
+    chmod 0700 "$XDG_RUNTIME_DIR"
+  fi
+fi
+
+if [ "$#" -gt 0 ]; then
+  exec /usr/bin/cage -d -s -- /usr/bin/foot -c "$FOOT_CONF" "$@"
+fi
+exec /usr/bin/cage -d -s -- /usr/bin/foot -c "$FOOT_CONF"

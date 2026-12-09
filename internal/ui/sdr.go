@@ -60,20 +60,25 @@ const (
 	sdrRunStop
 )
 
-// sdrSpecView selects how a sweep is displayed (bargraph or ranked signal list).
+// sdrSpecView selects how a sweep is displayed (bargraph, ranked list, or waterfall).
 type sdrSpecView int
 
 const (
 	sdrSpecViewChart sdrSpecView = iota
 	sdrSpecViewList
+	sdrSpecViewWaterfall
 	sdrSpecViewCount
 )
 
 func (v sdrSpecView) String() string {
-	if v == sdrSpecViewList {
+	switch v {
+	case sdrSpecViewList:
 		return "Top 50"
+	case sdrSpecViewWaterfall:
+		return "Waterfall"
+	default:
+		return "Bars"
 	}
-	return "Bars"
 }
 
 type sdrSpecField int
@@ -215,6 +220,13 @@ type SDRView struct {
 	SpecElapsed   time.Duration
 	SpecErr       string
 	SpecLastWidth int
+	SpecWaterfall [][]float64
+	SpecFull      bool
+
+	// Terminal pixel capabilities injected by AppModel for Sixel/TrueColor waterfall.
+	Caps      TermCaps
+	SixelRow1 int
+	SixelCol1 int
 
 	// 433 / ISM decoder state
 	ISMMode         sdrISMMode
@@ -422,6 +434,10 @@ func (v *SDRView) HandleEsc() bool {
 			v.InputErr = ""
 			return true
 		}
+		if v.SpecFull {
+			v.SpecFull = false
+			return true
+		}
 		if v.SpecActive {
 			v.StopSpec()
 			return true
@@ -430,6 +446,7 @@ func (v *SDRView) HandleEsc() bool {
 			// Leave the results view back to the sweep configuration.
 			v.SpecHasFrame = false
 			v.SpecFrame = sdr.SpectrumFrame{}
+			v.SpecWaterfall = nil
 			return true
 		}
 	case SDRTabISM:
@@ -961,6 +978,45 @@ func (v *SDRView) ToggleSpecView() {
 	v.SpecView = sdrSpecView((int(v.SpecView) + 1) % int(sdrSpecViewCount))
 }
 
+// ToggleSpecFullscreen toggles full-screen mode for the spectrum/waterfall view.
+func (v *SDRView) ToggleSpecFullscreen() bool {
+	if !v.SpecActive && !v.SpecHasFrame {
+		v.SpecFull = false
+		return false
+	}
+	v.SpecFull = !v.SpecFull
+	return v.SpecFull
+}
+
+// pushWaterfallRow prepends a copy of bins (capped to 320 bins) into the waterfall
+// history ring so newest sweep data appears at the top and scrolls downward.
+func (v *SDRView) pushWaterfallRow(bins []float64) {
+	if len(bins) == 0 {
+		return
+	}
+	const maxHistory = 160
+	row := resampleBins(bins, min(len(bins), 320))
+	cp := make([]float64, len(row))
+	copy(cp, row)
+	v.SpecWaterfall = append([][]float64{cp}, v.SpecWaterfall...)
+	if len(v.SpecWaterfall) > maxHistory {
+		v.SpecWaterfall = v.SpecWaterfall[:maxHistory]
+	}
+}
+
+// cursorPixel maps the model cursor frequency onto a horizontal pixel column [0, pxW-1].
+func (v SDRView) cursorPixel(pxW int) int {
+	if pxW <= 1 {
+		return 0
+	}
+	lo, hi := v.sweepWindow()
+	if hi <= lo {
+		return 0
+	}
+	col := int(math.Round(float64(v.SpecCursorHz-lo) / float64(hi-lo) * float64(pxW-1)))
+	return clampIndex(col, pxW)
+}
+
 // specBinWidthHz is the frequency covered by one chart column.
 func (v SDRView) specBinWidthHz() int64 {
 	span := v.ZoomedSpanHz()
@@ -969,7 +1025,7 @@ func (v SDRView) specBinWidthHz() int64 {
 	}
 	bins := v.SpecLastWidth
 	if len(v.SpecFrame.Bins) > 0 {
-		bins = len(v.SpecFrame.Bins)
+		bins = min(len(v.SpecFrame.Bins), max(v.SpecLastWidth, 44))
 	}
 	if bins <= 0 {
 		bins = 34
@@ -1050,6 +1106,7 @@ func (v *SDRView) StartSweep(width int) (context.Context, int, sdr.SweepConfig, 
 	// keep the cursor frequency (clamped into the window) so it stays where the
 	// user left it.
 	v.SpecFrame = sdr.SpectrumFrame{}
+	v.SpecWaterfall = nil
 	v.SpecHasFrame = false
 	if v.SpecCursorHz < lo || v.SpecCursorHz > hi {
 		v.SpecCursorHz = (lo + hi) / 2
@@ -1073,6 +1130,7 @@ func (v *SDRView) ApplySpecFrame(seq int, frame sdr.SpectrumFrame) {
 	v.SpecFrame = frame
 	v.SpecHasFrame = true
 	v.SpecPendingFocusHz = 0
+	v.pushWaterfallRow(frame.Bins)
 	if first {
 		// Snap the cursor to the strongest carrier on the first frame only;
 		// afterwards the user owns it.
@@ -1628,10 +1686,13 @@ func (v SDRView) renderSpec(w, h int, pal theme.Palette, focused bool) []string 
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 
-	// Live: chart or ranked list.
+	// Live: chart, ranked list, or waterfall.
 	viewTag := "Bars"
-	if v.SpecView == sdrSpecViewList {
+	switch v.SpecView {
+	case sdrSpecViewList:
 		viewTag = "Top"
+	case sdrSpecViewWaterfall:
+		viewTag = "Wfall"
 	}
 	zoomTag := ""
 	if v.SpecZoom > 0 {
@@ -1640,11 +1701,21 @@ func (v SDRView) renderSpec(w, h int, pal theme.Palette, focused bool) []string 
 	head := fmt.Sprintf("%s %s%s %s %s",
 		map[bool]string{true: "●", false: "■"}[v.SpecActive],
 		spanTxt, zoomTag, viewTag, formatClock(int(v.SpecElapsed.Seconds())))
+	if v.SpecFull && v.SpecView == sdrSpecViewWaterfall {
+		mf, mdb := v.cursorReadout()
+		head = fmt.Sprintf("%s %s%s %s %.0fdB",
+			map[bool]string{true: "●", false: "■"}[v.SpecActive],
+			spanTxt, zoomTag, mf, mdb)
+	}
 	headStyle := ok
 	if !v.SpecActive {
 		headStyle = hdr
 	}
 	lines := []string{headStyle.Render(v.Marquee.FitLine(head, w))}
+
+	if v.SpecView == sdrSpecViewWaterfall {
+		return v.renderWaterfall(lines[0], w, h, pal)
+	}
 
 	if v.SpecView == sdrSpecViewList {
 		body := max(1, h-2)
@@ -1773,6 +1844,244 @@ func (v SDRView) renderSpec(w, h int, pal theme.Palette, focused bool) []string 
 		}
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
+}
+
+func (v SDRView) renderWaterfall(headLine string, w, h int, pal theme.Palette) []string {
+	hdr := lipgloss.NewStyle().Bold(true).Foreground(pal.Accent)
+	sec := lipgloss.NewStyle().Foreground(pal.Secondary)
+	bad := lipgloss.NewStyle().Bold(true).Foreground(pal.Danger)
+
+	lines := []string{headLine}
+	footerRows := 2
+	if v.SpecFull {
+		footerRows = 1
+	}
+	canvasH := max(2, h-1-footerRows)
+	marker := v.cursorColumn(w)
+
+	loDB, hiDB, gamma := contrastWindow(v.SpecFrame.Bins, v.SpecContrast)
+	normOf := func(db float64) float64 {
+		norm := (db - loDB) / (hiDB - loDB)
+		if norm < 0 {
+			norm = 0
+		}
+		if norm > 1 {
+			norm = 1
+		}
+		if gamma != 1 {
+			norm = math.Pow(norm, gamma)
+		}
+		return norm
+	}
+
+	if v.Caps.Sixel && v.SixelRow1 > 0 && v.SixelCol1 > 0 {
+		cellW := max(3, v.Caps.CellW)
+		cellH := max(6, v.Caps.CellH)
+		pxW := w * cellW
+		pxH := canvasH * cellH
+		pix := v.rasterizeWaterfallPixels(pxW, pxH, normOf)
+
+		if cellH%6 == 0 {
+			strips := EncodeSixelStrips(pix, pxW, pxH, cellH, WaterfallPalette)
+			for r := 0; r < canvasH; r++ {
+				rowStr := strings.Repeat(" ", w)
+				if r < len(strips) {
+					rowStr += WrapSixelAt(v.SixelRow1+1+r, v.SixelCol1, strips[r])
+				}
+				lines = append(lines, rowStr)
+			}
+		} else {
+			for r := 0; r < canvasH; r++ {
+				lines = append(lines, strings.Repeat(" ", w))
+			}
+		}
+
+		markChar := "▲"
+		if v.ASCII {
+			markChar = "^"
+		}
+		if v.SpecFull {
+			hint := " f:pane m:view Esc:back"
+			row := strings.Repeat(" ", marker) + hdr.Render(markChar)
+			if marker+1+len(hint) < w {
+				row += sec.Render(hint)
+			}
+			last := FitLine(row, w)
+			if cellH%6 != 0 {
+				last += WrapSixelAt(v.SixelRow1+1, v.SixelCol1, EncodeSixelIndexed(pix, pxW, pxH, WaterfallPalette))
+			}
+			lines = append(lines, last)
+			return v.Marquee.SplitLinesPadded(lines, w, h)
+		}
+
+		lines = append(lines, FitLine(strings.Repeat(" ", marker)+hdr.Render(markChar), w))
+		mf, mdb := v.cursorReadout()
+		readout := fmt.Sprintf("%s %.0fdB · f:full", mf, mdb)
+		var foot string
+		if v.SpecErr != "" {
+			foot = bad.Render(v.Marquee.FitLine(v.SpecErr, w))
+		} else {
+			foot = sec.Render(v.Marquee.FitLine(readout, w))
+		}
+		if cellH%6 != 0 {
+			foot += WrapSixelAt(v.SixelRow1+1, v.SixelCol1, EncodeSixelIndexed(pix, pxW, pxH, WaterfallPalette))
+		}
+		lines = append(lines, foot)
+		return v.Marquee.SplitLinesPadded(lines, w, h)
+	}
+
+	// Non-Sixel fallback: 24-bit half-block waterfall (TrueColor) or shaded blocks (TTY/ASCII).
+	history := v.SpecWaterfall
+	if len(history) == 0 && len(v.SpecFrame.Bins) > 0 {
+		history = [][]float64{v.SpecFrame.Bins}
+	}
+	if v.Caps.TrueColor && !v.ASCII {
+		for r := 0; r < canvasH; r++ {
+			var topRow, botRow []float64
+			if r*2 < len(history) {
+				topRow = resampleBins(history[r*2], w)
+			}
+			if r*2+1 < len(history) {
+				botRow = resampleBins(history[r*2+1], w)
+			}
+			var sb strings.Builder
+			for c := 0; c < w; c++ {
+				var c0, c1 [3]uint8
+				if topRow != nil {
+					idx := clampIndex(int(normOf(topRow[c])*62+0.5), 63)
+					c0 = WaterfallPalette[idx]
+				}
+				if botRow != nil {
+					idx := clampIndex(int(normOf(botRow[c])*62+0.5), 63)
+					c1 = WaterfallPalette[idx]
+				}
+				if c == marker && r%2 == 0 {
+					c0 = WaterfallPalette[63]
+				}
+				sb.WriteString(fmt.Sprintf("\x1b[38;2;%d;%d;%dm\x1b[48;2;%d;%d;%dm▀", c0[0], c0[1], c0[2], c1[0], c1[1], c1[2]))
+			}
+			sb.WriteString("\x1b[0m")
+			lines = append(lines, sb.String())
+		}
+	} else {
+		shades := []string{" ", "░", "▒", "▓", "█"}
+		if v.ASCII {
+			shades = []string{" ", ".", ":", "+", "#"}
+		}
+		curCh := "│"
+		if v.ASCII {
+			curCh = "|"
+		}
+		for r := 0; r < canvasH; r++ {
+			var sb strings.Builder
+			var rowBins []float64
+			if r < len(history) {
+				rowBins = resampleBins(history[r], w)
+			}
+			for c := 0; c < w; c++ {
+				if c == marker {
+					sb.WriteString(curCh)
+					continue
+				}
+				if rowBins == nil {
+					sb.WriteByte(' ')
+					continue
+				}
+				idx := clampIndex(int(normOf(rowBins[c])*float64(len(shades)-1)+0.5), len(shades))
+				sb.WriteString(shades[idx])
+			}
+			lines = append(lines, sb.String())
+		}
+	}
+
+	markChar := "▲"
+	if v.ASCII {
+		markChar = "^"
+	}
+	if v.SpecFull {
+		lines = append(lines, FitLine(strings.Repeat(" ", marker)+hdr.Render(markChar), w))
+		return v.Marquee.SplitLinesPadded(lines, w, h)
+	}
+	lines = append(lines, FitLine(strings.Repeat(" ", marker)+hdr.Render(markChar), w))
+	mf, mdb := v.cursorReadout()
+	readout := fmt.Sprintf("%s %.0fdB · pk %d", mf, mdb, len(v.SpecFrame.TopSignals))
+	if v.SpecErr != "" {
+		lines = append(lines, bad.Render(v.Marquee.FitLine(v.SpecErr, w)))
+	} else {
+		lines = append(lines, sec.Render(v.Marquee.FitLine(readout, w)))
+	}
+	return v.Marquee.SplitLinesPadded(lines, w, h)
+}
+
+func (v SDRView) rasterizeWaterfallPixels(pxW, pxH int, normOf func(float64) float64) []uint8 {
+	pix := make([]uint8, pxW*pxH)
+	if pxW <= 0 || pxH <= 0 {
+		return pix
+	}
+	cursorPx := v.cursorPixel(pxW)
+
+	// Top ~25% shows live spectrum trace; remaining rows scroll waterfall history.
+	specH := pxH / 4
+	if specH < 16 {
+		specH = min(pxH/2, 16)
+	}
+	if specH > 40 {
+		specH = 40
+	}
+	wfallY0 := specH + 1
+
+	liveBins := resampleBins(v.SpecFrame.Bins, pxW)
+	if specH > 1 && len(liveBins) == pxW {
+		for x := 0; x < pxW; x++ {
+			hPx := int(normOf(liveBins[x])*float64(specH-1) + 0.5)
+			if hPx < 0 {
+				hPx = 0
+			}
+			if hPx >= specH {
+				hPx = specH - 1
+			}
+			topY := specH - 1 - hPx
+			for y := topY + 1; y < specH; y++ {
+				rel := float64(specH-1-y) / float64(max(1, specH-1))
+				cIdx := uint8(8 + int(rel*38))
+				pix[y*pxW+x] = cIdx
+			}
+			pix[topY*pxW+x] = 56
+		}
+	}
+	// 1px dark separator between spectrum trace and waterfall.
+	if specH < pxH {
+		for x := 0; x < pxW; x++ {
+			pix[specH*pxW+x] = 8
+		}
+	}
+
+	// Scrolling waterfall body (newest at top, scrolling downward).
+	history := v.SpecWaterfall
+	if len(history) == 0 && len(v.SpecFrame.Bins) > 0 {
+		history = [][]float64{v.SpecFrame.Bins}
+	}
+	wfallRows := pxH - wfallY0
+	for wy := 0; wy < wfallRows && wy < len(history); wy++ {
+		bins := resampleBins(history[wy], pxW)
+		py := wfallY0 + wy
+		rowOff := py * pxW
+		for x := 0; x < pxW; x++ {
+			idx := uint8(1 + int(normOf(bins[x])*61+0.5))
+			if idx > 62 {
+				idx = 62
+			}
+			pix[rowOff+x] = idx
+		}
+	}
+
+	// 1px tuning cursor crosshair (solid in spectrum, dashed in waterfall so peaks stay readable).
+	for y := 0; y < pxH; y++ {
+		if y < specH || y%3 == 0 {
+			pix[y*pxW+cursorPx] = 63
+		}
+	}
+	return pix
 }
 
 // contrastWindow computes the dB window and gamma used to draw the spectrum.
