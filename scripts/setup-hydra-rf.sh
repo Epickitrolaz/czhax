@@ -99,6 +99,16 @@ if [[ -f "$CONFIG_TXT" ]]; then
     printf '\ndtparam=spi=on\n' >> "$CONFIG_TXT"
     log "appended dtparam=spi=on to $CONFIG_TXT (reboot required if spidev is absent)"
   fi
+
+  HYDRA_DTS="${HERE}/hydra-rf/czhax-hydra-rf.dts"
+  HYDRA_DTBO="/boot/firmware/overlays/czhax-hydra-rf.dtbo"
+  if [[ -f "$HYDRA_DTS" && -d /boot/firmware/overlays ]] && have dtc; then
+    dtc -@ -I dts -O dtb -o "$HYDRA_DTBO" "$HYDRA_DTS" 2>/dev/null || true
+    if ! grep -Eq '^[[:space:]]*dtoverlay=czhax-hydra-rf' "$CONFIG_TXT"; then
+      printf 'dtoverlay=czhax-hydra-rf\n' >> "$CONFIG_TXT"
+      log "enabled dtoverlay=czhax-hydra-rf in $CONFIG_TXT (reboot required for kernel CS)"
+    fi
+  fi
 fi
 
 if [[ ! -e /dev/spidev0.1 ]] && have modprobe; then
