@@ -595,6 +595,9 @@ configure_kms_terminal() {
   install -m 0644 "${KMS_ASSETS_DIR}/foot.ini" /etc/czhax/foot.ini
   install -m 0644 "${KMS_ASSETS_DIR}/czhax-kms.pam" /etc/pam.d/czhax-kms
   install -m 0755 "${KMS_ASSETS_DIR}/czhax-kms" /usr/local/bin/czhax-kms
+  install -m 0644 "${KMS_ASSETS_DIR}/99-czhax-cardputer-input.rules" /etc/udev/rules.d/99-czhax-cardputer-input.rules
+  udevadm control --reload-rules >/dev/null 2>&1 || true
+  udevadm trigger --subsystem-match=input >/dev/null 2>&1 || true
 
   local target_home kms_user kms_exec
   target_home="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
