@@ -1578,32 +1578,16 @@ func irHardwareLine(v IRView) string {
 }
 
 func (v IRView) renderNewRemote(w, h int, pal theme.Palette) []string {
-	accent := styleAccent(pal)
-	sec := styleSecondaryBold(pal)
-	danger := styleDangerBold(pal)
-	muted := styleMuted(pal)
-	txt := styleText(pal)
-
-	lines := []string{
-		" " + accent.Render("New Remote"),
-		" " + sec.Render("Enter remote name:"),
-	}
-	fieldW := max(6, w-5)
-	lines = append(lines, " > "+txt.Render(tailWindow(v.NewRemoteName, fieldW-1)+"_"))
-	if v.NewRemoteErr != "" {
-		lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.NewRemoteErr, max(6, w-2))))
-	}
-	if h >= 5 {
-		for len(lines) < h-1 {
-			lines = append(lines, "")
-		}
-		lines = append(lines, " "+muted.Render(v.Marquee.Truncate("⏎:create  Esc:cancel", max(6, w-2))))
-	}
-	return v.Marquee.SplitLinesPadded(lines, w, h)
+	return RenderPrompt(PromptOpts{
+		Title:    DrillTitle("New Remote", v.ASCII),
+		Subtitle: "Enter remote name:",
+		Value:    v.NewRemoteName,
+		Err:      v.NewRemoteErr,
+		Focused:  true,
+	}, w, h, pal, v.Marquee)
 }
 
 func (v IRView) renderRemap(w, h int, pal theme.Palette, focused bool) []string {
-	accent := styleAccent(pal)
 	sec := styleSecondaryBold(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
@@ -1614,7 +1598,10 @@ func (v IRView) renderRemap(w, h int, pal theme.Palette, focused bool) []string 
 
 	p := v.Store.ActiveProfile()
 	if p == nil {
-		return v.Marquee.SplitLinesPadded([]string{" " + muted.Render("No active remote")}, w, h)
+		return v.Marquee.SplitLinesPadded([]string{
+			PaneHeader("IR Remap", RenderBadge(BadgeIdle, pal), w, pal),
+			" " + muted.Render("No active remote"),
+		}, w, h)
 	}
 
 	if v.RemapAwaitLabel {
@@ -1625,19 +1612,12 @@ func (v IRView) renderRemap(w, h int, pal theme.Palette, focused bool) []string 
 			curName = b.Name
 			keyLbl = ir.KeyLabel(b.Key)
 		}
-		lines := []string{
-			" " + accent.Render(v.Marquee.Truncate("Rename ["+keyLbl+"] · "+p.Name, max(6, w-2))),
-			" " + sec.Render(v.Marquee.Truncate("Name (Enter="+curName+"):", max(6, w-2))),
-		}
-		fieldW := max(6, w-5)
-		lines = append(lines, " > "+txt.Render(tailWindow(v.RemapLabelInput, fieldW-1)+"_"))
-		if h >= 5 {
-			for len(lines) < h-1 {
-				lines = append(lines, "")
-			}
-			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("⏎:save  Esc:cancel", max(6, w-2))))
-		}
-		return v.Marquee.SplitLinesPadded(lines, w, h)
+		return RenderPrompt(PromptOpts{
+			Title:    DrillTitle("Rename ["+keyLbl+"] · "+p.Name, v.ASCII),
+			Subtitle: "Name (Enter=" + curName + "):",
+			Value:    v.RemapLabelInput,
+			Focused:  focused,
+		}, w, h, pal, v.Marquee)
 	}
 
 	if v.RemapAwaitKey {
@@ -1647,77 +1627,62 @@ func (v IRView) renderRemap(w, h int, pal theme.Palette, focused bool) []string 
 			btnDesc = b.Name + " [" + ir.KeyLabel(b.Key) + "]"
 		}
 		lines := []string{
-			" " + accent.Render(v.Marquee.Truncate("Remap: "+p.Name, max(6, w-2))),
-			" " + sec.Render("Btn ") + txt.Render(v.Marquee.Truncate(btnDesc, max(6, w-6))),
-		}
-		if h >= 7 {
-			lines = append(lines, "")
-		}
-		lines = append(lines, " "+warn.Render(v.Marquee.Truncate("Press new key to bind:", max(6, w-2))))
-		lines = append(lines, " "+txt.Render(v.Marquee.Truncate("1-9, 0, a-z, F1-F8, Enter, Bksp", max(6, w-2))))
-		if h >= 6 {
-			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("Swaps if key already used", max(6, w-2))))
-		}
-		if h >= 4 {
-			for len(lines) < h-1 {
-				lines = append(lines, "")
-			}
-			if v.Note != "" {
-				st := ok
-				if v.NoteIsErr {
-					st = danger
-				}
-				lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-2))))
-			} else {
-				lines = append(lines, " "+muted.Render(v.Marquee.Truncate("Esc:cancel", max(6, w-2))))
-			}
-			if len(lines) > h {
-				lines = append(lines[:h-1], lines[len(lines)-1])
-			}
-		}
-		return v.Marquee.SplitLinesPadded(lines, w, h)
-	}
-
-	counter := ScrollBadge(clampIndex(v.RemapCursor, len(p.Bindings)), len(p.Bindings))
-	titleW := max(6, w-len(counter)-3)
-	lines := []string{
-		" " + accent.Render(v.Marquee.FitLine("Remap: "+p.Name, titleW)) + " " + muted.Render(counter),
-	}
-	if len(p.Bindings) == 0 {
-		lines = append(lines, " "+muted.Render("No bindings in this remote"))
-		lines = append(lines, " "+txt.Render(v.Marquee.Truncate("Use Learn or Browse to add", max(6, w-2))))
-	} else {
-		listH := max(1, h-2)
-		cursor := clampIndex(v.RemapCursor, len(p.Bindings))
-		start, end := ScrollWindow(len(p.Bindings), cursor, listH)
-		nameW := max(6, w-10)
-		for i := start; i < end; i++ {
-			b := p.Bindings[i]
-			keyLbl := ir.KeyLabel(b.Key)
-			if i == cursor && focused {
-				row := fmt.Sprintf(" ▸ %s %s", FitLine(keyLbl, 5), v.Marquee.Truncate(b.Name, nameW))
-				lines = append(lines, sel.Width(w).Render(Truncate(row, w)))
-			} else {
-				pfx := "   "
-				if i == cursor {
-					pfx = accent.Render(" ▸ ")
-				}
-				lines = append(lines, pfx+sec.Render(FitLine(keyLbl, 5))+" "+txt.Render(v.Marquee.Truncate(b.Name, nameW)))
-			}
-		}
-	}
-	if h >= 3 {
-		for len(lines) < h-1 {
-			lines = append(lines, "")
+			PaneHeaderMarquee(DrillTitle("Remap · "+p.Name, v.ASCII), RenderBadge(BadgeRun, pal), w, pal, v.Marquee),
+			PaneRow("Btn", btnDesc, 4, w, pal),
+			" " + warn.Render(v.Marquee.Truncate("Press new key to bind:", max(6, w-1))),
+			" " + txt.Render(v.Marquee.Truncate("1-9, 0, a-z, F1-F8, Enter, Bksp", max(6, w-1))),
+			" " + muted.Render(v.Marquee.Truncate("Swaps if key already used", max(6, w-1))),
 		}
 		if v.Note != "" {
 			st := ok
 			if v.NoteIsErr {
 				st = danger
 			}
-			lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-2))))
-		} else {
-			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("↑↓:sel ⏎:remap n:name t:try x:del", max(6, w-2))))
+			lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-1))))
+		}
+		return v.Marquee.SplitLinesPadded(lines, w, h)
+	}
+
+	counter := ScrollBadge(clampIndex(v.RemapCursor, len(p.Bindings)), len(p.Bindings))
+	lines := []string{
+		PaneHeaderMarquee(DrillTitle("Remap · "+p.Name, v.ASCII), RenderInfoBadge(counter, pal), w, pal, v.Marquee),
+	}
+	if len(p.Bindings) == 0 {
+		lines = append(lines, " "+muted.Render("No bindings in this remote"))
+		lines = append(lines, " "+txt.Render(v.Marquee.Truncate("Use Learn or Browse to add", max(6, w-1))))
+	} else {
+		hasNote := v.Note != "" && h >= 4
+		listH := max(1, h-1)
+		if hasNote {
+			listH = max(1, h-2)
+		}
+		cursor := clampIndex(v.RemapCursor, len(p.Bindings))
+		start, end := ScrollWindow(len(p.Bindings), cursor, listH)
+		nameW := max(6, w-9)
+		for i := start; i < end; i++ {
+			b := p.Bindings[i]
+			keyLbl := ir.KeyLabel(b.Key)
+			pfx := SelectionMarker(i == cursor, v.ASCII)
+			if i == cursor && focused {
+				row := fmt.Sprintf("%s%s %s", pfx, FitLine(keyLbl, 5), v.Marquee.Truncate(b.Name, nameW))
+				lines = append(lines, sel.Render(FitLine(row, w)))
+			} else {
+				pfxView := pfx
+				if i == cursor {
+					pfxView = styleAccent(pal).Render(pfx)
+				}
+				lines = append(lines, pfxView+sec.Render(FitLine(keyLbl, 5))+" "+txt.Render(v.Marquee.Truncate(b.Name, nameW)))
+			}
+		}
+		if hasNote {
+			for len(lines) < h-1 {
+				lines = append(lines, "")
+			}
+			st := ok
+			if v.NoteIsErr {
+				st = danger
+			}
+			lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-1))))
 		}
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
@@ -1741,7 +1706,7 @@ func (v IRView) renderRemote(w, h int, pal theme.Palette, focused bool) []string
 
 	if v.RemoteMode == remoteModeList {
 		lines := []string{
-			" " + accent.Render(fmt.Sprintf("IR Remotes (%d)", len(v.Store.Profiles))),
+			PaneHeaderMarquee(DrillTitle("IR Remotes", v.ASCII), RenderInfoBadge(fmt.Sprintf("%d", len(v.Store.Profiles)), pal), w, pal, v.Marquee),
 		}
 		type remItem struct {
 			name   string
@@ -1759,7 +1724,11 @@ func (v IRView) renderRemote(w, h int, pal theme.Palette, focused bool) []string
 		}
 		items = append(items, remItem{name: "+ New remote", val: "create", isNew: true})
 
-		listH := max(1, h-2)
+		hasNote := v.Note != "" && h >= 4
+		listH := max(1, h-1)
+		if hasNote {
+			listH = max(1, h-2)
+		}
 		cursor := clampIndex(v.RemoteListCursor, len(items))
 		start, end := ScrollWindow(len(items), cursor, listH)
 		for i := start; i < end; i++ {
@@ -1769,14 +1738,15 @@ func (v IRView) renderRemote(w, h int, pal theme.Palette, focused bool) []string
 			if it.active {
 				mark = "*"
 			}
-			nameW := max(8, w-len(it.val)-5)
+			pfxPlain := SelectionMarker(selected, v.ASCII)
+			nameW := max(8, w-len(it.val)-4)
 			if selected && focused {
-				row := fmt.Sprintf("▸%s%s %s", mark, v.Marquee.FitLine(it.name, nameW), it.val)
-				lines = append(lines, sel.Width(w).Render(Truncate(row, w)))
+				row := fmt.Sprintf("%s%s%s %s", pfxPlain, mark, v.Marquee.FitLine(it.name, nameW), it.val)
+				lines = append(lines, sel.Render(FitLine(row, w)))
 			} else {
-				pfx := " "
+				pfx := pfxPlain
 				if selected {
-					pfx = accent.Render("▸")
+					pfx = accent.Render(pfxPlain)
 				}
 				mSty := muted
 				if it.active {
@@ -1789,27 +1759,27 @@ func (v IRView) renderRemote(w, h int, pal theme.Palette, focused bool) []string
 				lines = append(lines, pfx+mSty.Render(mark)+txt.Render(v.Marquee.FitLine(it.name, nameW))+" "+vSty.Render(it.val))
 			}
 		}
-		if h >= 3 {
+		if hasNote {
 			for len(lines) < h-1 {
 				lines = append(lines, "")
 			}
-			if v.Note != "" {
-				st := ok
-				if v.NoteIsErr {
-					st = danger
-				}
-				lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-2))))
-			} else {
-				lines = append(lines, " "+muted.Render(v.Marquee.Truncate("↑↓:sel ⏎:use e:map l:learn x:del", max(6, w-2))))
+			st := ok
+			if v.NoteIsErr {
+				st = danger
 			}
+			lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-1))))
 		}
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 
 	if len(v.Store.Profiles) == 0 {
+		hwBadge := RenderBadge(BadgeReady, pal)
+		if v.HW.TXPath == "" {
+			hwBadge = RenderBadge(BadgeIdle, pal)
+		}
 		lines := []string{
-			" " + accent.Render("IR Remotes"),
-			" " + muted.Render(v.Marquee.Truncate(irHardwareLine(v), max(6, w-2))),
+			PaneHeader("IR Remotes", hwBadge, w, pal),
+			" " + muted.Render(v.Marquee.Truncate(irHardwareLine(v), max(6, w-1))),
 		}
 		type emptyItem struct {
 			name string
@@ -1824,84 +1794,69 @@ func (v IRView) renderRemote(w, h int, pal theme.Palette, focused bool) []string
 			{name: "Universal remote", val: "blast"},
 		}
 		cursor := clampIndex(v.EmptyMenuCursor, len(items))
-		listH := max(1, h-3)
-		if h < 4 {
-			listH = max(1, h-2)
+		hasNote := v.Note != "" && h >= 5
+		listH := max(1, h-2)
+		if hasNote {
+			listH = max(1, h-3)
 		}
 		start, end := ScrollWindow(len(items), cursor, listH)
 		for i := start; i < end; i++ {
 			it := items[i]
-			selected := i == cursor
-			nameW := max(8, w-len(it.val)-5)
-			if selected && focused {
-				row := fmt.Sprintf(" ▸ %s %s", v.Marquee.FitLine(it.name, nameW), it.val)
-				lines = append(lines, sel.Width(w).Render(Truncate(row, w)))
-			} else {
-				pfx := "   "
-				if selected {
-					pfx = accent.Render(" ▸ ")
-				}
-				vSty := muted
-				if it.ok {
-					vSty = ok
-				}
-				lines = append(lines, fmt.Sprintf("%s%s %s", pfx, txt.Render(v.Marquee.FitLine(it.name, nameW)), vSty.Render(it.val)))
+			vSty := muted
+			if it.ok {
+				vSty = ok
 			}
+			lines = append(lines, MenuRow(it.name, it.val, i == cursor, focused, v.ASCII, vSty, w, pal))
 		}
-		if h >= 4 {
+		if hasNote {
 			for len(lines) < h-1 {
 				lines = append(lines, "")
 			}
-			if v.Note != "" {
-				st := ok
-				if v.NoteIsErr {
-					st = danger
-				}
-				lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-2))))
-			} else {
-				lines = append(lines, " "+muted.Render(v.Marquee.Truncate("↑↓:sel  ⏎:open  Esc:tabs", max(6, w-2))))
+			st := ok
+			if v.NoteIsErr {
+				st = danger
 			}
+			lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-1))))
 		}
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 
 	p := v.Store.ActiveProfile()
 	counter := fmt.Sprintf("%d/%d", v.Store.Active+1, len(v.Store.Profiles))
-	titleW := max(6, w-len(counter)-3)
 	title := p.Name
-	if p.Source != "" && len([]rune(title))+len([]rune(p.Source))+3 <= titleW {
+	if p.Source != "" {
 		title += " · " + p.Source
 	}
 	lines := []string{
-		" " + accent.Render(v.Marquee.FitLine(title, titleW)) + " " + muted.Render(counter),
+		PaneHeaderMarquee(title, RenderInfoBadge(counter, pal), w, pal, v.Marquee),
+	}
+	hasNote := v.Note != "" && h >= 4
+	visible := max(1, h-1)
+	if hasNote {
+		visible = max(1, h-2)
 	}
 	if len(p.Bindings) == 0 {
 		lines = append(lines, " "+muted.Render("No keys bound yet"))
-		lines = append(lines, " "+txt.Render(v.Marquee.Truncate("Press ⏎ to learn keys", max(6, w-2))))
+		lines = append(lines, " "+txt.Render(v.Marquee.Truncate("Press ⏎ to learn keys", max(6, w-1))))
 	} else {
-		visible := max(1, h-2)
 		maxScroll := max(0, len(p.Bindings)-visible)
 		sc := min(v.RemoteScroll, maxScroll)
 		end := min(len(p.Bindings), sc+visible)
 		for _, b := range p.Bindings[sc:end] {
 			key := ir.KeyLabel(b.Key)
-			line := " " + sec.Render(FitLine(key, 6)) + txt.Render(v.Marquee.Truncate(b.Name, max(6, w-9)))
+			line := " " + sec.Render(FitLine(key, 6)) + txt.Render(v.Marquee.Truncate(b.Name, max(6, w-8)))
 			lines = append(lines, line)
 		}
 	}
-	if h >= 3 {
+	if hasNote {
 		for len(lines) < h-1 {
 			lines = append(lines, "")
 		}
-		if v.Note != "" {
-			st := ok
-			if v.NoteIsErr {
-				st = danger
-			}
-			lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-2))))
-		} else {
-			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("key:send ←→:rem Tab:list =:remap", max(6, w-2))))
+		st := ok
+		if v.NoteIsErr {
+			st = danger
 		}
+		lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-1))))
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
@@ -1911,14 +1866,11 @@ func (v IRView) renderLearn(w, h int, pal theme.Palette, focused bool) []string 
 		return v.renderNewRemote(w, h, pal)
 	}
 
-	accent := styleAccent(pal)
-	sec := styleSecondaryBold(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
 	danger := styleDangerBold(pal)
 	muted := styleMuted(pal)
 	txt := styleText(pal)
-	sel := styleSelected(pal)
 
 	profName := "My remote"
 	keyCount := 0
@@ -1930,46 +1882,39 @@ func (v IRView) renderLearn(w, h int, pal theme.Palette, focused bool) []string 
 	}
 
 	var lines []string
-	var hint string
 
 	switch {
 	case v.Capturing:
 		lines = []string{
-			" " + accent.Render("IR Learn"),
-			" " + muted.Render(v.Marquee.Truncate(irHardwareLine(v), max(6, w-2))),
-			" " + warn.Render("Listening…"),
-			" " + muted.Render(v.Marquee.Truncate(fmt.Sprintf("%ds / %ds", int(v.CaptureElapsed.Seconds()), 5), max(6, w-2))),
-			" " + txt.Render(v.Marquee.Truncate("Point remote at receiver", max(6, w-2))),
+			PaneHeader("IR Learn", RenderBadge(BadgeRun, pal), w, pal),
+			" " + muted.Render(v.Marquee.Truncate(irHardwareLine(v), max(6, w-1))),
+			" " + warn.Render(fmt.Sprintf("Listening… %ds / 5s", int(v.CaptureElapsed.Seconds()))),
+			" " + txt.Render(v.Marquee.Truncate("Point remote at receiver", max(6, w-1))),
 		}
-		hint = "Esc:cancel"
 
 	case v.AwaitBindLabel && v.Learned != nil:
 		defLbl := "Key " + ir.KeyLabel(v.PendingBindKey)
-		lines = []string{
-			" " + accent.Render(v.Marquee.Truncate("Bind ["+ir.KeyLabel(v.PendingBindKey)+"] → "+profName, max(6, w-2))),
-			" " + sec.Render(v.Marquee.Truncate("Label (Enter="+defLbl+"):", max(6, w-2))),
-		}
-		fieldW := max(6, w-5)
-		lines = append(lines, " > "+txt.Render(tailWindow(v.PendingBindName, fieldW-1)+"_"))
-		hint = "⏎:save  Esc:back"
+		return RenderPrompt(PromptOpts{
+			Title:    DrillTitle("Bind ["+ir.KeyLabel(v.PendingBindKey)+"] → "+profName, v.ASCII),
+			Subtitle: "Label (Enter=" + defLbl + "):",
+			Value:    v.PendingBindName,
+			Err:      v.LearnErr,
+			Focused:  focused,
+		}, w, h, pal, v.Marquee)
 
 	case v.AwaitKeyPress && v.Learned != nil:
 		sig := v.Learned
 		lines = []string{
-			" " + accent.Render(v.Marquee.Truncate("Bind → "+profName, max(6, w-2))),
-			" " + muted.Render(v.Marquee.Truncate(fmt.Sprintf("%d timings · %d Hz", len(sig.Timings), sig.Frequency), max(6, w-2))),
+			PaneHeaderMarquee(DrillTitle("Bind → "+profName, v.ASCII), RenderBadge(BadgeRun, pal), w, pal, v.Marquee),
+			" " + muted.Render(v.Marquee.Truncate(fmt.Sprintf("%d timings · %d Hz", len(sig.Timings), sig.Frequency), max(6, w-1))),
+			" " + warn.Render(v.Marquee.Truncate("Press any key to bind:", max(6, w-1))),
+			" " + txt.Render(v.Marquee.Truncate("a-z, 0-9, F1-F8, Enter, Bksp", max(6, w-1))),
 		}
-		if h >= 7 {
-			lines = append(lines, "")
-		}
-		lines = append(lines, " "+warn.Render(v.Marquee.Truncate("Press any key to bind:", max(6, w-2))))
-		lines = append(lines, " "+txt.Render(v.Marquee.Truncate("a-z, 0-9, F1-F8, Enter, Bksp", max(6, w-2))))
-		hint = "Esc:back"
 
 	case v.AwaitBinding && v.Learned != nil:
 		sig := v.Learned
 		lines = []string{
-			" " + ok.Render(v.Marquee.Truncate(fmt.Sprintf("Captured! %dt · %dHz", len(sig.Timings), sig.Frequency), max(6, w-2))),
+			PaneHeaderMarquee(fmt.Sprintf("Captured %dt · %dHz", len(sig.Timings), sig.Frequency), RenderBadge(BadgeReady, pal), w, pal, v.Marquee),
 		}
 		type capItem struct {
 			name string
@@ -1982,38 +1927,30 @@ func (v IRView) renderLearn(w, h int, pal theme.Palette, focused bool) []string 
 			{name: "Listen again", val: "5s"},
 			{name: "Discard", val: "cancel"},
 		}
-		showBottom := (h >= 6 || v.Note != "" || v.LearnErr != "") && h >= 4
+		hasBottom := (v.Note != "" || v.LearnErr != "") && h >= 4
 		listH := h - 1
-		if showBottom {
+		if hasBottom {
 			listH = h - 2
 		}
 		cursor := clampIndex(v.CapturedCursor, len(items))
 		start, end := ScrollWindow(len(items), cursor, max(1, listH))
 		for i := start; i < end; i++ {
 			it := items[i]
-			selected := i == cursor
-			nameW := max(8, w-len([]rune(it.val))-5)
-			if selected && focused {
-				row := fmt.Sprintf(" ▸ %s %s", v.Marquee.FitLine(it.name, nameW), it.val)
-				lines = append(lines, sel.Width(w).Render(Truncate(row, w)))
-			} else {
-				pfx := "   "
-				if selected {
-					pfx = accent.Render(" ▸ ")
-				}
-				valStyle := muted
-				if it.ok {
-					valStyle = ok
-				}
-				lines = append(lines, fmt.Sprintf("%s%s %s", pfx, txt.Render(v.Marquee.FitLine(it.name, nameW)), valStyle.Render(it.val)))
+			valStyle := muted
+			if it.ok {
+				valStyle = ok
 			}
+			lines = append(lines, MenuRow(it.name, it.val, i == cursor, focused, v.ASCII, valStyle, w, pal))
 		}
-		hint = "↑↓:sel  ⏎:run  Esc:discard"
 
 	default:
+		hwBadge := RenderBadge(BadgeReady, pal)
+		if v.HW.RXPath == "" {
+			hwBadge = RenderBadge(BadgeErr, pal)
+		}
 		lines = []string{
-			" " + accent.Render("IR Learn"),
-			" " + muted.Render(v.Marquee.Truncate(irHardwareLine(v), max(6, w-2))),
+			PaneHeader("IR Learn", hwBadge, w, pal),
+			" " + muted.Render(v.Marquee.Truncate(irHardwareLine(v), max(6, w-1))),
 		}
 		profVal := fmt.Sprintf("%dk", keyCount)
 		if len(v.Store.Profiles) > 1 {
@@ -2031,56 +1968,38 @@ func (v IRView) renderLearn(w, h int, pal theme.Palette, focused bool) []string 
 		}
 		cursor := clampIndex(v.LearnCursor, len(items))
 		for i, it := range items {
-			selected := i == cursor
-			nameW := max(8, w-len([]rune(it.val))-5)
-			if selected && focused {
-				row := fmt.Sprintf(" ▸ %s %s", v.Marquee.FitLine(it.name, nameW), it.val)
-				lines = append(lines, sel.Width(w).Render(Truncate(row, w)))
-			} else {
-				pfx := "   "
-				if selected {
-					pfx = accent.Render(" ▸ ")
-				}
-				valStyle := muted
-				if it.ok {
-					valStyle = ok
-				}
-				lines = append(lines, fmt.Sprintf("%s%s %s", pfx, txt.Render(v.Marquee.FitLine(it.name, nameW)), valStyle.Render(it.val)))
+			valStyle := muted
+			if it.ok {
+				valStyle = ok
 			}
+			lines = append(lines, MenuRow(it.name, it.val, i == cursor, focused, v.ASCII, valStyle, w, pal))
 		}
 		if v.HW.RXPath == "" && v.HW.Err != "" {
-			lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.HW.Err, max(6, w-2))))
+			lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.HW.Err, max(6, w-1))))
 		}
-		hint = "↑↓:sel  ⏎:run  Esc:tabs"
 	}
 
-	if h >= 4 {
+	if h >= 4 && (v.LearnErr != "" || v.Note != "") {
 		for len(lines) < h-1 {
 			lines = append(lines, "")
 		}
-		switch {
-		case v.LearnErr != "":
-			lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.LearnErr, max(6, w-2))))
-		case v.Note != "":
+		if v.LearnErr != "" {
+			lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.LearnErr, max(6, w-1))))
+		} else {
 			st := ok
 			if v.NoteIsErr {
 				st = danger
 			}
-			lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-2))))
-		default:
-			lines = append(lines, " "+muted.Render(v.Marquee.Truncate(hint, max(6, w-2))))
+			lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-1))))
 		}
-		// Keep within exact height if error/note pushed lines over h.
 		if len(lines) > h {
 			lines = append(lines[:h-1], lines[len(lines)-1])
 		}
 	}
-	_ = sec
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
 func (v IRView) renderBrowse(w, h int, pal theme.Palette, focused bool) []string {
-	accent := styleAccent(pal)
 	sec := styleSecondaryBold(pal)
 	warn := styleWarningBold(pal)
 	danger := styleDangerBold(pal)
@@ -2101,22 +2020,22 @@ func (v IRView) renderBrowse(w, h int, pal theme.Palette, focused bool) []string
 			title = "Universal IR"
 		}
 		lines := []string{
-			" " + accent.Render(title),
+			PaneHeader(title, RenderBadge(BadgeRun, pal), w, pal),
 			" " + warn.Render("Indexing databases…"),
 		}
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 	if v.IndexErr != "" {
 		lines := []string{
-			" " + accent.Render("IR Browse"),
-			" " + danger.Render(v.Marquee.Truncate(v.IndexErr, max(6, w-2))),
-			" " + muted.Render(v.Marquee.Truncate("Set CZHAX_IR_FLIPPER / CZHAX_IR_MI", max(6, w-2))),
+			PaneHeader("IR Browse", RenderBadge(BadgeErr, pal), w, pal),
+			" " + danger.Render(v.Marquee.Truncate(v.IndexErr, max(6, w-1))),
+			" " + muted.Render(v.Marquee.Truncate("Set CZHAX_IR_FLIPPER / CZHAX_IR_MI", max(6, w-1))),
 		}
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 	if len(v.Index) == 0 && !v.RemoteLoading && v.RemoteErr == "" {
 		lines := []string{
-			" " + accent.Render("IR Browse"),
+			PaneHeader("IR Browse", RenderBadge(BadgeIdle, pal), w, pal),
 			" " + muted.Render("No remotes found"),
 			" " + muted.Render("Set CZHAX_IR_FLIPPER or CZHAX_IR_MI"),
 			" " + muted.Render("or use Learn to copy a remote"),
@@ -2126,13 +2045,13 @@ func (v IRView) renderBrowse(w, h int, pal theme.Palette, focused bool) []string
 
 	switch v.BrowseMode {
 	case browseModeMatchType:
-		return v.renderTypePicker(w, h, pal, focused, "Match: Select Type", "↑↓:sel  ⏎:brands  Esc:back")
+		return v.renderTypePicker(w, h, pal, focused, DrillTitle("Match: Type", v.ASCII))
 	case browseModeMatchBrand:
 		return v.renderMatchBrand(w, h, pal, focused)
 	case browseModeMatchTest:
 		return v.renderMatchTest(w, h, pal, focused)
 	case browseModeUnivType:
-		return v.renderTypePicker(w, h, pal, focused, "Universal: Type", "↑↓:sel  ⏎:open  Esc:back")
+		return v.renderTypePicker(w, h, pal, focused, DrillTitle("Universal: Type", v.ASCII))
 	case browseModeUnivRemote:
 		return v.renderUnivRemote(w, h, pal, focused)
 	}
@@ -2141,49 +2060,37 @@ func (v IRView) renderBrowse(w, h int, pal theme.Palette, focused bool) []string
 	if len(v.Filtered) != len(v.Index) {
 		countStr = fmt.Sprintf("%d/%d", len(v.Filtered), len(v.Index))
 	}
-	titleW := max(6, w-len(countStr)-3)
+	badge := RenderInfoBadge(countStr, pal)
+	if v.RemoteLoading {
+		badge = RenderBadge(BadgeRun, pal)
+	} else if v.RemoteErr != "" {
+		badge = RenderBadge(BadgeErr, pal)
+	}
 	lines := []string{
-		" " + accent.Render(v.Marquee.FitLine("IR Browse", titleW)) + " " + muted.Render(countStr),
+		PaneHeader("IR Browse", badge, w, pal),
 	}
 	if v.RemoteLoading {
 		lines = append(lines, " "+warn.Render("Loading remote…"))
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 	if v.RemoteErr != "" {
-		lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.RemoteErr, max(6, w-2))))
+		lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.RemoteErr, max(6, w-1))))
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 
 	switch {
 	case v.BrowseSearching:
-		fieldW := max(6, w-8)
-		lines = append(lines, " "+sec.Render("Find: ")+txt.Render(tailWindow(v.BrowseQuery, fieldW-1)+"_"))
+		lines = append(lines, RenderInputBox(v.BrowseQuery, w, pal, focused))
 	case v.BrowseQuery != "":
 		lines = append(lines, " "+sec.Render("Src ")+txt.Render(FitLine(v.ProviderLabel(), 8))+sec.Render("Find ")+warn.Render(v.Marquee.Truncate(v.BrowseQuery, max(4, w-19))))
 	default:
 		lines = append(lines, " "+sec.Render("Src ")+txt.Render(FitLine(v.ProviderLabel(), 9))+sec.Render("Type ")+txt.Render(v.Marquee.Truncate(v.CategoryLabel(), max(4, w-19))))
 	}
-	showModeStrip := !v.BrowseSearching && v.BrowseQuery == "" && h >= 6
-	if showModeStrip {
-		lines = append(lines, " "+sec.Render("m")+muted.Render(":Match ")+sec.Render("u")+muted.Render(":Univ ")+sec.Render("/")+muted.Render(":Find"))
-	}
 	if len(v.Filtered) == 0 {
 		lines = append(lines, " "+muted.Render("No remotes match filter"))
-		for len(lines) < h-1 {
-			lines = append(lines, "")
-		}
-		if v.BrowseSearching {
-			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("⏎:done  Esc:clear", max(6, w-2))))
-		} else {
-			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("←→:type p:src /:find Esc:clear", max(6, w-2))))
-		}
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
-	reserved := 3
-	if showModeStrip {
-		reserved = 4
-	}
-	visible := max(1, h-reserved)
+	visible := max(1, h-len(lines))
 	start, end := ScrollWindow(len(v.Filtered), v.BrowseCursor, visible)
 	for i := start; i < end; i++ {
 		e := v.Filtered[i]
@@ -2191,191 +2098,129 @@ func (v IRView) renderBrowse(w, h int, pal theme.Palette, focused bool) []string
 		if e.Provider == "mi" {
 			mark = "M"
 		}
+		pfxPlain := SelectionMarker(i == v.BrowseCursor, v.ASCII)
 		if i == v.BrowseCursor && focused {
-			row := fmt.Sprintf("▸%s %s", mark, v.Marquee.Truncate(e.Display(), max(6, w-4)))
-			lines = append(lines, sel.Width(w).Render(Truncate(row, w)))
+			row := fmt.Sprintf("%s%s %s", pfxPlain, mark, v.Marquee.Truncate(e.Display(), max(6, w-5)))
+			lines = append(lines, sel.Render(FitLine(row, w)))
 		} else {
-			lines = append(lines, " "+muted.Render(mark)+" "+txt.Render(v.Marquee.Truncate(e.Display(), max(6, w-4))))
+			pfx := pfxPlain
+			if i == v.BrowseCursor {
+				pfx = styleAccent(pal).Render(pfxPlain)
+			}
+			lines = append(lines, pfx+muted.Render(mark)+" "+txt.Render(v.Marquee.Truncate(e.Display(), max(6, w-5))))
 		}
-	}
-	for len(lines) < h-1 {
-		lines = append(lines, "")
-	}
-	if v.BrowseSearching {
-		lines = append(lines, " "+muted.Render(v.Marquee.Truncate("⏎:done  Esc:clear", max(6, w-2))))
-	} else {
-		lines = append(lines, " "+muted.Render(v.Marquee.Truncate("↑↓:sel m:match u:univ ⏎:open", max(6, w-2))))
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
-func (v IRView) renderTypePicker(w, h int, pal theme.Palette, focused bool, title, hint string) []string {
-	accent := styleAccent(pal)
+func (v IRView) renderTypePicker(w, h int, pal theme.Palette, focused bool, title string) []string {
 	muted := styleMuted(pal)
-	txt := styleText(pal)
-	sel := styleSelected(pal)
-
 	countStr := fmt.Sprintf("%d", len(v.CategoryStats))
-	titleW := max(6, w-len(countStr)-3)
 	lines := []string{
-		" " + accent.Render(v.Marquee.FitLine(title, titleW)) + " " + muted.Render(countStr),
+		PaneHeaderMarquee(title, RenderInfoBadge(countStr, pal), w, pal, v.Marquee),
 	}
 	if len(v.CategoryStats) == 0 {
 		lines = append(lines, " "+muted.Render("No device types available"))
 	} else {
-		listH := max(1, h-2)
+		listH := max(1, h-1)
 		cursor := clampIndex(v.TypeCursor, len(v.CategoryStats))
 		start, end := ScrollWindow(len(v.CategoryStats), cursor, listH)
 		for i := start; i < end; i++ {
 			cat := v.CategoryStats[i]
-			val := fmt.Sprintf("%d", cat.Count)
-			nameW := max(8, w-len(val)-5)
-			if i == cursor && focused {
-				row := fmt.Sprintf(" ▸ %s %s", v.Marquee.FitLine(cat.Name, nameW), val)
-				lines = append(lines, sel.Width(w).Render(Truncate(row, w)))
-			} else {
-				pfx := "   "
-				if i == cursor {
-					pfx = accent.Render(" ▸ ")
-				}
-				lines = append(lines, pfx+txt.Render(v.Marquee.FitLine(cat.Name, nameW))+" "+muted.Render(val))
-			}
+			lines = append(lines, MenuRow(cat.Name, fmt.Sprintf("%d", cat.Count), i == cursor, focused, v.ASCII, muted, w, pal))
 		}
-	}
-	if h >= 3 {
-		for len(lines) < h-1 {
-			lines = append(lines, "")
-		}
-		lines = append(lines, " "+muted.Render(v.Marquee.Truncate(hint, max(6, w-2))))
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
 func (v IRView) renderMatchBrand(w, h int, pal theme.Palette, focused bool) []string {
-	accent := styleAccent(pal)
 	sec := styleSecondaryBold(pal)
 	warn := styleWarningBold(pal)
 	danger := styleDangerBold(pal)
 	muted := styleMuted(pal)
-	txt := styleText(pal)
-	sel := styleSelected(pal)
 
 	countStr := fmt.Sprintf("%d", len(v.MatchBrands))
-	titleW := max(6, w-len(countStr)-3)
 	lines := []string{
-		" " + accent.Render(v.Marquee.FitLine("Match: "+v.MatchCategory, titleW)) + " " + muted.Render(countStr),
+		PaneHeaderMarquee(DrillTitle("Match: "+v.MatchCategory, v.ASCII), RenderInfoBadge(countStr, pal), w, pal, v.Marquee),
 	}
 	switch {
 	case v.MatchBrandSearching:
-		fieldW := max(6, w-8)
-		lines = append(lines, " "+sec.Render("Find: ")+txt.Render(tailWindow(v.MatchBrandQuery, fieldW-1)+"_"))
+		lines = append(lines, RenderInputBox(v.MatchBrandQuery, w, pal, focused))
 	case v.MatchBrandQuery != "":
-		lines = append(lines, " "+sec.Render("Find: ")+warn.Render(v.Marquee.Truncate(v.MatchBrandQuery, max(6, w-8))))
-	default:
-		lines = append(lines, " "+muted.Render(v.Marquee.Truncate("/:find  [/]:A-Z  ⏎:test", max(6, w-2))))
+		lines = append(lines, " "+sec.Render("Find: ")+warn.Render(v.Marquee.Truncate(v.MatchBrandQuery, max(6, w-7))))
 	}
 
 	if len(v.MatchBrands) == 0 {
 		lines = append(lines, " "+muted.Render("No matching brands"))
 	} else {
-		listH := max(1, h-3)
+		hasErr := v.MatchErr != "" && h >= 4
+		listH := max(1, h-len(lines))
+		if hasErr {
+			listH = max(1, listH-1)
+		}
 		cursor := clampIndex(v.MatchBrandCursor, len(v.MatchBrands))
 		start, end := ScrollWindow(len(v.MatchBrands), cursor, listH)
 		for i := start; i < end; i++ {
 			b := v.MatchBrands[i]
-			val := fmt.Sprintf("%d", b.Count)
-			nameW := max(8, w-len(val)-5)
-			if i == cursor && focused {
-				row := fmt.Sprintf(" ▸ %s %s", v.Marquee.FitLine(b.Name, nameW), val)
-				lines = append(lines, sel.Width(w).Render(Truncate(row, w)))
-			} else {
-				pfx := "   "
-				if i == cursor {
-					pfx = accent.Render(" ▸ ")
-				}
-				lines = append(lines, pfx+txt.Render(v.Marquee.FitLine(b.Name, nameW))+" "+muted.Render(val))
-			}
+			lines = append(lines, MenuRow(b.Name, fmt.Sprintf("%d", b.Count), i == cursor, focused, v.ASCII, muted, w, pal))
 		}
 	}
-	if h >= 4 {
-		for len(lines) < h-1 {
-			lines = append(lines, "")
-		}
-		hint := "↑↓:sel /:find [/]:A-Z ⏎:test"
-		if v.MatchBrandSearching {
-			hint = "⏎:done  Esc:clear"
-		}
-		if v.MatchErr != "" {
-			lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.MatchErr, max(6, w-2))))
-		} else {
-			lines = append(lines, " "+muted.Render(v.Marquee.Truncate(hint, max(6, w-2))))
-		}
+	if v.MatchErr != "" && len(lines) < h {
+		lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.MatchErr, max(6, w-1))))
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
 func (v IRView) renderMatchTest(w, h int, pal theme.Palette, focused bool) []string {
-	accent := styleAccent(pal)
-	sec := styleSecondaryBold(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
 	danger := styleDangerBold(pal)
 	muted := styleMuted(pal)
-	txt := styleText(pal)
-	sel := styleSelected(pal)
 
 	header := v.MatchCategory + " · " + v.MatchBrand
 	if v.MatchLoading {
-		lines := []string{
-			" " + accent.Render(v.Marquee.Truncate("Match: "+header, max(6, w-2))),
+		return v.Marquee.SplitLinesPadded([]string{
+			PaneHeaderMarquee(DrillTitle("Match: "+header, v.ASCII), RenderBadge(BadgeRun, pal), w, pal, v.Marquee),
 			" " + warn.Render("Loading Power codes…"),
-		}
-		return v.Marquee.SplitLinesPadded(lines, w, h)
+		}, w, h)
 	}
 	if v.MatchSaving {
-		lines := []string{
-			" " + accent.Render(v.Marquee.Truncate("Match: "+header, max(6, w-2))),
+		return v.Marquee.SplitLinesPadded([]string{
+			PaneHeaderMarquee(DrillTitle("Match: "+header, v.ASCII), RenderBadge(BadgeRun, pal), w, pal, v.Marquee),
 			" " + warn.Render("Saving full remote…"),
-		}
-		return v.Marquee.SplitLinesPadded(lines, w, h)
+		}, w, h)
 	}
 	if len(v.MatchCandidates) == 0 {
 		errTxt := v.MatchErr
 		if errTxt == "" {
 			errTxt = "No Power candidates found"
 		}
-		lines := []string{
-			" " + accent.Render(v.Marquee.Truncate("Match: "+header, max(6, w-2))),
-			" " + danger.Render(v.Marquee.Truncate(errTxt, max(6, w-2))),
-		}
-		for len(lines) < h-1 {
-			lines = append(lines, "")
-		}
-		lines = append(lines, " "+muted.Render(v.Marquee.Truncate("Esc:back", max(6, w-2))))
-		return v.Marquee.SplitLinesPadded(lines, w, h)
+		return v.Marquee.SplitLinesPadded([]string{
+			PaneHeaderMarquee(DrillTitle("Match: "+header, v.ASCII), RenderBadge(BadgeErr, pal), w, pal, v.Marquee),
+			" " + danger.Render(v.Marquee.Truncate(errTxt, max(6, w-1))),
+		}, w, h)
 	}
 
 	cand := v.MatchCandidates[v.MatchCursor]
 	counter := fmt.Sprintf("%d/%d", v.MatchCursor+1, len(v.MatchCandidates))
-	titleW := max(6, w-len(counter)-3)
 	proto := cand.Signal.Protocol
 	if proto == "" {
 		proto = "raw"
 	}
 	lines := []string{
-		" " + accent.Render(v.Marquee.FitLine(header, titleW)) + " " + muted.Render(counter),
-		" " + sec.Render("Model ") + txt.Render(v.Marquee.Truncate(cand.Entry.Model+" ("+cand.Entry.Provider+")", max(6, w-8))),
+		PaneHeaderMarquee(DrillTitle(header, v.ASCII), RenderInfoBadge(counter, pal), w, pal, v.Marquee),
+		PaneRow("Model", cand.Entry.Model+" ("+cand.Entry.Provider+")", 6, w, pal),
 	}
 	if v.Note != "" {
 		st := ok
 		if v.NoteIsErr {
 			st = danger
 		}
-		lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-2))))
+		lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-1))))
 	} else if v.MatchErr != "" {
-		lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.MatchErr, max(6, w-2))))
+		lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.MatchErr, max(6, w-1))))
 	} else {
-		lines = append(lines, " "+muted.Render(v.Marquee.Truncate(fmt.Sprintf("%s · %dt · %dHz (%dk)", proto, len(cand.Signal.Timings), cand.Signal.Frequency, cand.SignalCount), max(6, w-2))))
+		lines = append(lines, " "+muted.Render(v.Marquee.Truncate(fmt.Sprintf("%s · %dt · %dHz (%dk)", proto, len(cand.Signal.Timings), cand.Signal.Frequency, cand.SignalCount), max(6, w-1))))
 	}
 
 	type actItem struct {
@@ -2389,35 +2234,16 @@ func (v IRView) renderMatchTest(w, h int, pal theme.Palette, focused bool) []str
 		{name: "Next code", val: fmt.Sprintf("#%d", nextNum)},
 		{name: "Works! Save remote", val: "save", ok: true},
 	}
-	listH := max(1, h-4)
+	listH := max(1, h-len(lines))
 	cursor := clampIndex(v.MatchActionCursor, len(items))
 	start, end := ScrollWindow(len(items), cursor, listH)
 	for i := start; i < end; i++ {
 		it := items[i]
-		nameW := max(8, w-len([]rune(it.val))-5)
-		if i == cursor && focused {
-			row := fmt.Sprintf(" ▸ %s %s", v.Marquee.FitLine(it.name, nameW), it.val)
-			lines = append(lines, sel.Width(w).Render(Truncate(row, w)))
-		} else {
-			pfx := "   "
-			if i == cursor {
-				pfx = accent.Render(" ▸ ")
-			}
-			vSty := muted
-			if it.ok {
-				vSty = ok
-			}
-			lines = append(lines, fmt.Sprintf("%s%s %s", pfx, txt.Render(v.Marquee.FitLine(it.name, nameW)), vSty.Render(it.val)))
+		vSty := muted
+		if it.ok {
+			vSty = ok
 		}
-	}
-	if h >= 4 {
-		for len(lines) < h-1 {
-			lines = append(lines, "")
-		}
-		lines = append(lines, " "+muted.Render(v.Marquee.Truncate("⏎:run ←→:step p:try y:save", max(6, w-2))))
-		if len(lines) > h {
-			lines = append(lines[:h-1], lines[len(lines)-1])
-		}
+		lines = append(lines, MenuRow(it.name, it.val, i == cursor, focused, v.ASCII, vSty, w, pal))
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
@@ -2426,15 +2252,12 @@ func (v IRView) renderUnivRemote(w, h int, pal theme.Palette, focused bool) []st
 	accent := styleAccent(pal)
 	sec := styleSecondaryBold(pal)
 	ok := styleSuccessBold(pal)
-	warn := styleWarningBold(pal)
 	danger := styleDangerBold(pal)
 	muted := styleMuted(pal)
 	txt := styleText(pal)
 	sel := styleSelected(pal)
 
 	if v.UnivBlasting {
-		badge := "BLAST"
-		titleW := max(6, w-len(badge)-3)
 		p := v.UnivProgress
 		ratio := 0.0
 		if p.TotalEntries > 0 {
@@ -2477,78 +2300,62 @@ func (v IRView) renderUnivRemote(w, h int, pal theme.Palette, focused bool) []st
 			sigLine = "Preparing IR transmitter…"
 		}
 		lines := []string{
-			" " + accent.Render(v.Marquee.FitLine("Univ: "+v.UnivCategory, titleW)) + " " + warn.Render(badge),
+			PaneHeaderMarquee(DrillTitle("Univ: "+v.UnivCategory, v.ASCII), RenderBadge(BadgeRun, pal), w, pal, v.Marquee),
 			btnLine,
 			" " + accent.Render(MiniBar(ratio, barW, v.ASCII)) + " " + muted.Render(count),
-			" " + sec.Render("DB  ") + dbStyle.Render(v.Marquee.Truncate(dbName, max(6, w-6))),
-			" " + sec.Render("Try ") + txt.Render(v.Marquee.Truncate(curName, max(6, w-6))),
-			" " + muted.Render(v.Marquee.Truncate(sigLine, max(6, w-2))),
+			PaneRowStyled("DB", dbStyle.Render(v.Marquee.Truncate(dbName, max(6, w-6))), 4, w, pal),
+			PaneRow("Try", curName, 4, w, pal),
+			" " + muted.Render(v.Marquee.Truncate(sigLine, max(6, w-1))),
 		}
 		if h >= 8 {
-			lines = append(lines, " "+txt.Render(v.Marquee.Truncate("Point IR at device", max(6, w-2))))
-		}
-		for len(lines) < h-1 {
-			lines = append(lines, "")
-		}
-		lines = append(lines, " "+warn.Render(v.Marquee.Truncate("Esc / Space: STOP", max(6, w-2))))
-		if len(lines) > h && h >= 2 {
-			lines = append(lines[:h-1], lines[len(lines)-1])
+			lines = append(lines, " "+txt.Render(v.Marquee.Truncate("Point IR at device", max(6, w-1))))
 		}
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 
-	badge := "TEMP"
-	titleW := max(6, w-len(badge)-3)
 	lines := []string{
-		" " + accent.Render(v.Marquee.FitLine("Univ: "+v.UnivCategory, titleW)) + " " + muted.Render(badge),
+		PaneHeaderMarquee(DrillTitle("Univ: "+v.UnivCategory, v.ASCII), RenderInfoBadge("TEMP", pal), w, pal, v.Marquee),
 	}
-	hasStatus := v.UnivBlastErr != "" || v.Note != ""
-	reserved := 2
+	hasStatus := (v.UnivBlastErr != "" || v.Note != "") && h >= 4
+	listH := max(1, h-1)
 	if hasStatus {
-		reserved = 3
+		listH = max(1, h-2)
 	}
-	listH := max(1, h-reserved)
 	cursor := clampIndex(v.UnivCursor, len(v.UnivButtons))
 	start, end := ScrollWindow(len(v.UnivButtons), cursor, listH)
 	for i := start; i < end; i++ {
 		b := v.UnivButtons[i]
 		keyLbl := ir.KeyLabel(b.Key)
+		pfx := SelectionMarker(i == cursor, v.ASCII)
 		if i == cursor && focused {
-			row := fmt.Sprintf(" ▸ %s %s", FitLine(keyLbl, 5), v.Marquee.Truncate(b.Label, max(6, w-10)))
-			lines = append(lines, sel.Width(w).Render(Truncate(row, w)))
+			row := fmt.Sprintf("%s%s %s", pfx, FitLine(keyLbl, 5), v.Marquee.Truncate(b.Label, max(6, w-9)))
+			lines = append(lines, sel.Render(FitLine(row, w)))
 		} else {
-			pfx := "   "
+			pfxView := pfx
 			if i == cursor {
-				pfx = accent.Render(" ▸ ")
+				pfxView = accent.Render(pfx)
 			}
-			lines = append(lines, pfx+sec.Render(FitLine(keyLbl, 5))+" "+txt.Render(v.Marquee.Truncate(b.Label, max(6, w-10))))
+			lines = append(lines, pfxView+sec.Render(FitLine(keyLbl, 5))+" "+txt.Render(v.Marquee.Truncate(b.Label, max(6, w-9))))
 		}
 	}
-	if h >= 3 {
+	if hasStatus {
 		for len(lines) < h-1 {
 			lines = append(lines, "")
 		}
-		switch {
-		case v.UnivBlastErr != "":
-			lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.UnivBlastErr, max(6, w-2))))
-		case v.Note != "":
+		if v.UnivBlastErr != "" {
+			lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.UnivBlastErr, max(6, w-1))))
+		} else {
 			st := ok
 			if v.NoteIsErr {
 				st = danger
 			}
-			lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-2))))
-		default:
-			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("key/⏎:blast ↑↓:sel Esc:back", max(6, w-2))))
-		}
-		if len(lines) > h {
-			lines = append(lines[:h-1], lines[len(lines)-1])
+			lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-1))))
 		}
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
 func (v IRView) renderRemoteDetail(w, h int, pal theme.Palette, focused bool) []string {
-	accent := styleAccent(pal)
 	sec := styleSecondaryBold(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
@@ -2563,21 +2370,27 @@ func (v IRView) renderRemoteDetail(w, h int, pal theme.Palette, focused bool) []
 	if title == "" {
 		title = r.Name
 	}
+	badge := RenderBadge(BadgeReady, pal)
+	if v.RemoteLoading {
+		badge = RenderBadge(BadgeRun, pal)
+	} else if v.RemoteErr != "" {
+		badge = RenderBadge(BadgeErr, pal)
+	}
 	lines := []string{
-		" " + accent.Render(v.Marquee.Truncate(title, max(6, w-2))),
+		PaneHeaderMarquee(DrillTitle(title, v.ASCII), badge, w, pal, v.Marquee),
 	}
 	if v.RemoteLoading {
 		lines = append(lines, " "+warn.Render("Loading remote…"))
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 	if v.RemoteErr != "" {
-		lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.RemoteErr, max(6, w-2))))
+		lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.RemoteErr, max(6, w-1))))
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 
 	if v.GridMode {
-		lines = append(lines, " "+sec.Render("Grid ")+muted.Render(v.Marquee.Truncate("press a key to send / next", max(6, w-7))))
-		visible := max(1, h-3)
+		lines = append(lines, " "+sec.Render("Grid ")+muted.Render(v.Marquee.Truncate("press key to send / next", max(6, w-7))))
+		visible := max(1, h-2)
 		for i, b := range v.GridButtons {
 			if i >= visible {
 				break
@@ -2590,23 +2403,23 @@ func (v IRView) renderRemoteDetail(w, h int, pal theme.Palette, focused bool) []
 				idx = idx % len(b.Signals)
 			}
 			count := fmt.Sprintf("%d/%d", idx+1, len(b.Signals))
-			row := " " + sec.Render(FitLine(ir.KeyLabel(b.Key), 5)) + txt.Render(v.Marquee.FitLine(b.Name, max(5, w-15))) + muted.Render(count)
+			row := " " + sec.Render(FitLine(ir.KeyLabel(b.Key), 5)) + txt.Render(v.Marquee.FitLine(b.Name, max(5, w-14))) + muted.Render(count)
 			lines = append(lines, row)
 		}
 	} else {
-		sig, ok := v.ProbeSignal()
+		sig, okSig := v.ProbeSignal()
 		cands := v.probeCandidates(v.ProbeTarget)
 		pos := 0
 		if len(cands) > 0 {
 			if v.ProbeLastTarget != "" && strings.EqualFold(v.ProbeLastTarget, v.ProbeTarget) && len(v.ProbeLast.Timings) > 0 {
-				sig, ok = v.ProbeLast, true
+				sig, okSig = v.ProbeLast, true
 				pos = (v.ProbeIndex-1+len(cands))%len(cands) + 1
 			} else {
 				pos = v.ProbeIndex%len(cands) + 1
 			}
 		}
-		lines = append(lines, " "+sec.Render("Probe ")+txt.Render(v.ProbeTarget)+" "+muted.Render(fmt.Sprintf("%d/%d", pos, len(cands))))
-		if ok {
+		lines = append(lines, PaneRowStyled("Probe", txt.Render(v.ProbeTarget)+" "+muted.Render(fmt.Sprintf("%d/%d", pos, len(cands))), 6, w, pal))
+		if okSig {
 			desc := sig.Name
 			if sig.Protocol != "" {
 				desc = sig.Protocol
@@ -2614,28 +2427,21 @@ func (v IRView) renderRemoteDetail(w, h int, pal theme.Palette, focused bool) []
 			if sig.Comment != "" {
 				desc += " · " + sig.Comment
 			}
-			lines = append(lines, " "+txt.Render(v.Marquee.Truncate(desc, max(6, w-2))))
-			lines = append(lines, " "+muted.Render(v.Marquee.Truncate(fmt.Sprintf("%d timings · %d Hz", len(sig.Timings), sig.Frequency), max(6, w-2))))
+			lines = append(lines, " "+txt.Render(v.Marquee.Truncate(desc, max(6, w-1))))
+			lines = append(lines, " "+muted.Render(v.Marquee.Truncate(fmt.Sprintf("%d timings · %d Hz", len(sig.Timings), sig.Frequency), max(6, w-1))))
 		} else {
 			lines = append(lines, " "+danger.Render("No candidate signals"))
 		}
 	}
-	if v.Note != "" {
+	if v.Note != "" && len(lines) < h {
+		for len(lines) < h-1 {
+			lines = append(lines, "")
+		}
 		st := ok
 		if v.NoteIsErr {
 			st = danger
 		}
-		lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-2))))
-	}
-	if h >= 4 {
-		for len(lines) < h-1 {
-			lines = append(lines, "")
-		}
-		hint := "p/v/m:try a:accept g:grid Esc:back"
-		if v.GridMode {
-			hint = "key:send/next a:accept g:probe Esc:back"
-		}
-		lines = append(lines, " "+muted.Render(v.Marquee.Truncate(hint, max(6, w-2))))
+		lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-1))))
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }

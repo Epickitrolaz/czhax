@@ -60,6 +60,7 @@ type LocalTapView struct {
 	Started time.Time
 	Elapsed time.Duration
 
+	ASCII   bool
 	Marquee Marquee
 }
 
@@ -343,18 +344,16 @@ func (v *LocalTapView) HandleEsc() bool {
 }
 
 func (v LocalTapView) RenderLines(w, h int, pal theme.Palette, focused bool) []string {
-	hdr := styleAccent(pal)
 	mut := styleMuted(pal)
 	sec := styleSecondary(pal)
-	sel := styleSelected(pal)
 	txt := styleText(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
 	bad := styleDangerBold(pal)
 
 	if v.Mode == tapModeRunning {
-		head := fmt.Sprintf("● Tap %s ↔ %s %s", v.PortA, v.PortB, formatClock(int(v.Elapsed.Seconds())))
-		lines := []string{ok.Render(v.Marquee.FitLine(head, w))}
+		head := fmt.Sprintf("Tap %s ↔ %s · %s", v.PortA, v.PortB, formatClock(int(v.Elapsed.Seconds())))
+		lines := []string{PaneHeaderMarquee(head, RenderBadge(BadgeRun, pal), w, pal, v.Marquee)}
 		if v.Err != "" {
 			lines = append(lines, bad.Render(v.Marquee.FitLine(v.Err, w)))
 		}
@@ -386,21 +385,26 @@ func (v LocalTapView) RenderLines(w, h int, pal theme.Palette, focused bool) []s
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 
-	lines := []string{hdr.Render(v.Marquee.FitLine("Ethernet tap", w))}
+	badge := RenderBadge(BadgeIdle, pal)
+	if v.Err != "" {
+		badge = RenderBadge(BadgeErr, pal)
+	}
+	lines := []string{PaneHeaderMarquee("Ethernet Tap", badge, w, pal, v.Marquee)}
 	if v.Err != "" {
 		lines = append(lines, bad.Render(v.Marquee.FitLine(v.Err, w)))
 	} else if len(tapCandidates(v.Interfaces)) < 2 {
 		lines = append(lines, warn.Render(v.Marquee.FitLine("need two wired ports", w)))
 	}
-	return v.appendTapFields(lines, w, h, focused, txt, sec, mut, sel, ok, warn)
+	return v.appendTapFields(lines, w, h, pal, focused, txt, ok, warn)
 }
 
-func (v LocalTapView) appendTapFields(lines []string, w, h int, focused bool,
-	txt, sec, mut, sel, ok, warn lipgloss.Style) []string {
+func (v LocalTapView) appendTapFields(lines []string, w, h int, pal theme.Palette, focused bool,
+	txt, ok, warn lipgloss.Style) []string {
 
 	body := max(1, h-len(lines))
 	fields := v.fields()
 	start, end := ScrollWindow(len(fields), v.Cursor, body)
+	const labelW = 9
 	for i := start; i < end; i++ {
 		var lbl, val string
 		style := txt
@@ -436,7 +440,7 @@ func (v LocalTapView) appendTapFields(lines []string, w, h int, focused bool,
 		case tapFieldStart:
 			lbl, val, style = "Action", "Start tap", ok
 		}
-		lines = append(lines, fieldRow(w, focused, i == v.Cursor, lbl, val, style, sec, mut, sel))
+		lines = append(lines, FormRow(lbl, val, labelW, i == v.Cursor, focused, v.ASCII, style, w, pal))
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }

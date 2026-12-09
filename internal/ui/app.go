@@ -318,6 +318,7 @@ type AppModel struct {
 
 	Status        StatusView
 	System        SystemView
+	SystemConfig  SystemConfigView
 	Wifi          WifiView
 	WifiScan      WifiScanView
 	WifiSpam      WifiSpamView
@@ -1742,9 +1743,17 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.BluetoothScan.StopCWRecord()
 		return m, m.setStatus("Stopping mic recording...")
 	}
-	if m.BluetoothEmu.Active && k == "ctrl+c" {
+	if m.BluetoothEmu.Active && (k == "ctrl+c" || (k == "q" && !m.BluetoothEmu.CapturesDirectKeys())) {
 		m.BluetoothEmu.StopEmulation()
 		return m, m.setStatus("Stopping Bluetooth emulator...")
+	}
+	if m.WifiSpam.Active && (k == "ctrl+c" || k == "q") {
+		m.WifiSpam.Stop()
+		return m, m.setStatus("Stopping beacon spam...")
+	}
+	if m.WifiEvil.Active && (k == "ctrl+c" || k == "q") {
+		m.WifiEvil.Stop()
+		return m, m.setStatus("Stopping evil twin...")
 	}
 	if m.SDR.AnyActive() && (k == "ctrl+c" || k == "q") {
 		m.SDR.StopAll()
@@ -1757,6 +1766,9 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.G24GHz.AnyActive() && (k == "ctrl+c" || k == "q") {
 		m.G24GHz.StopAll()
 		return m, m.setStatus("Stopping 2.4G...")
+	}
+	if m.Focus == FocusContent && m.ActiveView == ViewSystem && m.ActiveTabs[ViewSystem] == SystemTabConfig && m.SystemConfig.IsTextInput() {
+		return m.handleSystemConfigTextKey(k, msg)
 	}
 	if m.Focus == FocusContent && m.ActiveView == ViewSDR {
 		m.SDR.Tab = SDRTab(m.ActiveTabs[ViewSDR])
@@ -2344,7 +2356,7 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 	if m.ActiveView == ViewSDR {
 		m.SDR.Tab = SDRTab(m.ActiveTabs[ViewSDR])
 	}
-	if m.ActiveView == ViewSystem && m.System.Confirm != "" {
+	if m.ActiveView == ViewSystem && m.ActiveTabs[ViewSystem] == SystemTabTools && m.System.Confirm != "" {
 		action := m.System.Confirm
 		switch k {
 		case "y", "Y", "enter":
@@ -2364,6 +2376,33 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 			return m, nil
 		default:
 			m.System.Confirm = ""
+			return m, nil
+		}
+	}
+	if m.ActiveView == ViewSystem && m.ActiveTabs[ViewSystem] == SystemTabConfig && m.SystemConfig.ConfirmReset {
+		switch k {
+		case "y", "Y", "enter":
+			m.SystemConfig.ConfirmReset = false
+			m.Cfg = config.Default()
+			m.WorkDir = workdir.Resolve(m.Cfg.WorkDir)
+			_ = workdir.Ensure(m.WorkDir)
+			m.Files.Root = m.WorkDir
+			m.Files.Rel = ""
+			m.Files.Reload()
+			m.BluetoothScan.WorkDir = m.WorkDir
+			m.BluetoothEmu.WorkDir = m.WorkDir
+			m.WifiEvil.BaseDir = m.WorkDir
+			m.WifiEvil.CaptureDir = workdir.Captures(m.WorkDir)
+			m.WifiScan.ColorMode = m.Cfg.WiFiColor
+			m.SubGHz.StopSpec()
+			m.SubGHz.SetFrontend(subghz.SubGHzFrontendBySKU(m.Cfg.SubGHzBand))
+			m.SubGHz.Dir = workdir.SubGHz(m.WorkDir)
+			m.G24GHz.LogDir = workdir.Captures(m.WorkDir)
+			m.SystemConfig.SavedFlash = true
+			_ = config.Save(m.ConfigPath, m.Cfg)
+			return m, tea.Batch(m.setStatus("Config reset to defaults"), m.scheduleTick())
+		default:
+			m.SystemConfig.ConfirmReset = false
 			return m, nil
 		}
 	}
@@ -2424,6 +2463,9 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.ActiveView == View24GHz && m.G24GHz.HandleEsc() {
+			return m, nil
+		}
+		if m.ActiveView == ViewSystem && m.ActiveTabs[ViewSystem] == SystemTabConfig && m.SystemConfig.HandleEsc() {
 			return m, nil
 		}
 		m.Focus = FocusTabs
@@ -3325,16 +3367,40 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 
 		default:
 			totalRows := len(m.Status.BuildRows(mainW, pal, m.Cfg, m.Snap))
+			listH := max(1, bodyH-1)
 			switch {
 			case m.isUp(k):
-				m.Status.Move(-1, totalRows, bodyH)
+				m.Status.Move(-1, totalRows, listH)
 			case m.isDown(k):
-				m.Status.Move(1, totalRows, bodyH)
+				m.Status.Move(1, totalRows, listH)
 			}
 			return m, nil
 		}
 
 	case ViewSystem:
+		if m.ActiveTabs[ViewSystem] == SystemTabConfig {
+			switch {
+			case m.isUp(k):
+				m.SystemConfig.Move(-1)
+			case m.isDown(k):
+				m.SystemConfig.Move(1)
+			case m.isLeft(k):
+				return m, m.adjustSystemConfig(-1)
+			case m.isRight(k):
+				return m, m.adjustSystemConfig(1)
+			case k == "enter" || k == " ":
+				f := sysCfgField(clampIndex(m.SystemConfig.Cursor, int(cfgFieldCount)))
+				switch f {
+				case cfgFieldWorkDir:
+					m.SystemConfig.BeginWorkDirEdit(m.Cfg)
+				case cfgFieldReset:
+					m.SystemConfig.ConfirmReset = true
+				default:
+					return m, m.adjustSystemConfig(1)
+				}
+			}
+			return m, nil
+		}
 		switch {
 		case m.isUp(k):
 			m.System.Move(-1)
@@ -3466,12 +3532,18 @@ func (m AppModel) isUp(k string) bool {
 	if k == "up" {
 		return true
 	}
+	if m.Cfg.NavMode == config.NavFnSoft {
+		return k == "alt+f" || (m.Focus == FocusTabs && k == "f")
+	}
 	return m.Cfg.NavMode == config.NavArrowsVim && k == "k"
 }
 
 func (m AppModel) isDown(k string) bool {
 	if k == "down" {
 		return true
+	}
+	if m.Cfg.NavMode == config.NavFnSoft {
+		return k == "alt+x" || (m.Focus == FocusTabs && k == "x")
 	}
 	return m.Cfg.NavMode == config.NavArrowsVim && k == "j"
 }
@@ -3480,12 +3552,18 @@ func (m AppModel) isLeft(k string) bool {
 	if k == "left" {
 		return true
 	}
+	if m.Cfg.NavMode == config.NavFnSoft {
+		return k == "alt+z" || (m.Focus == FocusTabs && k == "z")
+	}
 	return m.Cfg.NavMode == config.NavArrowsVim && k == "h"
 }
 
 func (m AppModel) isRight(k string) bool {
 	if k == "right" {
 		return true
+	}
+	if m.Cfg.NavMode == config.NavFnSoft {
+		return k == "alt+c" || (m.Focus == FocusTabs && k == "c")
 	}
 	return m.Cfg.NavMode == config.NavArrowsVim && k == "l"
 }
@@ -3497,8 +3575,9 @@ func (m AppModel) dimensions() (sideW, mainW, bodyH int) {
 	if sideW+1+mainW > w {
 		sideW = max(3, w-mainW-1)
 	}
-	showDivider := h >= 12
-	showFooter := m.Cfg.ShowKeyHints || m.ConfirmExit || m.StatusMsg != ""
+	showDivider := h >= 12 && m.Cfg.Border != config.BorderMinimal
+	showFooter := m.Cfg.ShowKeyHints || m.ConfirmExit || m.StatusMsg != "" ||
+		(m.ActiveView == ViewSystem && (m.System.Confirm != "" || m.SystemConfig.ConfirmReset))
 	bodyH = h - 1
 	if showDivider {
 		bodyH--
@@ -3522,8 +3601,9 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 	pal := theme.Resolve(m.Cfg.Theme, false)
 
 	sideW, mainW, bodyH := m.dimensions()
-	showDivider := h >= 12
-	showFooter := m.Cfg.ShowKeyHints || m.ConfirmExit || m.StatusMsg != ""
+	showDivider := h >= 12 && m.Cfg.Border != config.BorderMinimal
+	showFooter := m.Cfg.ShowKeyHints || m.ConfirmExit || m.StatusMsg != "" ||
+		(m.ActiveView == ViewSystem && (m.System.Confirm != "" || m.SystemConfig.ConfirmReset))
 
 	var overflow bool
 	mq := Marquee{Step: marqueeStep, Overflow: &overflow}
@@ -3582,46 +3662,58 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 		helpView.Marquee = mq
 		mainLines = helpView.RenderLines(mainW, bodyH, pal)
 	case m.ActiveView == ViewWiFi:
+		ascii := m.Cfg.Border == config.BorderAscii
 		switch m.ActiveTabs[ViewWiFi] {
 		case WiFiTabSpam:
 			spamView := m.WifiSpam
+			spamView.ASCII = ascii
 			spamView.Marquee = mq
 			mainLines = spamView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 		case WiFiTabEvil:
 			evilView := m.WifiEvil
+			evilView.ASCII = ascii
 			evilView.Marquee = mq
 			mainLines = evilView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 		default:
 			scanView := m.WifiScan
+			scanView.ASCII = ascii
 			scanView.Marquee = mq
 			mainLines = scanView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 		}
 	case m.ActiveView == ViewLocal:
+		ascii := m.Cfg.Border == config.BorderAscii
 		if m.ActiveTabs[ViewLocal] == LocalTabDHCP {
 			dhcpView := m.LocalDHCP
+			dhcpView.ASCII = ascii
 			dhcpView.Marquee = mq
 			mainLines = dhcpView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 		} else if m.ActiveTabs[ViewLocal] == LocalTabTap {
 			tapView := m.LocalTap
+			tapView.ASCII = ascii
 			tapView.Marquee = mq
 			mainLines = tapView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 		} else {
 			localView := m.Local
+			localView.ASCII = ascii
 			localView.Marquee = mq
 			mainLines = localView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 		}
 	case m.ActiveView == ViewBluetooth:
+		ascii := m.Cfg.Border == config.BorderAscii
 		if m.ActiveTabs[ViewBluetooth] == BTTabEmu {
 			btEmuView := m.BluetoothEmu
+			btEmuView.ASCII = ascii
 			btEmuView.Marquee = mq
 			mainLines = btEmuView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 		} else {
 			btScanView := m.BluetoothScan
+			btScanView.ASCII = ascii
 			btScanView.Marquee = mq
 			mainLines = btScanView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 		}
 	case m.ActiveView == ViewFiles:
 		filesView := m.Files
+		filesView.ASCII = m.Cfg.Border == config.BorderAscii
 		filesView.Marquee = mq
 		filesView.Caps = renderCaps
 		filesView.SixelRow1 = bodyRow1
@@ -3656,17 +3748,28 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 		rf24.Marquee = mq
 		mainLines = rf24.RenderLines(mainW, bodyH, pal, G24Tab(m.ActiveTabs[View24GHz]), m.Focus == FocusContent)
 	case m.ActiveView == ViewSystem:
-		sysView := m.System
-		sysView.Marquee = mq
-		mainLines = sysView.RenderLines(mainW, bodyH, pal, m.Version, m.Focus == FocusContent)
+		if m.ActiveTabs[ViewSystem] == SystemTabConfig {
+			cfgView := m.SystemConfig
+			cfgView.ASCII = m.Cfg.Border == config.BorderAscii
+			cfgView.Marquee = mq
+			mainLines = cfgView.RenderLines(mainW, bodyH, pal, m.Cfg, m.Focus == FocusContent)
+		} else {
+			sysView := m.System
+			sysView.ASCII = m.Cfg.Border == config.BorderAscii
+			sysView.Marquee = mq
+			mainLines = sysView.RenderLines(mainW, bodyH, pal, m.Version, m.Focus == FocusContent)
+		}
 	default:
+		ascii := m.Cfg.Border == config.BorderAscii
 		switch m.ActiveTabs[ViewStatus] {
 		case StatusTabWiFi:
 			wifiView := m.Wifi
+			wifiView.ASCII = ascii
 			wifiView.Marquee = mq
 			mainLines = wifiView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 		case StatusTabBT:
 			btView := m.Bluetooth
+			btView.ASCII = ascii
 			btView.Marquee = mq
 			mainLines = btView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 		default:
@@ -3689,6 +3792,8 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 			status = "Quit CZHax? [y/Enter] Yes  [n/Esc] No"
 		} else if m.ActiveView == ViewSystem && m.System.Confirm != "" {
 			status = "Confirm " + m.System.Confirm + "? [y/Enter] Yes  [n/Esc] No"
+		} else if m.ActiveView == ViewSystem && m.SystemConfig.ConfirmReset {
+			status = "Reset config to defaults? [y/Enter] Yes  [n/Esc] No"
 		}
 		parts = append(parts, RenderFooter(w, pal, m.Cfg, m.currentHints(), status, mq))
 	}
@@ -4027,6 +4132,23 @@ func (m AppModel) currentHints() []Hint {
 		}
 	}
 	if m.ActiveView == ViewSystem {
+		if m.ActiveTabs[ViewSystem] == SystemTabConfig {
+			if m.SystemConfig.ConfirmReset {
+				return []Hint{{Key: "y/⏎", Desc: "reset"}, {Key: "n/Esc", Desc: "cancel"}}
+			}
+			if m.SystemConfig.IsTextInput() {
+				return []Hint{{Key: "⏎", Desc: "save"}, {Key: "Esc", Desc: "cancel"}}
+			}
+			return []Hint{
+				{Key: "↑↓", Desc: "sel"},
+				{Key: "←→", Desc: "chg"},
+				{Key: "⏎", Desc: "edit"},
+				{Key: "Esc", Desc: "tabs"},
+			}
+		}
+		if m.System.Confirm != "" {
+			return []Hint{{Key: "y/⏎", Desc: m.System.Confirm}, {Key: "n/Esc", Desc: "cancel"}}
+		}
 		return []Hint{
 			{Key: "↑↓", Desc: "sel"},
 			{Key: "⏎", Desc: "run"},

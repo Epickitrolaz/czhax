@@ -685,6 +685,8 @@ func (m AppModel) handleG24Key(k string) (tea.Model, tea.Cmd) {
 			}
 		case k == "m":
 			v.JamMode = (v.JamMode + 1) % 3
+		case k == "r":
+			return m.startG24Probe()
 		case m.isLeft(k):
 			v.JamPreset = len(subghz.NRF24JamPresets) - 1
 			v.Cfg.Channel = clampInt(v.Cfg.Channel-1, 0, 125)
@@ -707,6 +709,8 @@ func (m AppModel) handleG24Key(k string) (tea.Model, tea.Cmd) {
 		case k == "c":
 			v.SniffPkts = nil
 			v.SniffSaved = 0
+		case k == "r" && !v.SniffActive:
+			return m.startG24Probe()
 		case m.isLeft(k) && !v.SniffActive:
 			v.Cfg.Channel = clampInt(v.Cfg.Channel-1, 0, 125)
 		case m.isRight(k) && !v.SniffActive:
@@ -759,6 +763,8 @@ func (m AppModel) handleG24Key(k string) (tea.Model, tea.Cmd) {
 		case k == "c":
 			next, cmd := m.startG24MouseCapture()
 			return next, cmd
+		case k == "r":
+			return m.startG24Probe()
 		case k == "enter":
 			if len(v.MousePkts) == 0 {
 				return m, nil

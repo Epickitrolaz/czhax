@@ -434,6 +434,20 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 		if m.SubGHz.SavedDetail {
 			if m.SubGHz.SavedIdx < len(m.SubGHz.Files) {
 				f := m.SubGHz.Files[m.SubGHz.SavedIdx]
+				if m.SubGHz.SavedTXConfirm {
+					switch k {
+					case "y", "enter", " ":
+						m.SubGHz.SavedTXConfirm = false
+						p := subghz.SubFreqPreset{MHz: f.FrequencyMHz(), Preset: f.Preset, Mod: subghz.CCModOOK}
+						m.SubGHz.Playing = true
+						m.SubGHz.PlayErr = ""
+						m.SubGHz.PlayMsg = ""
+						return m, playSubRawCmd(m.SubGHz.newBus(), p, f.Raw)
+					case "n", "esc":
+						m.SubGHz.SavedTXConfirm = false
+					}
+					return m, nil
+				}
 				switch k {
 				case "enter", " ":
 					if !f.IsRaw() {
@@ -444,11 +458,10 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 						m.SubGHz.PlayErr = fmt.Sprintf("outside the %s (%s) band", m.SubGHz.Frontend.SKU, m.SubGHz.Frontend.Name)
 						return m, nil
 					}
-					p := subghz.SubFreqPreset{MHz: f.FrequencyMHz(), Preset: f.Preset, Mod: subghz.CCModOOK}
-					m.SubGHz.Playing = true
+					m.SubGHz.SavedTXConfirm = true
 					m.SubGHz.PlayErr = ""
 					m.SubGHz.PlayMsg = ""
-					return m, playSubRawCmd(m.SubGHz.newBus(), p, f.Raw)
+					return m, nil
 				case "x":
 					if err := subghz.DeleteSubFile(f.Path); err != nil {
 						m.SubGHz.PlayErr = err.Error()
@@ -630,7 +643,7 @@ func (m AppModel) startSubProbe() (AppModel, tea.Cmd) {
 
 func (m AppModel) subHints() []Hint {
 	tab := SubGHzTab(m.ActiveTabs[ViewSubGHz])
-	if m.SubGHz.TXConfirm {
+	if m.SubGHz.TXConfirm || m.SubGHz.SavedTXConfirm {
 		return []Hint{{Key: "y/⏎", Desc: "replay"}, {Key: "n/Esc", Desc: "cancel"}}
 	}
 	switch tab {

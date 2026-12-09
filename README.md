@@ -48,8 +48,9 @@ czhax --cz45        # 45×10 preview
 
 Sidebar order: **Status, WiFi, Local, BT, IR, SubGHz, 2.4GHz, SDR, Files, System**.
 
-- `↑↓` (`Fn+F/X`) move views; `←→` (`Fn+Z/C`) move tabs; `Enter` enters content; `Esc` backs out.
-- `r` refreshes, `?` toggles help, `q`/`Ctrl+C` quits. Brightness (`Fn+U/I`) and volume (`Fn+S/D/A`) show auto-dismissing OSDs.
+- `↑↓` (`Fn+F/X`) move views; `←→` (`Fn+Z/C`) move tabs; `Enter` enters content; `Esc` backs out (all arrows stay inside content; `q` stops an active run before quitting).
+- `r` refreshes/probes, `?` toggles help, `q`/`Ctrl+C` quits. Brightness (`Fn+U/I`) and volume (`Fn+S/D/A`) show auto-dismissing OSDs.
+- Configure viewport preset, sidebar width, border style (`compact`/`minimal`/`ascii`), navigation key mode (`arrows_vim`/`arrows`/`fn_soft`), hints, refresh rate, working directory, Wi-Fi color mode, and Sub-GHz band live in **System → Config** (`~/.config/czhax/config.json`).
 - **KMS display:** `--cardputer` installs `cage` + `foot` on the 1.9" panel with 6×12 px cells, Sixel and 24-bit color. CZHax detects Sixel/TrueColor at startup; plain `tty1`/`TERM=linux` keeps the high-contrast 16-color fallback.
 
 ## Features
@@ -88,7 +89,7 @@ Sidebar order: **Status, WiFi, Local, BT, IR, SubGHz, 2.4GHz, SDR, Files, System
 ### SubGHz — Flipper-style (CC1101)
 - `Read`: press Enter to listen, live RSSI + edge counter, auto-captures a burst above the noise floor, shows pulse count / duration / OOK estimate. `Enter` replays, `s` saves.
 - `Raw`: continuous capture to Flipper-format `.sub` files in `~/czhax/subghz/`.
-- `Saved`: browse `.sub` files, inspect details, play raw signals, delete. Key files are view-only.
+- `Saved`: browse `.sub` files, inspect details, confirmation-gated raw replay, delete. Key files are view-only.
 - `Spec`: full-height Sub-GHz spectrum with a **full 300–928 MHz** sweep (`Space`), plus 315/433/868/915 and CC1101 band presets (`p`), cursor and peak readout.
 - `Freq`: **RF front-end setting** — `424` (433 MHz), `824` (868 MHz) or `924` (915 MHz), default **424**. The choice is saved in `~/.config/czhax/config.json` and limits the manual frequency list and every spectrum sweep to that SKU's band. Also shows the Flipper frequency preset, OOK/2-FSK/GFSK and the TX power; TX is locked to **−30 dBm (PATABLE 0x03)** and gated by an antenna/interference confirmation.
 - Capture uses the CC1101 GDO0 edge stream; replay quantises raw timings onto an OOK bit clock through the TX FIFO.
@@ -113,7 +114,8 @@ Sidebar order: **Status, WiFi, Local, BT, IR, SubGHz, 2.4GHz, SDR, Files, System
 - Captures, recordings, BT audio and user files share the working directory.
 
 ### System
-- Update CZHax (SHA256-verified), restart in place, terminal shell, start-on-boot toggle (systemd tty1 or `~/.bash_profile`), sleep mode (backlight/framebuffer off, USB autosuspend, radios blocked, powersave governor, GPIO wake), reboot/shutdown.
+- **Tools**: update CZHax (SHA256-verified), restart in place, terminal shell, start-on-boot toggle (systemd tty1 or `~/.bash_profile`), sleep mode (backlight/framebuffer off, USB autosuspend, radios blocked, powersave governor, GPIO wake), reboot/shutdown.
+- **Config**: interactive editor for `~/.config/czhax/config.json` (`Viewport`, `Sidebar`, `Borders`, `NavKeys`, `KeyHints`, `Refresh`, `AskQuit`, `WiFiClr`, `SubBand`, `WorkDir`, plus confirmation-gated `Reset defaults`).
 
 ## Build
 

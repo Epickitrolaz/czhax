@@ -19,8 +19,11 @@ locally.
   and no wrapping. Route every line through `SplitLinesPadded` / `FitLine`.
 - **One primary fact per line.** Do not build tables with more than two columns
   on a 40-column pane.
+- Do **not** duplicate key hints inside the pane bottom row; the shared footer bar
+  renders `currentHints()` for the active focus and modal state.
 - Prefer progress/peek rows over explanatory paragraphs.
-- Keep `showDivider := h >= 12` so 10-row screens retain content space.
+- Keep `showDivider := h >= 12 && cfg.Border != config.BorderMinimal` so 10-row
+  screens and `minimal` border mode preserve vertical content space.
 
 ## 2. Colour roles (the only palette a view may use)
 
@@ -63,7 +66,17 @@ Every screen is composed of:
   (`Short3` when narrow).
 - Top bar always shows the active view's horizontal tabs, with battery/network
   status right-aligned.
-- Footer hints come from `currentHints()`; modal/confirm states replace them.
+- Footer hints come from `currentHints()`; modal/confirm states replace them,
+  and active confirm prompts stay visible even when `show_key_hints` is disabled.
+- Runtime UI settings live in **System → Config** (`viewport`, `sidebar`,
+  `borders`, `nav_mode`, `show_key_hints`, `refresh_seconds`, `confirm_quit`,
+  `wifi_color`, `subghz_band`, `work_dir`, and confirmation-gated defaults reset)
+  and persist immediately to `~/.config/czhax/config.json`.
+  - `borders=minimal` hides the horizontal chrome divider; `borders=ascii`
+    replaces Unicode glyphs (`▸`, `◂ `, `│`, `─`) with ASCII (`>`, `< `, `|`, `-`)
+    across shell chrome, rows, and overlays.
+  - `nav_mode=fn_soft` binds `Alt+F/X/Z/C` everywhere (and `f/x/z/c` inside
+    `FocusTabs`) alongside arrow keys for keyboards without dedicated arrows.
 - The **pane** owns its own header; do not repeat the view name in the header
   unless it adds context (`2.4G Full`, `Sub-GHz 433`).
 
@@ -75,22 +88,34 @@ Canonical form:
 <Title>                                <BADGE>
 ```
 
-- Title: `PaneHeader(title, badge, w, pal)`; accent + bold, left.
-- Badge: `RenderBadge` with `RUN`, `RDY`, `ERR`, `IDLE`, `ON`, `OFF` only.
+- Title: `PaneHeader(title, badge, w, pal)` or `PaneHeaderMarquee(title, badge, w, pal, mq)`
+  — accent + bold, left. `PaneHeaderMarquee` always reserves space for the right
+  badge before truncating/marqueeing the title so status badges never clip.
+- Drill-down subviews prefix titles with `DrillTitle(title, ascii)` (`◂ Title`
+  or `< Title`).
+- Badge: `RenderBadge` (`RUN`, `RDY`, `ERR`, `IDLE`, `ON`, `OFF`) or
+  `RenderInfoBadge` for concise muted metadata (`5/12`, `hw`, security mode).
 - One header line, always full width. No second title row.
 - Include the active preset/range in the title (`2.4G WiFi 2412-2484 MHz`,
   `Sub-GHz 433 cycle 2`) instead of adding another line.
 
-## 5. Rows & detail panes
+## 5. Rows, menus, forms & modals
 
-- Field rows: `PaneRow(label, value, labelW, w, pal)` or the same
-  `Secondary label + Text value` rhythm.
+- Field rows: `PaneRow(label, value, labelW, w, pal)` or `PaneRowStyled` (`Secondary`
+  label + `Text`/semantic value rhythm).
+- Menu rows: `MenuRow(label, detail, selected, focused, ascii, detailStyle, w, pal)`
+  for actionable command lists (`▸ Action           Detail`).
+- Form rows: `FormRow(label, value, labelW, selected, focused, ascii, valStyle, w, pal)`
+  for editable configuration and setup fields (`▸ Label    Value`).
+- Text input & confirm modals: `RenderPrompt(PromptOpts, w, h, pal, mq)` +
+  `RenderInputBox` for single-line text prompts, and `RenderConfirm(ConfirmOpts, w, h, pal, mq)`
+  for destructive/transmit confirmations.
 - Labels are short nouns (`Preset`, `Range`, `Mode`, `Power`, `Callsign`), not
   sentences.
 - Values may include units (`2412 MHz`, `-18 dBm`, `2.4 s`).
 - Empty/loading states are one muted sentence plus the next action:
   `Space: sweep full range`, `Waiting for HID frames...`.
-- Errors are one danger line, never a stack trace. `truncate` long errors.
+- Errors are one danger line, never a stack trace. `Truncate` long errors.
 
 ## 6. Selection & focus
 
@@ -103,8 +128,9 @@ There is exactly **one** selection treatment:
 | Not selected | text (`styleText`) |
 | Disabled | muted text |
 
-Use `SelectableRow(text, selected, focused, w, pal)`; it is the only helper that
-should decide this. The row text includes its leading marker (`▸`, `[ON]`).
+Use `SelectableRow(text, selected, focused, w, pal)` (or `MenuRow` / `FormRow`);
+these helpers are the only places that should apply selection styling. Start
+selectable text with `SelectionMarker(selected, ascii)` (`"▸ "` / `"> "`, `"  "`).
 
 Focus rules:
 
@@ -185,11 +211,12 @@ footer and the on-screen hints agree.
 
 Before shipping a new view/tab:
 
-- [ ] Header is a single `PaneHeader` with a semantic badge.
-- [ ] Fits 53×14, 45×10 and 40×10 with exact row counts.
-- [ ] One fact per line; labels use `Secondary`, values use `Text`.
-- [ ] Selected row uses `SelectableRow` / inverse only when focused.
-- [ ] `Esc` returns to tabs; arrows stay in the content.
+- [ ] Header is a single `PaneHeader` / `PaneHeaderMarquee` with a semantic badge.
+- [ ] Fits 53×14, 45×10 and 40×10 with exact row counts across `compact`/`minimal`/`ascii`.
+- [ ] One fact per line; no duplicate bottom hint rows inside the content pane.
+- [ ] Selected rows use `SelectableRow` / `MenuRow` / `FormRow` + `SelectionMarker`.
+- [ ] Modals use `RenderPrompt` or `RenderConfirm` and pass `v.ASCII` cleanly.
+- [ ] `Esc` returns to tabs; arrows stay in the content; `q` stops an active run first.
 - [ ] Footer hints come from `currentHints()` and match the keys.
 - [ ] Presets use `p`, modes use `m`, auto uses `a`, run/pause uses `Space`.
 - [ ] Any transmit is confirmation-gated and states the safe power.

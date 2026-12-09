@@ -53,6 +53,7 @@ type FilesView struct {
 	Mode      FilesMode
 	Note      string
 	NoteIsErr bool
+	ASCII     bool
 	Marquee   Marquee
 
 	TextPath   string
@@ -644,7 +645,6 @@ func (v FilesView) RenderLines(w, h int, pal theme.Palette, focused bool) []stri
 }
 
 func (v FilesView) renderList(w, h int, pal theme.Palette, focused bool) []string {
-	accent := styleAccent(pal)
 	sec := styleSecondaryBold(pal)
 	ok := styleSuccessBold(pal)
 	danger := styleDangerBold(pal)
@@ -656,20 +656,20 @@ func (v FilesView) renderList(w, h int, pal theme.Palette, focused bool) []strin
 	if where == "" {
 		where = filepath.Base(v.Root)
 	}
-	header := " " + sec.Render("Dir:") + accent.Render(v.Marquee.Truncate(where, max(6, w-12))) + muted.Render(fmt.Sprintf(" %d", len(v.Entries)))
+	header := PaneHeaderMarquee("Files · "+where, RenderInfoBadge(fmt.Sprintf("%d", len(v.Entries)), pal), w, pal, v.Marquee)
 	if h <= 1 {
 		return v.Marquee.SplitLinesPadded([]string{header}, w, h)
 	}
 
-	showBottom := (h >= 11 || v.Note != "") && h >= 4
+	hasNote := v.Note != "" && h >= 4
 	listH := h - 1
-	if showBottom {
+	if hasNote {
 		listH = h - 2
 	}
 	lines := []string{header}
 	if len(v.Entries) == 0 {
 		lines = append(lines, " "+muted.Render("Empty folder"))
-		lines = append(lines, " "+muted.Render("n:new file  m:new dir"))
+		lines = append(lines, " "+muted.Render("n: new file  m: new dir"))
 	} else {
 		start, end := ScrollWindow(len(v.Entries), v.Cursor, listH)
 		for i := start; i < end; i++ {
@@ -683,22 +683,22 @@ func (v FilesView) renderList(w, h int, pal theme.Palette, focused bool) []strin
 			if !e.Dir {
 				right = files.HumanSize(e.Size)
 			}
-			// Prefix (" ▸ " / "   ") is 3 cells; when right != "", add 1 space gap.
-			nameW := max(4, w-3)
+			nameW := max(4, w-2)
 			if right != "" {
-				nameW = max(4, w-4-lipgloss.Width(right))
+				nameW = max(4, w-3-lipgloss.Width(right))
 			}
 			nameTxt := v.Marquee.FitLine(name, nameW)
+			pfxPlain := SelectionMarker(selected, v.ASCII)
 			if selected && focused {
-				row := " ▸ " + nameTxt
+				row := pfxPlain + nameTxt
 				if right != "" {
 					row += " " + right
 				}
-				lines = append(lines, sel.Width(w).Render(Truncate(row, w)))
+				lines = append(lines, sel.Render(FitLine(row, w)))
 			} else {
-				pfx := "   "
+				pfx := pfxPlain
 				if selected {
-					pfx = accent.Render(" ▸ ")
+					pfx = styleAccent(pal).Render(pfxPlain)
 				}
 				style := txt
 				if e.Dir {
@@ -713,27 +713,20 @@ func (v FilesView) renderList(w, h int, pal theme.Palette, focused bool) []strin
 		}
 	}
 
-	if showBottom {
+	if hasNote {
 		for len(lines) < h-1 {
 			lines = append(lines, "")
 		}
-		if v.Note != "" {
-			st := ok
-			if v.NoteIsErr {
-				st = danger
-			}
-			lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-2))))
-		} else {
-			lines = append(lines, " "+muted.Render(v.Marquee.Truncate("⏎:open n:file m:dir x:del r:ren Esc:up", max(6, w-2))))
+		st := ok
+		if v.NoteIsErr {
+			st = danger
 		}
+		lines = append(lines, " "+st.Render(v.Marquee.Truncate(v.Note, max(6, w-1))))
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
 func (v FilesView) renderText(w, h int, pal theme.Palette) []string {
-	accent := styleAccent(pal)
-	sec := styleSecondaryBold(pal)
-	muted := styleMuted(pal)
 	txt := styleText(pal)
 	cur := styleAccent(pal)
 
@@ -741,15 +734,16 @@ func (v FilesView) renderText(w, h int, pal theme.Palette) []string {
 	if v.TextDirty {
 		name += "*"
 	}
-	lines := []string{" " + sec.Render("Edit ") + accent.Render(v.Marquee.Truncate(name, max(6, w-8)))}
+	badge := RenderInfoBadge("TEXT", pal)
+	if v.TextDirty {
+		badge = RenderBadge(BadgeOn, pal)
+	}
+	lines := []string{PaneHeaderMarquee(DrillTitle("Edit · "+name, v.ASCII), badge, w, pal, v.Marquee)}
 	if h <= 1 {
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 
-	bodyH := h - 2
-	if bodyH < 1 {
-		bodyH = 1
-	}
+	bodyH := max(1, h-1)
 	scroll := v.TextScroll
 	if v.TextLine < scroll {
 		scroll = v.TextLine
@@ -778,29 +772,28 @@ func (v FilesView) renderText(w, h int, pal theme.Palette) []string {
 			if col+1 < len(raw) {
 				right = string(raw[col+1:])
 			}
-			lines = append(lines, " "+cur.Render(v.Marquee.Truncate(">"+left+cursor+right, max(6, w-2))))
+			lines = append(lines, " "+cur.Render(v.Marquee.Truncate(">"+left+cursor+right, max(6, w-1))))
 		} else {
-			lines = append(lines, " "+txt.Render(v.Marquee.Truncate(string(raw), max(6, w-2))))
+			lines = append(lines, " "+txt.Render(v.Marquee.Truncate(string(raw), max(6, w-1))))
 		}
 	}
-	for len(lines) < h-1 {
-		lines = append(lines, "")
-	}
-	lines = append(lines, " "+muted.Render(v.Marquee.Truncate("Ctrl+S:save ↑↓←→:move Esc:back", max(6, w-2))))
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
 func (v FilesView) renderImage(w, h int, pal theme.Palette) []string {
-	accent := styleAccent(pal)
 	muted := styleMuted(pal)
 	danger := styleDangerBold(pal)
 
-	lines := []string{" " + accent.Render(v.Marquee.Truncate("Image · "+v.ImageName, max(6, w-2)))}
+	badge := RenderInfoBadge("IMG", pal)
+	if v.ImageErr != "" {
+		badge = RenderBadge(BadgeErr, pal)
+	}
+	lines := []string{PaneHeaderMarquee(DrillTitle("Image · "+v.ImageName, v.ASCII), badge, w, pal, v.Marquee)}
 	if h <= 1 {
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 	if v.ImageErr != "" {
-		lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.ImageErr, max(6, w-2))))
+		lines = append(lines, " "+danger.Render(v.Marquee.Truncate(v.ImageErr, max(6, w-1))))
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 	bodyH := h - 2
@@ -817,7 +810,7 @@ func (v FilesView) renderImage(w, h int, pal theme.Palette) []string {
 	for len(lines) < h-1 {
 		lines = append(lines, "")
 	}
-	foot := " " + muted.Render(v.Marquee.Truncate("Esc:back", max(6, w-2)))
+	foot := " " + muted.Render(v.Marquee.Truncate("Esc:back", max(6, w-1)))
 	if v.Image != nil && v.Caps.Sixel && v.SixelRow1 > 0 && v.SixelCol1 > 0 && max(6, v.Caps.CellH)%6 != 0 {
 		cellW := max(3, v.Caps.CellW)
 		cellH := max(6, v.Caps.CellH)
@@ -863,51 +856,45 @@ func (v FilesView) renderImageSixel(w, bodyH int) []string {
 }
 
 func (v FilesView) renderDelete(w, h int, pal theme.Palette) []string {
-	accent := styleAccent(pal)
-	warn := styleWarningBold(pal)
-	muted := styleMuted(pal)
-	lines := []string{
-		" " + accent.Render("Delete?"),
-		" " + warn.Render(v.Marquee.Truncate(v.DeleteEntry.Name, max(6, w-2))),
-		" " + muted.Render("y:delete  n/Esc:cancel"),
-	}
-	return v.Marquee.SplitLinesPadded(lines, w, h)
+	return RenderConfirm(ConfirmOpts{
+		Title:   DrillTitle("Delete File", v.ASCII),
+		Warning: "Permanently delete " + v.DeleteEntry.Name,
+		Verb:    "Delete",
+		Focused: true,
+		ASCII:   v.ASCII,
+	}, w, h, pal, v.Marquee)
 }
 
 func (v FilesView) renderInput(w, h int, pal theme.Palette) []string {
-	accent := styleAccent(pal)
-	muted := styleMuted(pal)
-	txt := styleText(pal)
-	lines := []string{
-		" " + accent.Render(v.Marquee.Truncate(v.InputPrompt, max(6, w-2))),
+	title := "Input"
+	switch v.InputAction {
+	case filesInputNewFile:
+		title = "New File"
+	case filesInputNewDir:
+		title = "New Folder"
+	case filesInputRename:
+		title = "Rename"
 	}
-	fieldW := max(6, w-5)
-	lines = append(lines, " > "+txt.Render(tailWindow(v.Input, fieldW-1)+"_"))
-	if h >= 5 {
-		for len(lines) < h-1 {
-			lines = append(lines, "")
-		}
-		lines = append(lines, " "+muted.Render("⏎:ok  Esc:cancel"))
-	}
-	return v.Marquee.SplitLinesPadded(lines, w, h)
+	return RenderPrompt(PromptOpts{
+		Title:    DrillTitle(title, v.ASCII),
+		Subtitle: v.InputPrompt,
+		Value:    v.Input,
+		Focused:  true,
+	}, w, h, pal, v.Marquee)
 }
 
 func (v FilesView) renderRecord(w, h int, pal theme.Palette) []string {
-	accent := styleAccent(pal)
-	sec := styleSecondaryBold(pal)
 	warn := styleWarningBold(pal)
 	muted := styleMuted(pal)
-	txt := styleText(pal)
-	lines := []string{" " + accent.Render("Record microphone")}
-	lines = append(lines, " "+sec.Render("File  ")+txt.Render(v.Marquee.Truncate(filepath.Base(v.RecordPath), max(6, w-8))))
-	lines = append(lines, " "+warn.Render(fmt.Sprintf("● %ds", int(v.RecordElapsed.Seconds()))))
+	lines := []string{
+		PaneHeaderMarquee(DrillTitle("Record Mic", v.ASCII), RenderBadge(BadgeRun, pal), w, pal, v.Marquee),
+		PaneRow("File", filepath.Base(v.RecordPath), 5, w, pal),
+		" " + warn.Render(fmt.Sprintf("● REC %ds", int(v.RecordElapsed.Seconds()))),
+	}
 	if v.RecordErr != "" {
-		lines = append(lines, " "+muted.Render(v.Marquee.Truncate(v.RecordErr, max(6, w-2))))
+		lines = append(lines, " "+styleDangerBold(pal).Render(v.Marquee.Truncate(v.RecordErr, max(6, w-1))))
 	}
-	for len(lines) < h-1 {
-		lines = append(lines, "")
-	}
-	lines = append(lines, " "+muted.Render("Esc/⏎:stop"))
+	_ = muted
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
@@ -959,7 +946,7 @@ func (v FilesView) renderPlay(w, h int, pal theme.Palette, focused bool) []strin
 	if dur > 0 {
 		ratio = pos / dur
 	}
-	boxLines = append(boxLines, " "+sec.Render(fmt.Sprintf("%s %s", MiniBar(ratio, barW, false), clock)))
+	boxLines = append(boxLines, " "+sec.Render(fmt.Sprintf("%s %s", MiniBar(ratio, barW, v.ASCII), clock)))
 
 	controls := "⏎ Pause   ← -5s   → +5s"
 	if !v.Player.Controllable() {
@@ -973,14 +960,14 @@ func (v FilesView) renderPlay(w, h int, pal theme.Palette, focused bool) []strin
 		boxLines = append(boxLines, " "+muted.Render("Esc Stop"))
 	}
 
-	rows := overlayBox(base, boxLines, w, h, pal)
+	rows := overlayBox(base, boxLines, w, h, pal, v.ASCII)
 	_ = txt
 	return v.Marquee.SplitLinesPadded(rows, w, h)
 }
 
 // overlayBox composites boxLines (already styled) centered over base lines,
 // keeping exactly len(base) rows and width w.
-func overlayBox(base []string, boxLines []string, w, h int, pal theme.Palette) []string {
+func overlayBox(base []string, boxLines []string, w, h int, pal theme.Palette, ascii bool) []string {
 	if len(boxLines) == 0 || w < 12 || h < len(boxLines)+2 {
 		return base
 	}
@@ -1003,6 +990,9 @@ func overlayBox(base []string, boxLines []string, w, h int, pal theme.Palette) [
 	bdr := lipgloss.NewStyle().Foreground(pal.Accent).Background(bg)
 	pad := lipgloss.NewStyle().Background(bg)
 	tl, tr, bl, br, hz, vt := "╭", "╮", "╰", "╯", "─", "│"
+	if ascii {
+		tl, tr, bl, br, hz, vt = "+", "+", "+", "+", "-", "|"
+	}
 
 	lines := make([]string, 0, len(boxLines)+2)
 	lines = append(lines, bdr.Render(tl+strings.Repeat(hz, boxW-2)+tr))

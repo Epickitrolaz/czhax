@@ -60,9 +60,10 @@ type WifiSpamView struct {
 	IfaceIdx   int
 	Interfaces []wifi.Interface
 
-	Cursor int
-	Mode   WifiSpamMode
-	Input  string
+	Cursor  int
+	Mode    WifiSpamMode
+	Input   string
+	ASCII   bool
 
 	Active  bool
 	Seq     int
@@ -272,18 +273,25 @@ func (v *WifiSpamView) Finish(seq int, err error) {
 
 // RenderLines draws the spam tab strictly inside w x h.
 func (v WifiSpamView) RenderLines(w, h int, pal theme.Palette, focused bool) []string {
-	hdr := styleAccent(pal)
 	mut := styleMuted(pal)
-	sec := styleSecondary(pal)
-	sel := styleSelected(pal)
 	txt := styleText(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
 	bad := styleDangerBold(pal)
 
+	if v.Mode == spamModeEdit {
+		lbl, _ := v.valueField()
+		return RenderPrompt(PromptOpts{
+			Title:    "Beacon spam · " + lbl,
+			Subtitle: "Enter " + strings.ToLower(lbl) + ":",
+			Value:    v.Input,
+			Focused:  focused,
+		}, w, h, pal, v.Marquee)
+	}
+
 	if v.Mode == spamModeRunning {
 		lines := []string{
-			hdr.Render(v.Marquee.FitLine("Beacon spam · "+v.EffectiveIface(), w)),
+			PaneHeaderMarquee("Beacon spam · "+v.EffectiveIface(), RenderBadge(BadgeRun, pal), w, pal, v.Marquee),
 			warn.Render(v.Marquee.FitLine(fmt.Sprintf("%s · ch %d · %dms · %s", v.Stats, v.Channel, v.IntervalMS, formatClock(int(v.Elapsed.Seconds()))), w)),
 		}
 		body := max(1, h-len(lines))
@@ -297,7 +305,11 @@ func (v WifiSpamView) RenderLines(w, h int, pal theme.Palette, focused bool) []s
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 
-	lines := []string{hdr.Render(v.Marquee.FitLine("Beacon spam · "+v.EffectiveIface(), w))}
+	badge := RenderBadge(BadgeIdle, pal)
+	if v.Err != "" {
+		badge = RenderBadge(BadgeErr, pal)
+	}
+	lines := []string{PaneHeaderMarquee("Beacon spam · "+v.EffectiveIface(), badge, w, pal, v.Marquee)}
 	fields := v.fields()
 	cur := clampIndex(v.Cursor, len(fields))
 	visH := max(1, h-1)
@@ -305,8 +317,7 @@ func (v WifiSpamView) RenderLines(w, h int, pal theme.Palette, focused bool) []s
 		visH--
 	}
 	start, end := ScrollWindow(len(fields), cur, visH)
-	labelW := min(9, max(6, w/4))
-	valW := max(8, w-labelW-4)
+	const labelW = 8
 
 	name, value := v.valueField()
 	for i := start; i < end; i++ {
@@ -336,7 +347,7 @@ func (v WifiSpamView) RenderLines(w, h int, pal theme.Palette, focused bool) []s
 		case spamFieldRandomMAC:
 			lbl = "BSSID"
 			if v.RandomMAC {
-				val, style = "random each beacon", ok
+				val, style = "random", ok
 			} else {
 				val, style = "fixed", mut
 			}
@@ -346,20 +357,9 @@ func (v WifiSpamView) RenderLines(w, h int, pal theme.Palette, focused bool) []s
 			lbl, val = "Action", "Start spam"
 			style = ok
 		}
-		prefix := "  "
-		if i == cur {
-			prefix = "> "
-		}
-		row := fmt.Sprintf("%s%-*s %s", prefix, labelW, Truncate(lbl, labelW), Truncate(val, valW))
-		if i == cur && focused {
-			lines = append(lines, sel.Render(v.Marquee.FitLine(row, w)))
-		} else {
-			lines = append(lines, sec.Render(fmt.Sprintf("%s%-*s ", prefix, labelW, Truncate(lbl, labelW)))+style.Render(Truncate(val, max(1, w-labelW-3))))
-		}
+		lines = append(lines, FormRow(lbl, val, labelW, i == cur, focused, v.ASCII, style, w, pal))
 	}
-	if v.Mode == spamModeEdit {
-		lines = append(lines, renderEmuInputBox(v.Input, w, pal, focused))
-	} else if v.Err != "" && len(lines) < h {
+	if v.Err != "" && len(lines) < h {
 		lines = append(lines, bad.Render(v.Marquee.FitLine("Err: "+v.Err, w)))
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)

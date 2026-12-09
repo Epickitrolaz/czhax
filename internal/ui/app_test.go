@@ -1029,3 +1029,212 @@ func TestSubGHzWaterfallAndZoom(t *testing.T) {
 
 	m.SubGHz.StopAll()
 }
+
+func TestSystemConfigTabAndBorders(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	cfg := config.Default()
+	m := NewAppModel(cfg, filepath.Join(t.TempDir(), "config.json"), "test")
+	m.ActiveView = ViewSystem
+	m.ActiveTabs[ViewSystem] = SystemTabConfig
+	m.Focus = FocusContent
+
+	for _, sz := range []struct {
+		name string
+		w, h int
+	}{
+		{"40x10", 40, 10},
+		{"45x10", 45, 10},
+		{"53x14", 53, 14},
+		{"100x30", 100, 30},
+	} {
+		m.TermW, m.TermH = sz.w, sz.h
+		out := m.View()
+		assertFitsBounds(t, out, sz.w, sz.h, sz.name+"/SystemConfig")
+	}
+
+	m.TermW, m.TermH = 53, 14
+	out := m.View()
+	if !strings.Contains(out, "Viewport") {
+		t.Fatalf("expected Viewport setting row in System -> Config view:\n%s", out)
+	}
+
+	// Move to Borders row (index 2: Viewport=0, Sidebar=1, Borders=2) and cycle compact -> minimal -> ascii.
+	m = sendKey(m, "down")
+	m = sendKey(m, "down")
+	m = sendKey(m, "right")
+	if m.Cfg.Border != config.BorderMinimal {
+		t.Fatalf("expected BorderMinimal after right, got %q", m.Cfg.Border)
+	}
+	minView := m.View()
+	assertFitsBounds(t, minView, 53, 14, "53x14/BorderMinimal")
+	if strings.Contains(minView, "────") {
+		t.Fatalf("expected horizontal divider hidden in BorderMinimal:\n%s", minView)
+	}
+
+	m = sendKey(m, "right")
+	if m.Cfg.Border != config.BorderAscii {
+		t.Fatalf("expected BorderAscii after second right, got %q", m.Cfg.Border)
+	}
+	asciiView := m.View()
+	assertFitsBounds(t, asciiView, 53, 14, "53x14/BorderAscii")
+	if !strings.Contains(asciiView, "|") || !strings.Contains(asciiView, ">") {
+		t.Fatalf("expected ASCII border/marker characters in BorderAscii:\n%s", asciiView)
+	}
+
+	// Verify WorkDir text prompt opens and Esc cancels cleanly.
+	m.SystemConfig.Cursor = int(cfgFieldWorkDir)
+	m = sendKey(m, "enter")
+	if !m.SystemConfig.Editing {
+		t.Fatalf("expected Editing=true after Enter on WorkDir row")
+	}
+	m.TermW, m.TermH = 40, 10
+	assertFitsBounds(t, m.View(), 40, 10, "40x10/SystemConfig/WorkDirPrompt")
+	m = sendKey(m, "esc")
+	if m.SystemConfig.Editing {
+		t.Fatalf("expected Esc to close WorkDir prompt")
+	}
+
+	// Trigger Reset defaults -> confirm 'y' restores BorderCompact.
+	m.SystemConfig.Cursor = int(cfgFieldReset)
+	m = sendKey(m, "enter")
+	if !m.SystemConfig.ConfirmReset {
+		t.Fatalf("expected ConfirmReset=true after Enter on Reset row")
+	}
+	assertFitsBounds(t, m.View(), 40, 10, "40x10/SystemConfig/ResetConfirm")
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	m = next.(AppModel)
+	if m.SystemConfig.ConfirmReset {
+		t.Fatalf("expected ConfirmReset cleared after 'y'")
+	}
+	if m.Cfg.Border != config.BorderCompact {
+		t.Fatalf("expected defaults restored after Reset confirm, got Border=%q", m.Cfg.Border)
+	}
+}
+
+func TestNavFnSoftAndConfirmFooterVisibility(t *testing.T) {
+	cfg := config.Default()
+	cfg.NavMode = config.NavFnSoft
+	m := NewAppModel(cfg, filepath.Join(t.TempDir(), "config.json"), "test")
+	m.TermW, m.TermH = 53, 14
+	m.Focus = FocusTabs
+
+	// 'x' moves down in FocusTabs; 'c' moves right tab.
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	m = next.(AppModel)
+	if m.ActiveView != ViewWiFi {
+		t.Fatalf("expected 'x' in NavFnSoft FocusTabs to move down to ViewWiFi, got %v", m.ActiveView)
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}})
+	m = next.(AppModel)
+	if m.ActiveTabs[ViewWiFi] != 1 {
+		t.Fatalf("expected 'c' in NavFnSoft FocusTabs to advance tab, got %d", m.ActiveTabs[ViewWiFi])
+	}
+
+	// 'alt+x' moves down inside FocusContent too.
+	m.Focus = FocusContent
+	m.ActiveView = ViewSystem
+	m.ActiveTabs[ViewSystem] = SystemTabTools
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}, Alt: true})
+	m = next.(AppModel)
+	if m.System.Cursor != 1 {
+		t.Fatalf("expected 'alt+x' to move cursor down in FocusContent, got %d", m.System.Cursor)
+	}
+
+	// Confirm prompts still surface in footer even when ShowKeyHints=false.
+	m.Cfg.ShowKeyHints = false
+	m.System.Confirm = "Reboot"
+	out := m.View()
+	assertFitsBounds(t, out, 53, 14, "53x14/ConfirmFooterHiddenHints")
+	if !strings.Contains(out, "Confirm Reboot") {
+		t.Fatalf("expected confirm prompt to remain visible even with ShowKeyHints=false:\n%s", out)
+	}
+}
+
+func TestSubGHzSavedTXConfirm(t *testing.T) {
+	cfg := config.Default()
+	m := NewAppModel(cfg, filepath.Join(t.TempDir(), "config.json"), "test")
+	m.TermW, m.TermH = 53, 14
+	m.ActiveView = ViewSubGHz
+	m.ActiveTabs[ViewSubGHz] = int(SubTabSaved)
+	m.Focus = FocusContent
+	m.SubGHz.Files = []subghz.SubFile{{
+		Path:      filepath.Join(t.TempDir(), "gate.sub"),
+		Filetype:  "Flipper SubGhz RAW File",
+		Frequency: 915000000,
+		Raw:       []int32{500, -500, 1000, -500},
+	}}
+	m.SubGHz.Frontend = subghz.SubGHzFrontend{SKU: "US_915", Name: "915 MHz", MinMHz: 902, MaxMHz: 928}
+	m.SubGHz.SavedDetail = true
+
+	// Pressing Enter enters confirmation instead of starting immediate TX.
+	m = sendKey(m, "enter")
+	if !m.SubGHz.SavedTXConfirm {
+		t.Fatalf("expected SavedTXConfirm=true on first Enter")
+	}
+	if m.SubGHz.Playing {
+		t.Fatalf("expected TX not to start until confirmed")
+	}
+	out := m.View()
+	assertFitsBounds(t, out, 53, 14, "53x14/SubGHz/SavedTXConfirm")
+	m.TermW, m.TermH = 40, 10
+	assertFitsBounds(t, m.View(), 40, 10, "40x10/SubGHz/SavedTXConfirm")
+	if !strings.Contains(out, "Replay gate.sub") {
+		t.Fatalf("expected Replay gate.sub confirmation prompt:\n%s", out)
+	}
+
+	// 'n' cancels cleanly.
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	m = next.(AppModel)
+	if m.SubGHz.SavedTXConfirm {
+		t.Fatalf("expected 'n' to cancel SavedTXConfirm")
+	}
+}
+
+func TestDesignLanguageHeaderMarqueeAndStatusScroll(t *testing.T) {
+	pal := theme.HighContrast
+	mq := Marquee{}
+	badge := RenderBadge(BadgeReady, pal)
+	hdr := PaneHeaderMarquee("Very Long Protocol Title That Exceeds Width", badge, 28, pal, mq)
+	if lipgloss.Width(hdr) > 28 {
+		t.Fatalf("PaneHeaderMarquee exceeded width 28: %d", lipgloss.Width(hdr))
+	}
+	if !strings.Contains(hdr, "RDY") {
+		t.Fatalf("expected RDY badge preserved when title truncates: %q", hdr)
+	}
+
+	// RenderPrompt and RenderConfirm produce exact dimensions.
+	promptLines := RenderPrompt(PromptOpts{
+		Title:    "SSID",
+		Subtitle: "Enter network name",
+		Value:    "Cardputer",
+		Focused:  true,
+	}, 34, 8, pal, mq)
+	if len(promptLines) != 8 {
+		t.Fatalf("expected RenderPrompt height 8, got %d", len(promptLines))
+	}
+	confirmLines := RenderConfirm(ConfirmOpts{
+		Title:   "Reboot",
+		Warning: "Restart device now?",
+		Verb:    "Reboot",
+	}, 34, 8, pal, mq)
+	if len(confirmLines) != 8 {
+		t.Fatalf("expected RenderConfirm height 8, got %d", len(confirmLines))
+	}
+
+	// StatusView renders Device header + hw badge and scrolls inside short panes.
+	var sv StatusView
+	cfg := config.Default()
+	m := NewAppModel(cfg, filepath.Join(t.TempDir(), "config.json"), "test")
+	lines := sv.RenderLines(34, 6, pal, cfg, m.Snap, true)
+	if len(lines) != 6 {
+		t.Fatalf("expected StatusView height 6, got %d", len(lines))
+	}
+	if !strings.Contains(lines[0], "Device") || !strings.Contains(lines[0], "Linux") {
+		t.Fatalf("expected StatusView header row with 'Device' and 'Linux': %q", lines[0])
+	}
+	total := len(sv.BuildRows(34, pal, cfg, m.Snap))
+	sv.Move(1, total, 5)
+	if sv.Scroll == 0 {
+		t.Fatalf("expected StatusView.Move to scroll when total=%d > listH=5", total)
+	}
+}

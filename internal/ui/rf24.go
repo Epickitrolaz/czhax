@@ -241,7 +241,7 @@ func (v G24View) renderScan(w, h int, pal theme.Palette, focused bool) []string 
 		lines = append(lines,
 			lbl.Render("Preset ")+txt.Render(fmt.Sprintf("%s  ch%d-%d", preset.Name, start, end)),
 			mut.Render("Space: sweep full range"),
-			mut.Render("b: preset  a: auto repeat"),
+			mut.Render("p: preset  a: auto repeat"),
 		)
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
@@ -269,12 +269,9 @@ func (v G24View) renderScan(w, h int, pal theme.Palette, focused bool) []string 
 }
 
 func (v G24View) renderJam(w, h int, pal theme.Palette, focused bool) []string {
-	lbl := styleSecondary(pal)
-	txt := styleText(pal)
 	mut := styleMuted(pal)
 	warn := styleWarningBold(pal)
 	ok := styleSuccess(pal)
-	sel := styleSelected(pal)
 	errSt := styleDanger(pal)
 
 	preset := v.JamPresetDef()
@@ -285,147 +282,136 @@ func (v G24View) renderJam(w, h int, pal theme.Palette, focused bool) []string {
 		rangeTxt = fmt.Sprintf("ch%d  %d MHz", start, 2400+start)
 	}
 	if v.JamConfirm {
-		lines := []string{
-			subHeader("2.4G Jam "+preset.Name, warn.Render("CONFIRM"), w, pal),
-			warn.Render(Truncate("! Transmit at -18 dBm (PA_MIN)", w)),
-			txt.Render(Truncate(rangeTxt+"  "+mode, w)),
-			mut.Render(Truncate(preset.Note+" — only your own devices", w)),
-			sel.Render(FitLine(" [y/Enter] Start   [n/Esc] Cancel", w)),
-		}
-		return v.Marquee.SplitLinesPadded(lines, w, h)
+		return RenderConfirm(ConfirmOpts{
+			Title:   "2.4G Jam " + preset.Name,
+			Warning: "Transmit at -18 dBm (PA_MIN)",
+			Detail:  rangeTxt + " · " + mode,
+			Safety:  preset.Note + " — only your own devices",
+			Verb:    "Start",
+			Focused: focused,
+			ASCII:   v.ASCII,
+		}, w, h, pal, v.Marquee)
 	}
 	lines := []string{subHeader("2.4G Jam "+preset.Name, v.badge(v.JamActive, pal), w, pal)}
+	const labelW = 7
 	if v.JamActive {
 		statLabel := "Frames"
 		if v.JamMode == subghz.JamSweep {
 			statLabel = "Hops"
 		}
 		lines = append(lines,
-			warn.Render(Truncate("Jamming "+mode, w)),
-			lbl.Render("Range   ")+txt.Render(rangeTxt),
-			lbl.Render(statLabel+" ")+txt.Render(fmt.Sprintf("%d", v.JamSent)),
-			lbl.Render("Elapsed ")+txt.Render(time.Since(v.JamStart).Round(time.Second).String()),
-			mut.Render("Esc to stop"),
+			warn.Render(Truncate(" Jamming "+mode, w)),
+			PaneRow("Range", rangeTxt, labelW, w, pal),
+			PaneRow(statLabel, fmt.Sprintf("%d", v.JamSent), labelW, w, pal),
+			PaneRow("Elapsed", time.Since(v.JamStart).Round(time.Second).String(), labelW, w, pal),
 		)
 		if v.JamMode == subghz.JamCarrier {
-			lines[2] = lbl.Render("CW      ") + ok.Render("on")
+			lines[2] = PaneRowStyled("CW", ok.Render("on"), labelW, w, pal)
 		}
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 	if v.JamErr != "" {
-		lines = append(lines, errSt.Render(Truncate(v.JamErr, w)))
+		lines = append(lines, " "+errSt.Render(Truncate(v.JamErr, max(4, w-1))))
 	}
 	lines = append(lines,
-		lbl.Render("Preset  ")+txt.Render(preset.Name+"  "+preset.Note),
-		lbl.Render("Range   ")+txt.Render(rangeTxt),
-		lbl.Render("Mode    ")+txt.Render(mode),
-		lbl.Render("Power   ")+ok.Render("-18 dBm (PA_MIN)"),
+		PaneRow("Preset", preset.Name+"  "+preset.Note, labelW, w, pal),
+		PaneRow("Range", rangeTxt, labelW, w, pal),
+		PaneRow("Mode", mode, labelW, w, pal),
+		PaneRowStyled("Power", ok.Render("-18 dBm (PA_MIN)"), labelW, w, pal),
+		SelectableRow(SelectionMarker(true, v.ASCII)+"[Enter] Start  p: preset  m: mode", true, focused, w, pal),
 	)
-	if focused {
-		lines = append(lines, sel.Render(FitLine(" [Enter] Start  p preset  m mode", w)))
-	} else {
-		lines = append(lines, mut.Render("Enter start  p preset  m mode"))
-	}
+	_ = mut
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
 func (v G24View) renderSniff(w, h int, pal theme.Palette, focused bool) []string {
-	lbl := styleSecondary(pal)
 	txt := styleText(pal)
 	mut := styleMuted(pal)
 	errSt := styleDanger(pal)
 
 	lines := []string{subHeader(fmt.Sprintf("Sniff ch%d pref %04X", v.Cfg.Channel, v.SniffPrefix), v.badge(v.SniffActive, pal), w, pal)}
 	if v.SniffErr != "" {
-		lines = append(lines, errSt.Render(Truncate(v.SniffErr, w)))
+		lines = append(lines, " "+errSt.Render(Truncate(v.SniffErr, max(4, w-1))))
 	}
 	state := "Stopped"
 	if v.SniffActive {
 		state = "Capturing"
 	}
-	lines = append(lines, lbl.Render("State ")+txt.Render(fmt.Sprintf("%s  pkts %d  saved %d", state, len(v.SniffPkts), v.SniffSaved)))
+	lines = append(lines, PaneRow("State", fmt.Sprintf("%s  pkts %d  saved %d", state, len(v.SniffPkts), v.SniffSaved), 6, w, pal))
 	if v.SniffLog != "" {
-		lines = append(lines, mut.Render(Truncate("log "+filepath.Base(v.SniffLog), w)))
+		lines = append(lines, " "+mut.Render(Truncate("log "+filepath.Base(v.SniffLog), max(4, w-1))))
 	}
-	avail := h - len(lines) - 1
+	avail := h - len(lines)
 	if avail > 0 {
 		if len(v.SniffPkts) == 0 {
-			lines = append(lines, mut.Render("Space to start promiscuous RX"))
+			lines = append(lines, " "+mut.Render("Space: start promiscuous RX"))
 		} else {
 			start := max(0, len(v.SniffPkts)-avail)
 			for _, p := range v.SniffPkts[start:] {
 				hx := strings.ToUpper(hexString(p.Payload))
-				lines = append(lines, txt.Render(Truncate(fmt.Sprintf("%s %s", p.Time.Format("15:04:05"), hx), w)))
+				lines = append(lines, " "+txt.Render(Truncate(fmt.Sprintf("%s %s", p.Time.Format("15:04:05"), hx), max(4, w-1))))
 			}
 		}
 	}
-	for len(lines) < h-1 {
-		lines = append(lines, "")
-	}
-	lines = append(lines, mut.Render("Space run/stop  ←→ ch  c clear"))
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
 func (v G24View) renderMouse(w, h int, pal theme.Palette, focused bool) []string {
-	lbl := styleSecondary(pal)
 	txt := styleText(pal)
 	mut := styleMuted(pal)
 	warn := styleWarningBold(pal)
 	ok := styleSuccess(pal)
-	sel := styleSelected(pal)
 	errSt := styleDanger(pal)
 
 	if v.MouseConfirm {
-		lines := []string{
-			subHeader("MouseJack Replay", warn.Render("CONFIRM"), w, pal),
-			warn.Render(Truncate("! Inject HID frame at -18 dBm", w)),
-			mut.Render(Truncate("Only test devices you own", w)),
-			sel.Render(FitLine(" [y/Enter] Send   [n/Esc] Cancel", w)),
-		}
-		return v.Marquee.SplitLinesPadded(lines, w, h)
+		return RenderConfirm(ConfirmOpts{
+			Title:   "MouseJack Replay",
+			Warning: "Inject HID frame at -18 dBm",
+			Detail:  fmt.Sprintf("ch%d · prefix %04X", v.Cfg.Channel, v.SniffPrefix),
+			Safety:  "Only test devices you own",
+			Verb:    "Send",
+			Focused: focused,
+			ASCII:   v.ASCII,
+		}, w, h, pal, v.Marquee)
 	}
 
 	lines := []string{subHeader(fmt.Sprintf("MouseJack ch%d pref %04X", v.Cfg.Channel, v.SniffPrefix), v.badge(v.MouseFind || v.MouseCapturing, pal), w, pal)}
 	if v.MouseErr != "" {
-		lines = append(lines, errSt.Render(Truncate(v.MouseErr, w)))
+		lines = append(lines, " "+errSt.Render(Truncate(v.MouseErr, max(4, w-1))))
 	}
+	const labelW = 7
 	if v.MouseFind {
 		lines = append(lines,
-			warn.Render(fmt.Sprintf("Finding addresses... %04X", v.MouseScanAddr)),
-			lbl.Render("Hits    ")+txt.Render(fmt.Sprintf("%d", len(v.MouseHits))),
-			mut.Render("Esc to stop the sweep"),
+			" "+warn.Render(fmt.Sprintf("Finding addresses… %04X", v.MouseScanAddr)),
+			PaneRow("Hits", fmt.Sprintf("%d", len(v.MouseHits)), labelW, w, pal),
+			" "+mut.Render("Esc: stop sweep"),
 		)
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 	if v.MouseCapturing {
-		lines = append(lines, warn.Render("Capturing HID packets..."), mut.Render("Esc to stop"))
+		lines = append(lines, " "+warn.Render("Capturing HID packets…"))
 	}
-	lines = append(lines, lbl.Render("Prefix  ")+txt.Render(fmt.Sprintf("%04X", v.SniffPrefix))+mut.Render("  ←→ byte"))
+	lines = append(lines, PaneRowStyled("Prefix", txt.Render(fmt.Sprintf("%04X", v.SniffPrefix))+mut.Render("  ←→ byte"), labelW, w, pal))
 	if len(v.MouseHits) > 0 {
-		lines = append(lines, lbl.Render("Found   ")+txt.Render(fmt.Sprintf("%d prefixes", len(v.MouseHits))))
+		lines = append(lines, PaneRow("Found", fmt.Sprintf("%d prefixes", len(v.MouseHits)), labelW, w, pal))
 	}
 	if v.MouseCapturing || len(v.MousePkts) > 0 {
 		if len(v.MousePkts) == 0 {
-			lines = append(lines, mut.Render("Waiting for HID frames..."))
+			lines = append(lines, " "+mut.Render("Waiting for HID frames…"))
 		} else {
 			idx := clampInt(v.MouseSel, 0, len(v.MousePkts)-1)
-			avail := h - len(lines)
-			start, end := ScrollWindow(len(v.MousePkts), idx, max(1, avail))
+			avail := max(1, h-len(lines))
+			start, end := ScrollWindow(len(v.MousePkts), idx, avail)
 			for i := start; i < end; i++ {
 				pp := v.MousePkts[i]
-				row := fmt.Sprintf(" %s %s", pp.Time.Format("15:04:05"), decodeHID(pp.Payload))
-				if i == idx && focused {
-					lines = append(lines, sel.Render(FitLine(row, w)))
-				} else {
-					lines = append(lines, txt.Render(FitLine(row, w)))
-				}
+				row := fmt.Sprintf("%s%s %s", SelectionMarker(i == idx, v.ASCII), pp.Time.Format("15:04:05"), decodeHID(pp.Payload))
+				lines = append(lines, SelectableRow(row, i == idx, focused, w, pal))
 			}
-			lines = append(lines, mut.Render("Enter replay at PA_MIN  ↑↓ sel"))
 		}
 	} else if v.MouseMsg != "" {
-		lines = append(lines, ok.Render(Truncate(v.MouseMsg, w)))
+		lines = append(lines, " "+ok.Render(Truncate(v.MouseMsg, max(4, w-1))))
 	} else {
-		lines = append(lines, mut.Render("f find  c capture  Enter replay"))
+		lines = append(lines, " "+mut.Render("f: find  c: capture  ⏎: replay"))
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }

@@ -46,6 +46,11 @@ const (
 	LocalTabTap
 )
 
+const (
+	SystemTabTools = iota
+	SystemTabConfig
+)
+
 // SubGHzTab selects a Sub-GHz sub-tab.
 type SubGHzTab int
 
@@ -93,7 +98,7 @@ var TopViews = []ViewDef{
 	{ID: View24GHz, Name: "2.4GHz", Short3: "2.4", Tabs: []string{"Scan", "Jam", "Sniff", "Mouse"}},
 	{ID: ViewSDR, Name: "SDR", Short3: "SDR", Tabs: []string{"Radio", "Spec", "433", "Srv"}},
 	{ID: ViewFiles, Name: "Files", Short3: "Fil", Tabs: []string{"Files"}},
-	{ID: ViewSystem, Name: "System", Short3: "Sys", Tabs: []string{"Tools"}},
+	{ID: ViewSystem, Name: "System", Short3: "Sys", Tabs: []string{"Tools", "Config"}},
 }
 
 // ResolveViewport computes inner TUI width and height (and whether a desktop CZ bezel should be drawn).

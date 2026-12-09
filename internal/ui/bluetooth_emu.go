@@ -100,6 +100,7 @@ type BluetoothEmuView struct {
 	Mode    BTEmuMode
 	SubMode BTEmuSubMode
 	WorkDir string
+	ASCII   bool
 
 	Adapters      []bluetooth.Adapter
 	AdapterIdx    int
@@ -665,39 +666,27 @@ func (v BluetoothEmuView) RenderLines(w, h int, pal theme.Palette, focused bool)
 	}
 }
 
-func renderEmuInputBox(buf string, w int, pal theme.Palette, focused bool) string {
-	txt := styleTextBold(pal)
-	mut := styleMuted(pal)
-	if focused {
-		txt = styleSelected(pal)
-	}
-	fieldW := max(6, w-4)
-	content := tailWindow(buf, fieldW-1) + "_"
-	return mut.Render("> ") + txt.Render(FitLine(content, fieldW))
-}
-
 func (v BluetoothEmuView) renderTextPrompt(w, h int, pal theme.Palette, title, subtitle, buf string, focused bool) []string {
-	hdr := styleAccent(pal)
-	sec := styleSecondary(pal)
-	mut := styleMuted(pal)
-	lines := []string{
-		hdr.Render(v.Marquee.FitLine("BT Emu · "+title, w)),
-		sec.Render(v.Marquee.FitLine(subtitle, w)),
-		renderEmuInputBox(buf, w, pal, focused),
-		mut.Render(v.Marquee.FitLine("Enter save · Esc cancel", w)),
-	}
-	return v.Marquee.SplitLinesPadded(lines, w, h)
+	return RenderPrompt(PromptOpts{
+		Title:    DrillTitle("BT Emu · "+title, v.ASCII),
+		Subtitle: subtitle,
+		Value:    buf,
+		Focused:  focused,
+	}, w, h, pal, v.Marquee)
 }
 
 func (v BluetoothEmuView) renderPlayWAV(w, h int, pal theme.Palette) []string {
-	hdr := styleAccent(pal)
 	ok := styleSuccessBold(pal)
 	bad := styleDangerBold(pal)
 	mut := styleMuted(pal)
 
+	badge := RenderBadge(BadgeRun, pal)
+	if v.PlayErr != "" {
+		badge = RenderBadge(BadgeErr, pal)
+	}
 	lines := []string{
-		hdr.Render(v.Marquee.FitLine("Speaker Capture Playback", w)),
-		mut.Render(v.Marquee.FitLine("File: "+filepath.Base(v.LastRecordPath), w)),
+		PaneHeaderMarquee(DrillTitle("Speaker Playback", v.ASCII), badge, w, pal, v.Marquee),
+		PaneRow("File", filepath.Base(v.LastRecordPath), 5, w, pal),
 	}
 	if v.PlayErr != "" {
 		lines = append(lines, bad.Render(v.Marquee.FitLine(v.PlayErr, w)))
@@ -709,17 +698,17 @@ func (v BluetoothEmuView) renderPlayWAV(w, h int, pal theme.Palette) []string {
 }
 
 func (v BluetoothEmuView) renderSetup(w, h int, pal theme.Palette, focused bool) []string {
-	hdr := styleAccent(pal)
 	mut := styleMuted(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
 	bad := styleDangerBold(pal)
-	sec := styleSecondary(pal)
-	sel := styleSelected(pal)
 
 	hci := v.EffectiveHCI()
-	headText := "BT Emu · " + hci
-	lines := []string{hdr.Render(v.Marquee.FitLine(headText, w))}
+	badge := RenderBadge(BadgeIdle, pal)
+	if v.ErrMsg != "" {
+		badge = RenderBadge(BadgeErr, pal)
+	}
+	lines := []string{PaneHeaderMarquee("BT Emu · "+hci, badge, w, pal, v.Marquee)}
 
 	fields := v.setupFields()
 	p := v.currentProfile()
@@ -730,14 +719,12 @@ func (v BluetoothEmuView) renderSetup(w, h int, pal theme.Palette, focused bool)
 	}
 	start, end := ScrollWindow(len(fields), cur, visH)
 
-	labelW := min(9, max(6, w/4))
-	valW := max(8, w-labelW-4)
+	const labelW = 8
 
 	for i := start; i < end; i++ {
 		f := fields[i]
-		isSel := i == cur && focused
 		var lbl, val string
-		var valStyle = styleText(pal)
+		valStyle := styleText(pal)
 
 		switch f {
 		case emuFieldProfile:
@@ -754,8 +741,6 @@ func (v BluetoothEmuView) renderSetup(w, h int, pal theme.Palette, focused bool)
 		case emuFieldAdapter:
 			lbl = "Radio"
 			if a, okA := v.EffectiveAdapter(); okA {
-				// Just the interface name; the bus/type only adds noise on a
-				// 40-column screen. A down adapter is still flagged in red.
 				val = a.Name
 				if !a.Up {
 					valStyle = bad
@@ -810,16 +795,7 @@ func (v BluetoothEmuView) renderSetup(w, h int, pal theme.Palette, focused bool)
 			valStyle = styleAccentPlain(pal)
 		}
 
-		prefix := "  "
-		if i == cur {
-			prefix = "> "
-		}
-		rowText := fmt.Sprintf("%s%-*s %s", prefix, labelW, Truncate(lbl, labelW), Truncate(val, valW))
-		if isSel {
-			lines = append(lines, sel.Render(v.Marquee.FitLine(rowText, w)))
-		} else {
-			lines = append(lines, sec.Render(fmt.Sprintf("%s%-*s ", prefix, labelW, Truncate(lbl, labelW)))+valStyle.Render(Truncate(val, max(1, w-labelW-3))))
-		}
+		lines = append(lines, FormRow(lbl, val, labelW, i == cur, focused, v.ASCII, valStyle, w, pal))
 	}
 
 	if v.ErrMsg != "" && len(lines) < h {
@@ -834,7 +810,6 @@ func (v BluetoothEmuView) renderActive(w, h int, pal theme.Palette, focused bool
 	warn := styleWarningBold(pal)
 	mut := styleMuted(pal)
 	txt := styleText(pal)
-	sel := styleSelected(pal)
 
 	dot := warn.Render("◌")
 	if v.Connected {
@@ -905,7 +880,7 @@ func (v BluetoothEmuView) renderActive(w, h int, pal theme.Palette, focused bool
 
 	case btEmuCtrlSendText:
 		lines = append(lines, hdr.Render(v.Marquee.FitLine("Send Text Burst", w)))
-		lines = append(lines, renderEmuInputBox(v.InputBuf, w, pal, focused))
+		lines = append(lines, RenderInputBox(v.InputBuf, w, pal, focused))
 		lines = append(lines, mut.Render(v.Marquee.FitLine("Enter types text · Esc back", w)))
 
 	case btEmuCtrlMacros:
@@ -913,16 +888,7 @@ func (v BluetoothEmuView) renderActive(w, h int, pal theme.Palette, focused bool
 		start, end := ScrollWindow(len(btEmuMacros), cur, bodySlots)
 		for i := start; i < end; i++ {
 			m := btEmuMacros[i]
-			prefix := "  "
-			if i == cur {
-				prefix = "> "
-			}
-			row := prefix + m.Label
-			if i == cur && focused {
-				lines = append(lines, sel.Render(v.Marquee.FitLine(row, w)))
-			} else {
-				lines = append(lines, txt.Render(v.Marquee.FitLine(row, w)))
-			}
+			lines = append(lines, MenuRow(m.Label, "", i == cur, focused, v.ASCII, txt, w, pal))
 		}
 
 	case btEmuCtrlMouse:
@@ -1022,15 +988,9 @@ func (v BluetoothEmuView) renderActive(w, h int, pal theme.Palette, focused bool
 				label = "Stop Emulation"
 				style = styleDanger(pal)
 			}
-			prefix := "  "
-			if i == cur {
-				prefix = "> "
-			}
-			row := prefix + label
-			if i == cur && focused {
-				lines = append(lines, sel.Render(v.Marquee.FitLine(row, w)))
-			} else {
-				lines = append(lines, style.Render(v.Marquee.FitLine(row, w)))
+			lines = append(lines, SelectableRow(SelectionMarker(i == cur, v.ASCII)+label, i == cur, focused, w, pal))
+			if !(i == cur && focused) && style.GetForeground() != pal.Text {
+				lines[len(lines)-1] = style.Render(v.Marquee.FitLine(SelectionMarker(i == cur, v.ASCII)+label, w))
 			}
 		}
 	}

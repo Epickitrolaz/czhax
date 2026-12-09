@@ -66,10 +66,11 @@ type SubGHzView struct {
 	RecStart  time.Time
 	LastSaved string
 
-	Files       []subghz.SubFile
-	SavedIdx    int
-	SavedDetail bool
-	Playing     bool
+	Files          []subghz.SubFile
+	SavedIdx       int
+	SavedDetail    bool
+	SavedTXConfirm bool
+	Playing        bool
 	PlayErr     string
 	PlayMsg     string
 
@@ -385,6 +386,10 @@ func (v *SubGHzView) HandleEsc() bool {
 		v.TXConfirm = false
 		return true
 	}
+	if v.SavedTXConfirm {
+		v.SavedTXConfirm = false
+		return true
+	}
 	if v.Listening {
 		v.StopAll()
 		v.Status = "Stopped"
@@ -448,8 +453,6 @@ func subHeader(title, badge string, w int, pal theme.Palette) string {
 }
 
 func (v SubGHzView) renderRead(w, h int, pal theme.Palette, focused bool) []string {
-	lbl := styleSecondary(pal)
-	txt := styleText(pal)
 	mut := styleMuted(pal)
 	ok := styleSuccess(pal)
 	warn := styleWarningBold(pal)
@@ -457,159 +460,157 @@ func (v SubGHzView) renderRead(w, h int, pal theme.Palette, focused bool) []stri
 	sel := styleSelected(pal)
 
 	freq := v.FreqMHz()
+	if v.TXConfirm {
+		return RenderConfirm(ConfirmOpts{
+			Title:   fmt.Sprintf("Replay %.2f MHz", freq),
+			Warning: "Transmit Sub-GHz burst",
+			Detail:  fmt.Sprintf("%.2f MHz %s %s", freq, v.Mod, subghz.CC1101PowerPresets[0].Label),
+			Safety:  "Antenna attached · PA_MIN (-30 dBm)",
+			Verb:    "Play",
+			Focused: focused,
+			ASCII:   v.ASCII,
+		}, w, h, pal, v.Marquee)
+	}
+
 	lines := []string{subHeader(fmt.Sprintf("Read %.2f MHz", freq), v.badge(v.Listening, pal), w, pal)}
+	const labelW = 8
 
 	switch {
-	case v.TXConfirm:
-		detail := fmt.Sprintf("%.2f MHz %s %s", freq, v.Mod, subghz.CC1101PowerPresets[0].Label)
-		lines = append(lines,
-			warn.Render(Truncate("! TX CONFIRM", w)),
-			txt.Render(Truncate("Antenna attached, PA_MIN only", w)),
-			mut.Render(Truncate(detail, w)),
-			sel.Render(FitLine(" [y/Enter] Play   [n/Esc] Back", w)),
-		)
-		return v.Marquee.SplitLinesPadded(lines, w, h)
 	case v.TXBusy:
-		lines = append(lines, warn.Render("Replaying at "+subghz.CC1101PowerPresets[0].Label+"..."))
+		lines = append(lines, warn.Render(" Replaying at "+subghz.CC1101PowerPresets[0].Label+"…"))
 	case v.TXErr != "":
-		lines = append(lines, errSt.Render(Truncate(v.TXErr, w)))
+		lines = append(lines, errSt.Render(" "+Truncate(v.TXErr, max(4, w-1))))
 	case v.TXDone != "":
-		lines = append(lines, ok.Render(Truncate(v.TXDone, w)))
+		lines = append(lines, ok.Render(" "+Truncate(v.TXDone, max(4, w-1))))
 	}
 
 	if v.HasSignal && !v.Listening {
 		dur := subghz.RawDurationUS(v.LastRaw)
 		lines = append(lines,
-			ok.Render(fmt.Sprintf("Signal  %d pulses", len(v.LastRaw))),
-			lbl.Render("Length  ")+txt.Render(fmt.Sprintf("%.1f ms  %.2f MHz", float64(dur)/1000.0, v.LastFreq)),
-			lbl.Render("Estimate")+txt.Render(subEstimate(v.LastRaw)),
+			PaneRowStyled("Signal", ok.Render(fmt.Sprintf("%d pulses", len(v.LastRaw))), labelW, w, pal),
+			PaneRow("Length", fmt.Sprintf("%.1f ms · %.2f MHz", float64(dur)/1000.0, v.LastFreq), labelW, w, pal),
+			PaneRow("Est", strings.TrimSpace(subEstimate(v.LastRaw)), labelW, w, pal),
 		)
-		if focused {
-			lines = append(lines, sel.Render(FitLine(" [Enter] Play  [s] Save  [Esc] Clear", w)))
-		} else {
-			lines = append(lines, mut.Render("[Enter] Play  [s] Save  [Esc] Clear"))
-		}
+		action := SelectionMarker(true, v.ASCII) + "[Enter] Play  [s] Save"
+		lines = append(lines, SelectableRow(action, true, focused, w, pal))
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 
 	if v.Listening {
 		ratio := (v.RSSI + 120.0) / 80.0
-		hintLine := mut.Render("Hold the remote button now")
+		hintLine := mut.Render(" Hold the remote button now")
 		if v.RSSI >= subSignalRSSI {
-			hintLine = ok.Render("Carrier detected (listening)")
+			hintLine = ok.Render(" Carrier detected (listening)")
 		}
 		lines = append(lines,
-			lbl.Render("RSSI    ")+txt.Render(fmt.Sprintf("%.0f dBm", v.RSSI))+ok.Render("  peak "+fmt.Sprintf("%.0f", v.PeakRSSI)),
-			ok.Render(MiniBar(ratio, max(8, w-2), v.ASCII)),
-			mut.Render(Truncate(fmt.Sprintf("Listening... %d pulses", v.EdgeCount), w)),
+			PaneRowStyled("RSSI", styleText(pal).Render(fmt.Sprintf("%.0f dBm", v.RSSI))+ok.Render("  peak "+fmt.Sprintf("%.0f", v.PeakRSSI)), labelW, w, pal),
+			" "+ok.Render(MiniBar(ratio, max(8, w-2), v.ASCII)),
+			" "+mut.Render(Truncate(fmt.Sprintf("Listening… %d pulses", v.EdgeCount), max(4, w-1))),
 			hintLine,
 		)
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 
 	lines = append(lines,
-		lbl.Render("Frequency ")+txt.Render(fmt.Sprintf("%.2f MHz", freq)),
-		lbl.Render("Mode      ")+txt.Render(fmt.Sprintf("%s  %s", v.Mod, subghz.CC1101PowerPresets[0].Label)),
+		PaneRow("Freq", fmt.Sprintf("%.2f MHz", freq), labelW, w, pal),
+		PaneRow("Mode", fmt.Sprintf("%s · %s", v.Mod, subghz.CC1101PowerPresets[0].Label), labelW, w, pal),
 	)
 	if v.Status != "" {
 		st := mut
 		if v.StatusErr {
 			st = errSt
 		}
-		lines = append(lines, st.Render(Truncate(v.Status, w)))
+		lines = append(lines, " "+st.Render(Truncate(v.Status, max(4, w-1))))
 	}
-	lines = append(lines, "")
-	if focused {
-		lines = append(lines, sel.Render(FitLine(" [Enter] Listen", w)))
-	} else {
-		lines = append(lines, mut.Render("Enter to listen"))
-	}
+	_ = sel
+	lines = append(lines, SelectableRow(SelectionMarker(true, v.ASCII)+"[Enter] Listen", true, focused, w, pal))
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
 func (v SubGHzView) renderRaw(w, h int, pal theme.Palette, focused bool) []string {
-	lbl := styleSecondary(pal)
-	txt := styleText(pal)
 	mut := styleMuted(pal)
 	warn := styleWarningBold(pal)
 	ok := styleSuccess(pal)
-	sel := styleSelected(pal)
 
 	lines := []string{subHeader(fmt.Sprintf("Read Raw %.2f MHz", v.FreqMHz()), v.badge(v.Recording, pal), w, pal)}
+	const labelW = 8
 	if v.Recording {
 		elapsed := time.Since(v.RecStart).Seconds()
 		lines = append(lines,
-			warn.Render(fmt.Sprintf("Recording  %.1fs  %d pulses", elapsed, len(v.RecRaw))),
-			lbl.Render("RSSI    ")+txt.Render(fmt.Sprintf("%.0f dBm", v.RSSI)),
-			lbl.Render("Buffer  ")+txt.Render(fmt.Sprintf("%.1f s of signal", float64(subghz.RawDurationUS(v.RecRaw))/1e6)),
-			mut.Render("Press Enter to stop & save"),
+			warn.Render(fmt.Sprintf(" Recording  %.1fs · %d pulses", elapsed, len(v.RecRaw))),
+			PaneRow("RSSI", fmt.Sprintf("%.0f dBm", v.RSSI), labelW, w, pal),
+			PaneRow("Buffer", fmt.Sprintf("%.1f s of signal", float64(subghz.RawDurationUS(v.RecRaw))/1e6), labelW, w, pal),
+			SelectableRow(SelectionMarker(true, v.ASCII)+"[Enter] Stop & Save", true, focused, w, pal),
 		)
-		if focused {
-			lines = append(lines, sel.Render(FitLine(" [Enter] Stop & Save", w)))
-		}
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 	lines = append(lines,
-		lbl.Render("Writes  ")+txt.Render("~/czhax/subghz/*.sub"),
+		PaneRow("Writes", "~/czhax/subghz/*.sub", labelW, w, pal),
 	)
 	if v.LastSaved != "" {
-		lines = append(lines, ok.Render(Truncate("Saved "+filepath.Base(v.LastSaved), w)))
+		lines = append(lines, PaneRowStyled("Saved", ok.Render(Truncate(filepath.Base(v.LastSaved), max(4, w-labelW-2))), labelW, w, pal))
 	} else {
-		lines = append(lines, mut.Render("No raw capture yet"))
+		lines = append(lines, " "+mut.Render("No raw capture yet"))
 	}
-	lines = append(lines, mut.Render("Records every edge above noise"))
-	lines = append(lines, "")
-	if focused {
-		lines = append(lines, sel.Render(FitLine(" [Enter] Start recording", w)))
-	} else {
-		lines = append(lines, mut.Render("Enter to record"))
-	}
+	lines = append(lines,
+		" "+mut.Render("Records every edge above noise"),
+		SelectableRow(SelectionMarker(true, v.ASCII)+"[Enter] Start recording", true, focused, w, pal),
+	)
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
 
 func (v SubGHzView) renderSaved(w, h int, pal theme.Palette, focused bool) []string {
-	lbl := styleSecondary(pal)
-	txt := styleText(pal)
 	mut := styleMuted(pal)
-	sel := styleSelected(pal)
 	ok := styleSuccess(pal)
 	errSt := styleDanger(pal)
 
 	if v.SavedDetail && v.SavedIdx < len(v.Files) {
 		f := v.Files[v.SavedIdx]
-		lines := []string{subHeader("Saved Signal", v.badge(v.Playing, pal), w, pal)}
+		if v.SavedTXConfirm {
+			return RenderConfirm(ConfirmOpts{
+				Title:   DrillTitle("Replay "+filepath.Base(f.Path), v.ASCII),
+				Warning: "Transmit saved Sub-GHz file",
+				Detail:  fmt.Sprintf("%.2f MHz · %d pulses", f.FrequencyMHz(), len(f.Raw)),
+				Safety:  "Antenna attached · PA_MIN (-30 dBm)",
+				Verb:    "Play",
+				Focused: focused,
+				ASCII:   v.ASCII,
+			}, w, h, pal, v.Marquee)
+		}
+		lines := []string{subHeader(DrillTitle("Saved Signal", v.ASCII), v.badge(v.Playing, pal), w, pal)}
+		const labelW = 7
 		lines = append(lines,
-			lbl.Render("File  ")+txt.Render(Truncate(filepath.Base(f.Path), max(8, w-6))),
-			lbl.Render("Freq  ")+txt.Render(fmt.Sprintf("%.2f MHz", f.FrequencyMHz())),
+			PaneRow("File", filepath.Base(f.Path), labelW, w, pal),
+			PaneRow("Freq", fmt.Sprintf("%.2f MHz", f.FrequencyMHz()), labelW, w, pal),
 		)
 		if f.IsRaw() {
 			lines = append(lines,
-				lbl.Render("Pulses")+txt.Render(fmt.Sprintf(" %d  %.1f ms", len(f.Raw), float64(subghz.RawDurationUS(f.Raw))/1000.0)),
-				lbl.Render("Format")+txt.Render(" "+f.Preset),
+				PaneRow("Pulses", fmt.Sprintf("%d · %.1f ms", len(f.Raw), float64(subghz.RawDurationUS(f.Raw))/1000.0), labelW, w, pal),
+				PaneRow("Format", f.Preset, labelW, w, pal),
 			)
 		} else {
 			lines = append(lines,
-				lbl.Render("Proto ")+txt.Render(" "+orDefault(f.Protocol, "key")),
-				lbl.Render("Bits  ")+txt.Render(fmt.Sprintf(" %d  TE %d", f.Bit, f.TE)),
+				PaneRow("Proto", orDefault(f.Protocol, "key"), labelW, w, pal),
+				PaneRow("Bits", fmt.Sprintf("%d · TE %d", f.Bit, f.TE), labelW, w, pal),
 			)
 		}
 		if v.PlayErr != "" {
-			lines = append(lines, errSt.Render(Truncate(v.PlayErr, w)))
+			lines = append(lines, " "+errSt.Render(Truncate(v.PlayErr, max(4, w-1))))
 		} else if v.PlayMsg != "" {
-			lines = append(lines, ok.Render(Truncate(v.PlayMsg, w)))
+			lines = append(lines, " "+ok.Render(Truncate(v.PlayMsg, max(4, w-1))))
 		}
 		if f.IsRaw() {
-			lines = append(lines, mut.Render("Enter Play  x Delete  Esc Back"))
+			lines = append(lines, SelectableRow(SelectionMarker(true, v.ASCII)+"[Enter] Play  [x] Delete", true, focused, w, pal))
 		} else {
-			lines = append(lines, mut.Render("Key file: view only  Esc Back"))
+			lines = append(lines, " "+mut.Render("Key file: view only  Esc: back"))
 		}
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 
-	lines := []string{subHeader("Saved  "+v.Dir, v.badge(false, pal), w, pal)}
+	lines := []string{subHeader("Saved · "+filepath.Base(v.Dir), RenderInfoBadge(fmt.Sprintf("%d", len(v.Files)), pal), w, pal)}
 	if len(v.Files) == 0 {
-		lines = append(lines, mut.Render("No .sub files yet"))
-		lines = append(lines, mut.Render("Use Read / Read Raw first"))
+		lines = append(lines, " "+mut.Render("No .sub files yet"))
+		lines = append(lines, " "+mut.Render("Use Read / Read Raw first"))
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
 	avail := h - 1
@@ -621,14 +622,8 @@ func (v SubGHzView) renderSaved(w, h int, pal theme.Palette, focused bool) []str
 		if f.IsRaw() {
 			kind = fmt.Sprintf("%dp", len(f.Raw))
 		}
-		row := fmt.Sprintf(" %-20s %7.2f %s", Truncate(name, max(8, w-16)), f.FrequencyMHz(), kind)
-		if i == v.SavedIdx && focused {
-			lines = append(lines, sel.Render(FitLine(row, w)))
-		} else if i == v.SavedIdx {
-			lines = append(lines, txt.Bold(true).Render(FitLine(row, w)))
-		} else {
-			lines = append(lines, txt.Render(FitLine(row, w)))
-		}
+		tag := fmt.Sprintf("%.2fM %s", f.FrequencyMHz(), kind)
+		lines = append(lines, MenuRow(name, tag, i == v.SavedIdx, focused, v.ASCII, mut, w, pal))
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
@@ -764,10 +759,8 @@ func (v SubGHzView) renderSpec(w, h int, pal theme.Palette, focused bool) []stri
 }
 
 func (v SubGHzView) renderFreq(w, h int, pal theme.Palette, focused bool) []string {
-	lbl := styleSecondary(pal)
 	txt := styleText(pal)
-	mut := styleMuted(pal)
-	sel := styleSelected(pal)
+	ok := styleSuccess(pal)
 
 	rows := []struct{ K, V string }{
 		{"Band", v.Frontend.SKU + " (" + v.Frontend.Name + ")"},
@@ -779,22 +772,14 @@ func (v SubGHzView) renderFreq(w, h int, pal theme.Palette, focused bool) []stri
 	lines := []string{subHeader("Sub-GHz Settings", v.badge(false, pal), w, pal)}
 	avail := h - 1
 	start, end := ScrollWindow(len(rows)+1, v.FreqRow, avail)
+	const labelW = 10
 	for i := start; i < end; i++ {
 		if i == len(rows) {
-			if i == v.FreqRow && focused {
-				lines = append(lines, sel.Render(FitLine(" [<] Prev freq   [>] Next freq", w)))
-			} else {
-				lines = append(lines, mut.Render("< > change band / frequency"))
-			}
+			lines = append(lines, FormRow("Cycle", "< Prev / Next >", labelW, i == v.FreqRow, focused, v.ASCII, ok, w, pal))
 			continue
 		}
 		r := rows[i]
-		line := fmt.Sprintf(" %-10s %s", r.K, r.V)
-		if i == v.FreqRow && focused {
-			lines = append(lines, sel.Render(FitLine(line, w)))
-		} else {
-			lines = append(lines, lbl.Render(fmt.Sprintf(" %-10s ", r.K))+txt.Render(Truncate(r.V, max(4, w-12))))
-		}
+		lines = append(lines, FormRow(r.K, r.V, labelW, i == v.FreqRow, focused, v.ASCII, txt, w, pal))
 	}
 	return v.Marquee.SplitLinesPadded(lines, w, h)
 }
