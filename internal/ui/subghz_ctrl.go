@@ -168,6 +168,9 @@ func (m AppModel) handleSubMsg(msg tea.Msg) (AppModel, tea.Cmd, bool) {
 		m.SubGHz.ProbeErr = ""
 		m.SubGHz.ProbeOK = msg.cc.Present
 		if m.SubGHz.ProbeOK {
+			if m.ActiveView == ViewSubGHz && SubGHzTab(m.ActiveTabs[ViewSubGHz]) == SubTabSaved {
+				m.SubGHz.RefreshFiles()
+			}
 			if m.ActiveView == ViewSubGHz && SubGHzTab(m.ActiveTabs[ViewSubGHz]) == SubTabSpec && !m.SubGHz.SpecActive {
 				next, cmd := m.startSubSpec()
 				return next, cmd, true

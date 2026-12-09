@@ -2019,12 +2019,15 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				}
 				return m, nil
 			} else if m.ActiveView == ViewSubGHz {
+				// Refresh the saved list before probing; otherwise the first
+				// Enter on Saved only starts the CC1101 probe and leaves the
+				// list looking empty until a second Enter.
+				if SubGHzTab(m.ActiveTabs[ViewSubGHz]) == SubTabSaved {
+					m.SubGHz.RefreshFiles()
+				}
 				if !m.SubGHz.AnyActive() && !m.SubGHz.Probing && !m.SubGHz.ProbeOK && m.SubGHz.ProbeErr == "" {
 					m.SubGHz.Probing = true
 					return m, probeSubCmd(m.SubGHz.newBus())
-				}
-				if SubGHzTab(m.ActiveTabs[ViewSubGHz]) == SubTabSaved {
-					m.SubGHz.RefreshFiles()
 				}
 				if SubGHzTab(m.ActiveTabs[ViewSubGHz]) == SubTabSpec && m.SubGHz.ProbeOK && !m.SubGHz.SpecActive {
 					return m.startSubSpec()

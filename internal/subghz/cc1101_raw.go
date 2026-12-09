@@ -191,10 +191,10 @@ func SendCC1101Raw(bus Bus, cfg CC1101Config, raw []int32) (CC1101TXResult, erro
 		{ccRegFREQ0, fw[2]},
 		{ccRegMDMCFG4, 0x30 | drE},
 		{ccRegMDMCFG3, drM},
-		{ccRegMDMCFG2, cfg.Mod.mdmcfg2Bits()}, // sync mode 0, no preamble
+		{ccRegMDMCFG2, cfg.Mod.mdmcfg2Bits() | 0x02}, // 16/16 sync, required for FIFO TX
 		{ccRegMDMCFG1, 0x00},
 		{ccRegMDMCFG0, 0x00},
-		{ccRegPKTCTRL0, 0x00}, // FIFO mode, CRC off
+		{ccRegPKTCTRL0, 0x04}, // fixed length + CRC
 		{ccRegFREND0, 0x10},
 	} {
 		if err := ccWriteReg(bus, kv[0], kv[1]); err != nil {
@@ -205,7 +205,7 @@ func SendCC1101Raw(bus Bus, cfg CC1101Config, raw []int32) (CC1101TXResult, erro
 		return res, err
 	}
 
-	const chunk = 255
+	const chunk = 32
 	for off := 0; off < len(data); off += chunk {
 		end := off + chunk
 		if end > len(data) {
