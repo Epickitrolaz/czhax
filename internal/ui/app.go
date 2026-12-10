@@ -2630,6 +2630,10 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 				return m, m.setStatus("Stopping evil twin...")
 			}
 			if m.WifiEvil.Mode == evilModeDNS || m.WifiEvil.Mode == evilModeDNSEdit {
+				if m.WifiEvil.DNSDeleteConfirm {
+					m.WifiEvil.DNSDeleteConfirm = false
+					return m, nil
+				}
 				m.WifiEvil.Mode = evilModeSetup
 				m.WifiEvil.InputErr = ""
 				return m, nil
@@ -3172,6 +3176,18 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 		switch m.IR.Tab {
 		case IRTabRemote:
 			if m.IR.RemoteMode == remoteModeRemap {
+				if m.IR.DeleteBindingConfirm {
+					switch k {
+					case "y", "enter", " ":
+						m.IR.DeleteBindingConfirm = false
+						if m.IR.DeleteRemapBinding() && m.IR.Note != "" {
+							return m, m.setStatus(m.IR.Note)
+						}
+					case "n", "esc":
+						m.IR.DeleteBindingConfirm = false
+					}
+					return m, nil
+				}
 				switch {
 				case m.isUp(k):
 					m.IR.MoveRemap(-1)
@@ -3186,13 +3202,25 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 						return m.sendIR(b.Signal, b.Name)
 					}
 				case k == "x" || k == "backspace" || k == "delete":
-					if m.IR.DeleteRemapBinding() && m.IR.Note != "" {
-						return m, m.setStatus(m.IR.Note)
+					if _, ok := m.IR.SelectedRemapBinding(); ok {
+						m.IR.DeleteBindingConfirm = true
 					}
 				}
 				return m, nil
 			}
 			if m.IR.RemoteMode == remoteModeList {
+				if m.IR.DeleteRemoteConfirm {
+					switch k {
+					case "y", "enter", " ":
+						m.IR.DeleteRemoteConfirm = false
+						if m.IR.RemoteListCursor < len(m.IR.Store.Profiles) {
+							m.IR.DeleteRemoteFromList(m.IR.RemoteListCursor)
+						}
+					case "n", "esc":
+						m.IR.DeleteRemoteConfirm = false
+					}
+					return m, nil
+				}
 				switch {
 				case m.isUp(k):
 					m.IR.MoveRemoteList(-1)
@@ -3216,7 +3244,7 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 					}
 				case k == "x" || k == "backspace" || k == "delete":
 					if m.IR.RemoteListCursor < len(m.IR.Store.Profiles) {
-						m.IR.DeleteRemoteFromList(m.IR.RemoteListCursor)
+						m.IR.DeleteRemoteConfirm = true
 					}
 				}
 				return m, nil
@@ -4462,12 +4490,18 @@ func (m AppModel) currentHints() []Hint {
 				if m.IR.RemapAwaitKey {
 					return []Hint{{Key: "key", Desc: "bind"}, {Key: "Esc", Desc: "cancel"}}
 				}
+				if m.IR.DeleteBindingConfirm {
+					return []Hint{{Key: "y/Ent", Desc: "delete"}, {Key: "n/Esc", Desc: "cancel"}}
+				}
 				return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "remap"}, {Key: "n", Desc: "name"}, {Key: "x", Desc: "del"}, {Key: "Esc", Desc: "done"}}
 			}
 			if m.IR.RemoteMode == remoteModeNew {
 				return []Hint{{Key: "Ent", Desc: "create"}, {Key: "Esc", Desc: "cancel"}}
 			}
 			if m.IR.RemoteMode == remoteModeList {
+				if m.IR.DeleteRemoteConfirm {
+					return []Hint{{Key: "y/Ent", Desc: "delete"}, {Key: "n/Esc", Desc: "cancel"}}
+				}
 				return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "use"}, {Key: "e", Desc: "map"}, {Key: "l", Desc: "learn"}, {Key: "x", Desc: "del"}}
 			}
 			if len(m.IR.Store.Profiles) == 0 {

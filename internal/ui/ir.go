@@ -85,12 +85,14 @@ type IRView struct {
 	NewRemoteErr     string
 	NewRemoteInput   bool // when creating a remote from Learn tab
 
-	RemapCursor     int
-	RemapReturn     irRemoteMode
-	RemapAwaitKey   bool
-	RemapAwaitLabel bool
-	RemapLabelInput string
-	Marquee         Marquee
+	RemapCursor          int
+	RemapReturn          irRemoteMode
+	RemapAwaitKey        bool
+	RemapAwaitLabel      bool
+	RemapLabelInput      string
+	DeleteBindingConfirm bool
+	DeleteRemoteConfirm  bool
+	Marquee              Marquee
 
 	Capturing       bool
 	CaptureSeq      int
@@ -1364,6 +1366,14 @@ func (v IRView) BindingForKey(key string) (ir.Binding, bool) {
 }
 
 func (v *IRView) HandleEsc() bool {
+	if v.DeleteBindingConfirm {
+		v.DeleteBindingConfirm = false
+		return true
+	}
+	if v.DeleteRemoteConfirm {
+		v.DeleteRemoteConfirm = false
+		return true
+	}
 	switch v.Tab {
 	case IRTabRemote:
 		if v.RemoteMode == remoteModeRemap {
@@ -1536,6 +1546,20 @@ func (v IRView) renderNewRemote(w, h int, pal theme.Palette) []string {
 }
 
 func (v IRView) renderRemap(w, h int, pal theme.Palette, focused bool) []string {
+	if v.DeleteBindingConfirm {
+		name := "this binding"
+		if b, ok := v.SelectedRemapBinding(); ok && strings.TrimSpace(b.Name) != "" {
+			name = b.Name
+		}
+		return RenderConfirm(ConfirmOpts{
+			Title:   DrillTitle("Delete Binding", v.ASCII),
+			Warning: "Remove " + name,
+			Safety:  "This cannot be undone",
+			Verb:    "Delete",
+			Focused: focused,
+			ASCII:   v.ASCII,
+		}, w, h, pal, v.Marquee)
+	}
 	sec := styleSecondaryBold(pal)
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
@@ -1639,6 +1663,20 @@ func (v IRView) renderRemap(w, h int, pal theme.Palette, focused bool) []string 
 }
 
 func (v IRView) renderRemote(w, h int, pal theme.Palette, focused bool) []string {
+	if v.DeleteRemoteConfirm {
+		name := "this remote"
+		if v.RemoteListCursor >= 0 && v.RemoteListCursor < len(v.Store.Profiles) {
+			name = v.Store.Profiles[v.RemoteListCursor].Name
+		}
+		return RenderConfirm(ConfirmOpts{
+			Title:   DrillTitle("Delete Remote", v.ASCII),
+			Warning: "Remove remote " + name,
+			Safety:  "Bindings in this profile will be lost",
+			Verb:    "Delete",
+			Focused: focused,
+			ASCII:   v.ASCII,
+		}, w, h, pal, v.Marquee)
+	}
 	if v.RemoteMode == remoteModeNew {
 		return v.renderNewRemote(w, h, pal)
 	}

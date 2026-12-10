@@ -352,6 +352,10 @@ func TestIRMultipleRemotesFlow(t *testing.T) {
 		}
 		m = sendKey(m, "tab")
 		m = sendKey(m, "x")
+		if !m.IR.DeleteRemoteConfirm {
+			t.Fatalf("[%s] expected delete confirmation", sz.name)
+		}
+		m = sendKey(m, "y")
 		if len(m.IR.Store.Profiles) != 1 || m.IR.Store.ActiveProfile().Name != "Living" {
 			t.Fatalf("[%s] expected RoomAC deleted, remaining=%+v", sz.name, m.IR.Store.Profiles)
 		}

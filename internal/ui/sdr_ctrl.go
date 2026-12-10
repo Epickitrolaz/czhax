@@ -687,6 +687,18 @@ func (m AppModel) handleSDRKey(k string) (tea.Model, tea.Cmd) {
 	default: // SDRTabRadio
 		switch v.RadioMode {
 		case sdrRadioPresets:
+			if v.BookmarkDelete {
+				switch k {
+				case "y", "enter", " ":
+					v.BookmarkDelete = false
+					if v.DeleteSelectedBookmark() {
+						return m, m.setStatus(v.Note)
+					}
+				case "n", "esc":
+					v.BookmarkDelete = false
+				}
+				return m, nil
+			}
 			switch {
 			case m.isUp(k):
 				v.MoveRadioCursor(-1)
@@ -696,8 +708,8 @@ func (m AppModel) handleSDRKey(k string) (tea.Model, tea.Cmd) {
 				v.SelectPresetFromList()
 				return m, m.setStatus("Loaded " + sdr.FormatFreqShort(v.RadioFreqHz))
 			case k == "x" || k == "delete" || k == "backspace":
-				if v.DeleteSelectedBookmark() {
-					return m, m.setStatus(v.Note)
+				if _, ok := v.PendingBookmark(); ok {
+					v.BookmarkDelete = true
 				}
 			}
 			return m, nil
@@ -869,6 +881,9 @@ func (m AppModel) sdrHints() []Hint {
 		case sdrRadioEditFreq, sdrRadioSaveName:
 			return []Hint{{Key: "Ent", Desc: "ok"}, {Key: "Esc", Desc: "cancel"}}
 		case sdrRadioPresets:
+			if v.BookmarkDelete {
+				return []Hint{{Key: "y/Ent", Desc: "delete"}, {Key: "n/Esc", Desc: "cancel"}}
+			}
 			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "use"}, {Key: "x", Desc: "del"}, {Key: "Esc", Desc: "back"}}
 		case sdrRadioRunning:
 			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "←→", Desc: "tune"}, {Key: "Esc", Desc: "stop"}}

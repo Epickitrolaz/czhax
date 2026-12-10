@@ -49,18 +49,19 @@ type WifiEvilView struct {
 	BaseDir    string
 	CaptureDir string
 
-	SSID        string
-	Channel     int
-	APIdx       int
-	UplinkIdx   int
-	NAT         bool
-	PortalMode  wifi.PortalMode
-	PortalFile  string
-	DNSRules    []wifi.DNSRule
-	DNSFilter   string
-	PMKID       bool
-	Deauth      bool
-	TargetBSSID string
+	SSID             string
+	Channel          int
+	APIdx            int
+	UplinkIdx        int
+	NAT              bool
+	PortalMode       wifi.PortalMode
+	PortalFile       string
+	DNSRules         []wifi.DNSRule
+	DNSDeleteConfirm bool
+	DNSFilter        string
+	PMKID            bool
+	Deauth           bool
+	TargetBSSID      string
 
 	Interfaces []wifi.Interface
 	APCapable  map[string]bool
@@ -209,6 +210,16 @@ func (v *WifiEvilView) CommitDNSEdit() bool {
 	v.InputErr = ""
 	v.Mode = evilModeDNS
 	return true
+}
+
+// SelectedDNSRule returns the highlighted rule.
+func (v WifiEvilView) SelectedDNSRule() (wifi.DNSRule, bool) {
+	idx := v.FilteredDNSRules()
+	if len(idx) == 0 {
+		return wifi.DNSRule{}, false
+	}
+	pos := clampIndex(v.Cursor, len(idx))
+	return v.DNSRules[idx[pos]], true
 }
 
 // DeleteDNSRule removes the selected rule.
@@ -683,6 +694,21 @@ func evilFlags(v WifiEvilView) string {
 func (v WifiEvilView) renderDNS(w, h int, pal theme.Palette, focused bool) []string {
 	mut := styleMuted(pal)
 	bad := styleDangerBold(pal)
+
+	if v.DNSDeleteConfirm {
+		rule, ok := v.SelectedDNSRule()
+		if ok {
+			return RenderConfirm(ConfirmOpts{
+				Title:   DrillTitle("Delete DNS Rule", v.ASCII),
+				Warning: "Remove " + rule.Host + " → " + rule.IP,
+				Safety:  "This cannot be undone",
+				Verb:    "Delete",
+				Focused: focused,
+				ASCII:   v.ASCII,
+			}, w, h, pal, v.Marquee)
+		}
+		v.DNSDeleteConfirm = false
+	}
 
 	if v.Mode == evilModeDNSEdit {
 		return RenderPrompt(PromptOpts{

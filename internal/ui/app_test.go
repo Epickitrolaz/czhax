@@ -2510,3 +2510,33 @@ func TestSubGHzPlayWASDDecodeConflict(t *testing.T) {
 		t.Fatal("i did not open decode")
 	}
 }
+
+func TestSubGHzDeleteRequiresConfirmation(t *testing.T) {
+	cfg := config.Default()
+	m := NewAppModel(cfg, filepath.Join(t.TempDir(), "config.json"), "test")
+	m.ActiveView = ViewSubGHz
+	m.ActiveTabs[ViewSubGHz] = int(SubTabSaved)
+	m.Focus = FocusContent
+	path := filepath.Join(t.TempDir(), "gate.sub")
+	if err := os.WriteFile(path, []byte("capture"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.SubGHz.Files = []subghz.SubFile{{Path: path, Frequency: 433920000, Raw: []int32{350, -350}}}
+	m.SubGHz.SavedIdx = 0
+	m.SubGHz.SavedDetail = true
+
+	m = sendKey(m, "x")
+	if !m.SubGHz.SavedDelete {
+		t.Fatal("expected a delete confirmation")
+	}
+	m = sendKey(m, "n")
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("cancel removed the file: %v", err)
+	}
+
+	m = sendKey(m, "x")
+	m = sendKey(m, "y")
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("confirmed delete did not remove the file: %v", err)
+	}
+}
