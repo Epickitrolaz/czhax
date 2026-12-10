@@ -63,6 +63,31 @@ func TestWifiCrackTabBoundsAndStates(t *testing.T) {
 		}
 		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/WiFi/Crack/Custom")
 
+		// Enter on Capture opens a picker instead of blindly cycling.
+		m.WifiCrack.Cursor = int(crackFieldCapture)
+		m = sendKey(m, "enter")
+		if m.WifiCrack.Mode != crackModePickCapture {
+			t.Fatalf("[%s] expected capture picker, got %v", sz.name, m.WifiCrack.Mode)
+		}
+		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/WiFi/Crack/PickCapture")
+		m = sendKey(m, "enter")
+		if m.WifiCrack.Mode != crackModeSetup {
+			t.Fatalf("[%s] expected picker to return to setup", sz.name)
+		}
+
+		m.WifiCrack.Cursor = int(crackFieldWordlist)
+		m.WifiCrack.WordlistIdx = 0
+		m = sendKey(m, "enter")
+		if m.WifiCrack.Mode != crackModePickWordlist {
+			t.Fatalf("[%s] expected wordlist picker, got %v", sz.name, m.WifiCrack.Mode)
+		}
+		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/WiFi/Crack/PickWordlist")
+		m = sendKey(m, "down")
+		m = sendKey(m, "enter")
+		if m.WifiCrack.Mode != crackModeSetup || m.WifiCrack.WordlistIdx != 1 {
+			t.Fatalf("[%s] expected custom wordlist selected, got mode=%v idx=%d", sz.name, m.WifiCrack.Mode, m.WifiCrack.WordlistIdx)
+		}
+
 		// Running.
 		m.WifiCrack.Mode = crackModeRunning
 		m.WifiCrack.Active = true
