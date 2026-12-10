@@ -348,8 +348,8 @@ func TestAllViewsAndSizes(t *testing.T) {
 		}
 		pwVisView := m.View()
 		assertFitsBounds(t, pwVisView, sz.w, sz.h, sz.name+"/WiFi/PasswordVisible")
-		if !strings.Contains(pwVisView, "qr? _") {
-			t.Fatalf("[%s] expected visible passphrase 'qr? _' by default in:\n%s", sz.name, pwVisView)
+		if !strings.Contains(pwVisView, "qr? ▏") {
+			t.Fatalf("[%s] expected visible passphrase 'qr? ▏' by default in:\n%s", sz.name, pwVisView)
 		}
 		m = sendKey(m, "tab")
 		if m.WifiScan.ShowPassword {
@@ -805,7 +805,7 @@ func TestRadioViewsStatesFit(t *testing.T) {
 		m.SubGHz.LastSaved = filepath.Join(t.TempDir(), "sig-20260101-120000.sub")
 		m.SubGHz.Files = []subghz.SubFile{{Path: m.SubGHz.LastSaved, Frequency: 433920000, Preset: subghz.SubPresetOOK650, Raw: m.SubGHz.LastRaw}}
 		m.SubGHz.SavedDetail = true
-		m.SubGHz.TXConfirm = true
+		m.SubGHz.Playing = true
 		m.SubGHz.SpecPts = []subghz.CC1101SweepPoint{
 			{FreqMHz: 300, RSSIdBm: -104},
 			{FreqMHz: 315, RSSIdBm: -88},
@@ -820,10 +820,9 @@ func TestRadioViewsStatesFit(t *testing.T) {
 			assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/SubGHzState")
 		}
 
-		m.SubGHz.TXConfirm = false
+		m.SubGHz.Playing = false
 		m.SubGHz.SavedDetail = false
-		m.G24GHz.JamConfirm = true
-		m.G24GHz.MouseConfirm = true
+		m.G24GHz.JamActive = true
 		m.G24GHz.ScanHits = []int{5, 20, 80, 0, 100, 3, 40, 90}
 		m.G24GHz.MouseHits = []subghz.PrefixHit{{Prefix: [2]byte{0xAA, 0x00}, Payload: []byte{1, 2, 3, 4, 5, 6, 7, 8}}}
 		m.G24GHz.MousePkts = []subghz.SniffPacket{{Time: time.Now(), Payload: []byte{0xAA, 0xBB, 0xCC, 0x01, 0x02, 0x03, 0x04}}}
@@ -1152,7 +1151,7 @@ func TestNavFnSoftAndConfirmFooterVisibility(t *testing.T) {
 	}
 }
 
-func TestSubGHzSavedTXConfirm(t *testing.T) {
+func TestSubGHzSavedPlaysImmediately(t *testing.T) {
 	cfg := config.Default()
 	m := NewAppModel(cfg, filepath.Join(t.TempDir(), "config.json"), "test")
 	m.TermW, m.TermH = 53, 14
@@ -1168,28 +1167,14 @@ func TestSubGHzSavedTXConfirm(t *testing.T) {
 	m.SubGHz.Frontend = subghz.SubGHzFrontend{SKU: "US_915", Name: "915 MHz", MinMHz: 902, MaxMHz: 928}
 	m.SubGHz.SavedDetail = true
 
-	// Pressing Enter enters confirmation instead of starting immediate TX.
+	// Enter starts the replay immediately, with no confirmation screen.
 	m = sendKey(m, "enter")
-	if !m.SubGHz.SavedTXConfirm {
-		t.Fatalf("expected SavedTXConfirm=true on first Enter")
+	if !m.SubGHz.Playing {
+		t.Fatalf("expected immediate replay on Enter")
 	}
-	if m.SubGHz.Playing {
-		t.Fatalf("expected TX not to start until confirmed")
-	}
-	out := m.View()
-	assertFitsBounds(t, out, 53, 14, "53x14/SubGHz/SavedTXConfirm")
+	assertFitsBounds(t, m.View(), 53, 14, "53x14/SubGHz/SavedPlaying")
 	m.TermW, m.TermH = 40, 10
-	assertFitsBounds(t, m.View(), 40, 10, "40x10/SubGHz/SavedTXConfirm")
-	if !strings.Contains(out, "Replay gate.sub") {
-		t.Fatalf("expected Replay gate.sub confirmation prompt:\n%s", out)
-	}
-
-	// 'n' cancels cleanly.
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
-	m = next.(AppModel)
-	if m.SubGHz.SavedTXConfirm {
-		t.Fatalf("expected 'n' to cancel SavedTXConfirm")
-	}
+	assertFitsBounds(t, m.View(), 40, 10, "40x10/SubGHz/SavedPlaying")
 }
 
 func TestDesignLanguageHeaderMarqueeAndStatusScroll(t *testing.T) {
@@ -1495,13 +1480,13 @@ func TestWASDNavigationAndSubGHzWorkflow(t *testing.T) {
 		m = next.(AppModel)
 	}
 	m = sendKey(m, "enter")
-	if !m.SubGHz.JamConfirm {
-		t.Fatalf("expected JamConfirm=true after Enter on Jam action")
+	if !m.SubGHz.JamActive {
+		t.Fatalf("expected immediate jam on Enter")
 	}
-	jamConfirmOut := m.View()
-	assertFitsBounds(t, jamConfirmOut, 53, 14, "53x14/SubGHz/JamConfirm")
-	if !strings.Contains(jamConfirmOut, "-30 dBm") || !strings.Contains(jamConfirmOut, "Ent") {
-		t.Fatalf("expected lowest power -30 dBm and crisp Ent keycap shown in JamConfirm:\n%s", jamConfirmOut)
+	jamOut := m.View()
+	assertFitsBounds(t, jamOut, 53, 14, "53x14/SubGHz/JamRunning")
+	if !strings.Contains(jamOut, "-30 dBm") {
+		t.Fatalf("expected lowest power -30 dBm in the running jam:\n%s", jamOut)
 	}
 }
 
@@ -1741,13 +1726,13 @@ func TestG24WorkflowWaterfallZoomMouseJam(t *testing.T) {
 		m = sendKey(m, "down")
 	}
 	m = sendKey(m, "enter")
-	if !m.G24GHz.JamConfirm {
-		t.Fatalf("expected JamConfirm=true")
+	if !m.G24GHz.JamActive {
+		t.Fatalf("expected immediate 2.4GHz jam on Enter")
 	}
 	jamOut := m.View()
-	assertFitsBounds(t, jamOut, 53, 14, "53x14/2.4GHz/JamConfirm")
-	if !strings.Contains(jamOut, "1.5 ms") {
-		t.Fatalf("expected 1.5 ms in 2.4GHz JamConfirm:\n%s", jamOut)
+	assertFitsBounds(t, jamOut, 53, 14, "53x14/2.4GHz/JamRunning")
+	if !strings.Contains(jamOut, "Jamming") {
+		t.Fatalf("expected running jam view:\n%s", jamOut)
 	}
 }
 
@@ -2307,9 +2292,9 @@ func TestSubGHzRollingEmulateFlow(t *testing.T) {
 	}
 	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
 	m = next.(AppModel)
-	if !m.SubGHz.SavedTXConfirm || len(m.SubGHz.EmulateRaw) == 0 {
-		t.Fatalf("emulate was not armed: confirm=%v pulses=%d err=%q",
-			m.SubGHz.SavedTXConfirm, len(m.SubGHz.EmulateRaw), m.SubGHz.PlayErr)
+	if !m.SubGHz.Playing || len(m.SubGHz.EmulateRaw) == 0 {
+		t.Fatalf("emulate did not start: playing=%v pulses=%d err=%q",
+			m.SubGHz.Playing, len(m.SubGHz.EmulateRaw), m.SubGHz.PlayErr)
 	}
 	if m.SubGHz.EmulateMode != "roll" {
 		t.Fatalf("expected roll mode, got %q", m.SubGHz.EmulateMode)
@@ -2317,7 +2302,7 @@ func TestSubGHzRollingEmulateFlow(t *testing.T) {
 	for _, size := range [][2]int{{40, 10}, {45, 10}, {53, 14}, {100, 30}} {
 		next, _ := m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
 		m = next.(AppModel)
-		assertFitsBounds(t, m.View(), size[0], size[1], "rolling/confirm")
+		assertFitsBounds(t, m.View(), size[0], size[1], "rolling/playing")
 	}
 }
 
@@ -2471,7 +2456,8 @@ func TestSubGHzPowerFollowsNavMode(t *testing.T) {
 	m.ActiveView = ViewSubGHz
 	m.ActiveTabs[ViewSubGHz] = int(SubTabRead)
 	m.Focus = FocusContent
-	m.SubGHz.TXConfirm = true
+	m.SubGHz.HasSignal = true
+	m.SubGHz.LastRaw = []int32{350, -1050, 350, -350}
 	m.SubGHz.TXPowerIdx = 2
 
 	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})

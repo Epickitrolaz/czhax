@@ -328,11 +328,11 @@ func (m AppModel) sdrTextInput(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	if len(msg.Runes) > 0 {
-		for _, r := range msg.Runes {
-			if r >= ' ' && len(v.Input) < 32 {
-				v.Input += string(r)
-			}
+	if v.Edit.HandleKey(&v.Input, msg, nil) {
+		if len([]rune(v.Input)) > 32 {
+			rs := []rune(v.Input)[:32]
+			v.Input = string(rs)
+			v.Edit.Clamp(v.Input)
 		}
 		v.InputErr = ""
 	}

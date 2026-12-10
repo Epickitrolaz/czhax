@@ -34,6 +34,7 @@ type SystemConfigView struct {
 	Cursor       int
 	Editing      bool
 	Input        string
+	InputEdit    TextEdit
 	ConfirmReset bool
 	SavedFlash   bool
 	ASCII        bool
@@ -58,6 +59,7 @@ func (v *SystemConfigView) HandleEsc() bool {
 	if v.Editing {
 		v.Editing = false
 		v.Input = ""
+		v.InputEdit.Cursor = 0
 		return true
 	}
 	return false
@@ -65,21 +67,13 @@ func (v *SystemConfigView) HandleEsc() bool {
 
 func (v *SystemConfigView) BeginWorkDirEdit(cfg config.Config) {
 	v.Input = cfg.WorkDir
+	v.InputEdit.End(v.Input)
 	v.Editing = true
 	v.SavedFlash = false
 }
 
 func (v *SystemConfigView) TextKey(msg tea.KeyMsg) {
-	switch msg.Type {
-	case tea.KeyBackspace, tea.KeyDelete:
-		v.Input = dropLastRune(v.Input)
-	case tea.KeyCtrlU:
-		v.Input = ""
-	case tea.KeySpace:
-		v.Input += " "
-	case tea.KeyRunes:
-		v.Input += string(msg.Runes)
-	}
+	v.InputEdit.HandleKey(&v.Input, msg, nil)
 }
 
 func (v SystemConfigView) RenderLines(w, h int, pal theme.Palette, cfg config.Config, focused bool) []string {
@@ -95,10 +89,12 @@ func (v SystemConfigView) RenderLines(w, h int, pal theme.Palette, cfg config.Co
 	}
 	if v.Editing {
 		return RenderPrompt(PromptOpts{
-			Title:    "Working Dir",
-			Subtitle: "Path for captures, recordings, user files:",
-			Value:    v.Input,
-			Focused:  focused,
+			Title:     "Working Dir",
+			Subtitle:  "Path for captures, recordings, user files:",
+			Value:     v.Input,
+			Cursor:    v.InputEdit.Cursor,
+			CursorSet: true,
+			Focused:   focused,
 		}, w, h, pal, v.Marquee)
 	}
 

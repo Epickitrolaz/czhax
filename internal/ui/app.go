@@ -4551,18 +4551,10 @@ func (m AppModel) handleBluetoothEmuDirectKey(msg tea.KeyMsg) (tea.Model, tea.Cm
 			}
 			v.Mode = btEmuSetup
 			v.InputBuf = ""
+			v.Edit.Cursor = 0
 			return m, m.resetMarquee()
-		case "backspace":
-			if len(v.InputBuf) > 0 {
-				rs := []rune(v.InputBuf)
-				v.InputBuf = string(rs[:len(rs)-1])
-			}
 		default:
-			if msg.Type == tea.KeySpace {
-				v.InputBuf += " "
-			} else if len(msg.Runes) > 0 {
-				v.InputBuf += string(msg.Runes)
-			}
+			v.Edit.HandleKey(&v.InputBuf, msg, nil)
 		}
 		return m, nil
 	}
@@ -4592,23 +4584,15 @@ func (m AppModel) handleBluetoothEmuDirectKey(msg tea.KeyMsg) (tea.Model, tea.Cm
 		case "enter":
 			txt := v.InputBuf
 			v.InputBuf = ""
+			v.Edit.Cursor = 0
 			if txt != "" {
 				v.SendCmd(bluetooth.EmuCommand{Op: "text", Text: txt})
 				v.LastSent = txt
 			}
 			v.SubMode = btEmuCtrlMenu
 			return m, m.resetMarquee()
-		case "backspace":
-			if len(v.InputBuf) > 0 {
-				rs := []rune(v.InputBuf)
-				v.InputBuf = string(rs[:len(rs)-1])
-			}
 		default:
-			if msg.Type == tea.KeySpace {
-				v.InputBuf += " "
-			} else if len(msg.Runes) > 0 {
-				v.InputBuf += string(msg.Runes)
-			}
+			v.Edit.HandleKey(&v.InputBuf, msg, nil)
 		}
 		return m, nil
 
@@ -4809,6 +4793,7 @@ func (m AppModel) handleBluetoothEmuKey(k string) (tea.Model, tea.Cmd) {
 					v.SubMode = btEmuCtrlLiveKB
 				case emuActSendText:
 					v.InputBuf = ""
+					v.Edit.Cursor = 0
 					v.SubMode = btEmuCtrlSendText
 				case emuActMacros:
 					v.SubMode = btEmuCtrlMacros
@@ -4902,6 +4887,7 @@ func (m AppModel) handleBluetoothEmuKey(k string) (tea.Model, tea.Cmd) {
 			v.CycleProfile(1)
 		case emuFieldName:
 			v.InputBuf = v.CustomName
+			v.Edit.End(v.InputBuf)
 			v.Mode = btEmuEditName
 		case emuFieldAdapter:
 			v.CycleAdapter(1)
@@ -4915,9 +4901,11 @@ func (m AppModel) handleBluetoothEmuKey(k string) (tea.Model, tea.Cmd) {
 				preset := bluetooth.EmuCoDPresets[clampIndex(v.CoDPresetIdx, len(bluetooth.EmuCoDPresets))]
 				v.InputBuf = fmt.Sprintf("0x%06X", preset.CoD)
 			}
+			v.Edit.End(v.InputBuf)
 			v.Mode = btEmuEditCoD
 		case emuFieldCustomUUID:
 			v.InputBuf = v.CustomUUID
+			v.Edit.End(v.InputBuf)
 			v.Mode = btEmuEditUUID
 		case emuFieldMonitor:
 			v.MonitorAudio = !v.MonitorAudio

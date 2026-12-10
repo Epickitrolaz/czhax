@@ -75,6 +75,7 @@ type FilesView struct {
 	DeleteEntry files.Entry
 	InputAction filesInputAction
 	Input       string
+	InputEdit   TextEdit
 	InputPrompt string
 
 	Recording     bool
@@ -160,6 +161,7 @@ func (v *FilesView) HandleEsc() bool {
 	case filesModeDelete, filesModeInput:
 		v.Mode = filesModeList
 		v.Input = ""
+		v.InputEdit.Cursor = 0
 		return true
 	case filesModeRecord:
 		if v.Recording {
@@ -284,6 +286,7 @@ func (v *FilesView) BeginInput(action filesInputAction) {
 		v.InputPrompt = "Rename " + e.Name + ":"
 		v.Input = e.Name
 	}
+	v.InputEdit.End(v.Input)
 }
 
 func (v *FilesView) ConfirmInput() error {
@@ -326,6 +329,7 @@ func (v *FilesView) ConfirmInput() error {
 		v.selectName(name)
 	}
 	v.Input = ""
+	v.InputEdit.Cursor = 0
 	return nil
 }
 
@@ -624,17 +628,7 @@ func (v *FilesView) InputKey(msg tea.KeyMsg) bool {
 	if v.Mode != filesModeInput {
 		return false
 	}
-	switch msg.Type {
-	case tea.KeyBackspace, tea.KeyDelete:
-		v.Input = dropLastRune(v.Input)
-	case tea.KeyCtrlU:
-		v.Input = ""
-	case tea.KeySpace:
-		v.Input += " "
-	case tea.KeyRunes:
-		v.Input += string(msg.Runes)
-	}
-	return true
+	return v.InputEdit.HandleKey(&v.Input, msg, nil) || true
 }
 
 func (v FilesView) RenderLines(w, h int, pal theme.Palette, focused bool) []string {
@@ -888,10 +882,12 @@ func (v FilesView) renderInput(w, h int, pal theme.Palette) []string {
 		title = "Rename"
 	}
 	return RenderPrompt(PromptOpts{
-		Title:    DrillTitle(title, v.ASCII),
-		Subtitle: v.InputPrompt,
-		Value:    v.Input,
-		Focused:  true,
+		Title:     DrillTitle(title, v.ASCII),
+		Subtitle:  v.InputPrompt,
+		Value:     v.Input,
+		Cursor:    v.InputEdit.Cursor,
+		CursorSet: true,
+		Focused:   true,
 	}, w, h, pal, v.Marquee)
 }
 

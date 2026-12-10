@@ -218,18 +218,14 @@ func (m AppModel) handleWifiSpamTextKey(k string, msg tea.KeyMsg) (tea.Model, te
 	case "enter":
 		v.CommitEdit()
 		return m, nil
+	case "left", "right", "home", "end", "ctrl+a", "ctrl+e", "delete", "ctrl+u":
+		v.Edit.HandleKey(&v.Input, msg, nil)
+		return m, nil
 	case "backspace":
-		rs := []rune(v.Input)
-		if len(rs) > 0 {
-			v.Input = string(rs[:len(rs)-1])
-		}
+		v.Edit.HandleKey(&v.Input, msg, nil)
 		return m, nil
 	}
-	if msg.Type == tea.KeySpace {
-		v.Input += " "
-	} else if len(msg.Runes) > 0 {
-		v.Input += string(msg.Runes)
-	}
+	v.Edit.HandleKey(&v.Input, msg, nil)
 	return m, nil
 }
 
@@ -370,18 +366,13 @@ func (m AppModel) handleWifiEvilTextKey(k string, msg tea.KeyMsg) (tea.Model, te
 				return m, m.setStatus("DNS rule saved")
 			}
 			return m, nil
-		case "backspace":
-			rs := []rune(v.Input)
-			if len(rs) > 0 {
-				v.Input = string(rs[:len(rs)-1])
-				v.InputErr = ""
-			}
+		case "backspace", "delete", "ctrl+u", "left", "right", "home", "end", "ctrl+a", "ctrl+e":
+			v.Edit.HandleKey(&v.Input, msg, nil)
+			v.InputErr = ""
 			return m, nil
 		}
-		if len(msg.Runes) > 0 {
-			v.Input += string(msg.Runes)
-			v.InputErr = ""
-		}
+		v.Edit.HandleKey(&v.Input, msg, nil)
+		v.InputErr = ""
 		return m, nil
 	}
 	switch k {
@@ -391,18 +382,11 @@ func (m AppModel) handleWifiEvilTextKey(k string, msg tea.KeyMsg) (tea.Model, te
 	case "enter":
 		v.CommitEdit()
 		return m, nil
-	case "backspace":
-		rs := []rune(v.Input)
-		if len(rs) > 0 {
-			v.Input = string(rs[:len(rs)-1])
-		}
+	case "backspace", "delete", "ctrl+u", "left", "right", "home", "end", "ctrl+a", "ctrl+e":
+		v.Edit.HandleKey(&v.Input, msg, nil)
 		return m, nil
 	}
-	if msg.Type == tea.KeySpace {
-		v.Input += " "
-	} else if len(msg.Runes) > 0 {
-		v.Input += string(msg.Runes)
-	}
+	v.Edit.HandleKey(&v.Input, msg, nil)
 	return m, nil
 }
 

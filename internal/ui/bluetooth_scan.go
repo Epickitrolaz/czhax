@@ -126,6 +126,7 @@ type BluetoothScanView struct {
 	CWStartTap     bool
 	CWTarget       string
 	CWTargetInput  string
+	Edit           TextEdit
 	CWAudio        []files.Entry
 	CWAudioCur     int
 	CWRecord       bool
@@ -410,22 +411,14 @@ func (v BluetoothScanView) SelectedCW() (cwActionKind, bool) {
 
 func (v *BluetoothScanView) StartCWTargetEdit() {
 	v.CWTargetInput = v.CWTarget
+	v.Edit.End(v.CWTargetInput)
 	v.Mode = btModeCWTarget
 	v.Note = ""
 	v.NoteIsErr = false
 }
 
 func (v *BluetoothScanView) HandleCWTargetKey(msg tea.KeyMsg) {
-	switch msg.Type {
-	case tea.KeyBackspace, tea.KeyDelete:
-		v.CWTargetInput = dropLastRune(v.CWTargetInput)
-	case tea.KeyCtrlU:
-		v.CWTargetInput = ""
-	case tea.KeySpace:
-		v.CWTargetInput += " "
-	case tea.KeyRunes:
-		v.CWTargetInput += string(msg.Runes)
-	}
+	v.Edit.HandleKey(&v.CWTargetInput, msg, nil)
 }
 
 func (v *BluetoothScanView) ConfirmCWTarget() bool {
@@ -1309,11 +1302,13 @@ func (v BluetoothScanView) renderCWTarget(w, h int, pal theme.Palette) []string 
 		errMsg = v.Note
 	}
 	return RenderPrompt(PromptOpts{
-		Title:    DrillTitle("Carwhisperer Target", v.ASCII),
-		Subtitle: "AA:BB:CC:DD:EE:FF",
-		Value:    v.CWTargetInput,
-		Err:      errMsg,
-		Focused:  true,
+		Title:     DrillTitle("Carwhisperer Target", v.ASCII),
+		Subtitle:  "AA:BB:CC:DD:EE:FF",
+		Value:     v.CWTargetInput,
+		Cursor:    v.Edit.Cursor,
+		CursorSet: true,
+		Err:       errMsg,
+		Focused:   true,
 	}, w, h, pal, v.Marquee)
 }
 

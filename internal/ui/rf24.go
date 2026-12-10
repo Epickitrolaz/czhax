@@ -55,6 +55,7 @@ type G24View struct {
 	// Shared manual prompt (used by Mouse Channel/Prefix and Jam Channel)
 	EditKind    g24EditKind
 	PromptInput string
+	PromptEdit  TextEdit
 	PromptErr   string
 
 	// Spec tab (RPD spectrum / waterfall entry tab)
@@ -108,7 +109,6 @@ type G24View struct {
 	MouseSel        int
 	MouseErr        string
 	MouseMsg        string
-	MouseConfirm    bool
 
 	// Jam tab (fully customizable TX modes: range/start/end/step/list/hop/order/cal/power)
 	JamCursor          int
@@ -134,16 +134,15 @@ type G24View struct {
 	JamHopIdx          int
 	JamHopCustomUS     int // <0 = use NRF24JamHopOptionsUS[JamHopIdx], >=0 = custom us
 	JamPowerIdx        int // 0 = -18 dBm (PA_MIN)
-	JamActive      bool
-	JamSeq         int
-	JamCxl         context.CancelFunc
-	JamCh          chan g24JamUpdate
-	JamSent        int
-	JamPassLen     int
-	JamCurCh       int
-	JamStart       time.Time
-	JamErr         string
-	JamConfirm     bool
+	JamActive          bool
+	JamSeq             int
+	JamCxl             context.CancelFunc
+	JamCh              chan g24JamUpdate
+	JamSent            int
+	JamPassLen         int
+	JamCurCh           int
+	JamStart           time.Time
+	JamErr             string
 
 	// Terminal pixel capabilities injected by AppModel for Sixel/TrueColor waterfall.
 	Caps      TermCaps
@@ -276,6 +275,7 @@ func (v *G24View) BeginEdit(kind g24EditKind) {
 	default:
 		v.PromptInput = ""
 	}
+	v.PromptEdit.End(v.PromptInput)
 }
 
 func (v *G24View) newBus() subghz.Bus {
@@ -728,10 +728,6 @@ func (v *G24View) HandleEsc() bool {
 		v.PromptErr = ""
 		return true
 	}
-	if v.JamConfirm {
-		v.JamConfirm = false
-		return true
-	}
 	if v.JamPresetDeleteIdx >= 0 {
 		v.JamPresetDeleteIdx = -1
 		return true
@@ -746,10 +742,6 @@ func (v *G24View) HandleEsc() bool {
 	}
 	if v.JamShowList {
 		v.JamShowList = false
-		return true
-	}
-	if v.MouseConfirm {
-		v.MouseConfirm = false
 		return true
 	}
 	if v.JamActive {
@@ -829,11 +821,13 @@ func (v G24View) renderPrompt(w, h int, pal theme.Palette, focused bool) []strin
 		subtitle = "New name (max 24 chars)"
 	}
 	return RenderPrompt(PromptOpts{
-		Title:    DrillTitle(title, v.ASCII),
-		Subtitle: subtitle,
-		Value:    v.PromptInput,
-		Err:      v.PromptErr,
-		Focused:  focused,
+		Title:     DrillTitle(title, v.ASCII),
+		Subtitle:  subtitle,
+		Value:     v.PromptInput,
+		Cursor:    v.PromptEdit.Cursor,
+		CursorSet: true,
+		Err:       v.PromptErr,
+		Focused:   focused,
 	}, w, h, pal, v.Marquee)
 }
 
@@ -1001,18 +995,6 @@ func (v G24View) renderMouse(w, h int, pal theme.Palette, focused bool) []string
 	warn := styleWarningBold(pal)
 	ok := styleSuccess(pal)
 	errSt := styleDanger(pal)
-
-	if v.MouseConfirm {
-		return RenderConfirm(ConfirmOpts{
-			Title:   "MouseJack Replay",
-			Warning: "Inject HID frame at -18 dBm",
-			Detail:  fmt.Sprintf("ch%d (%dM) · prefix %04X", v.Cfg.Channel, 2400+v.Cfg.Channel, v.SniffPrefix),
-			Safety:  "Only test devices you own",
-			Verb:    "Send",
-			Focused: focused,
-			ASCII:   v.ASCII,
-		}, w, h, pal, v.Marquee)
-	}
 
 	const labelW = 7
 	if v.MouseAuto {
@@ -1236,14 +1218,6 @@ func (v G24View) renderJam(w, h int, pal theme.Palette, focused bool) []string {
 	}
 	listMode := v.JamMode == subghz.JamList
 	listChans := v.EffectiveJamList()
-	seqCount := max(1, len(v.JamSequence()))
-
-	rangeDesc := fmt.Sprintf("ch%d-%d/%d (%d ch)", start, end, step, seqCount)
-	if v.JamMode == subghz.JamCarrier || (start == end && !listMode) {
-		rangeDesc = fmt.Sprintf("ch%d (%d MHz)", start, 2400+start)
-	} else if listMode {
-		rangeDesc = fmt.Sprintf("%d-ch list (%d-%dM)", len(listChans), 2400+start, 2400+end)
-	}
 
 	if v.JamPresetDeleteIdx >= 0 {
 		target := v.JamPresetStore.ByIndex(v.JamPresetDeleteIdx)
@@ -1337,22 +1311,6 @@ func (v G24View) renderJam(w, h int, pal theme.Palette, focused bool) []string {
 			}
 		}
 		return v.Marquee.SplitLinesPadded(lines, w, h)
-	}
-
-	if v.JamConfirm {
-		detail := fmt.Sprintf("%s · %s · hop %s", modeName, pwr.String(), hopShort)
-		if v.JamMode != subghz.JamCarrier && seqCount > 1 {
-			detail = fmt.Sprintf("%s · %s · %s", modeName, hopShort, subghz.JamOrderName(v.JamOrder))
-		}
-		return RenderConfirm(ConfirmOpts{
-			Title:   "Start 2.4GHz Jam",
-			Warning: "Transmit RF interference on " + rangeDesc,
-			Detail:  detail,
-			Safety:  "Antenna attached · Authorized testing only",
-			Verb:    "Jam",
-			Focused: focused,
-			ASCII:   v.ASCII,
-		}, w, h, pal, v.Marquee)
 	}
 
 	lines := []string{PaneHeaderMarquee("2.4G Jam", v.badge(v.JamActive, pal), w, pal, v.Marquee)}

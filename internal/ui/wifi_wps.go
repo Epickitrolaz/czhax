@@ -244,6 +244,7 @@ func (v WifiScanView) SelectedWPSMethod() (wpsMethod, bool) {
 func (v *WifiScanView) StartWPSPin() {
 	v.Mode = scanModeWPSPin
 	v.WPSPinInput = ""
+	v.Edit.End(v.WPSPinInput)
 	v.WPSNote = ""
 }
 
@@ -466,11 +467,13 @@ func (v WifiScanView) renderWPSMenu(w, h int, pal theme.Palette, focused bool) [
 func (v WifiScanView) renderWPSPin(w, h int, pal theme.Palette) []string {
 	net, _ := v.SelectedNetwork()
 	return RenderPrompt(PromptOpts{
-		Title:    DrillTitle("WPS PIN · "+net.DisplaySSID(), v.ASCII),
-		Subtitle: "Enter WPS PIN (4/8 digits):",
-		Value:    v.WPSPinInput,
-		Err:      v.WPSNote,
-		Focused:  true,
+		Title:     DrillTitle("WPS PIN · "+net.DisplaySSID(), v.ASCII),
+		Subtitle:  "Enter WPS PIN (4/8 digits):",
+		Value:     v.WPSPinInput,
+		Cursor:    v.Edit.Cursor,
+		CursorSet: true,
+		Err:       v.WPSNote,
+		Focused:   true,
 	}, w, h, pal, v.Marquee)
 }
 
