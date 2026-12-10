@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -714,6 +715,27 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 		}
 
 	case SubTabSaved:
+		if m.SubGHz.SavedDelete {
+			switch k {
+			case "y", "enter", " ":
+				m.SubGHz.SavedDelete = false
+				if m.SubGHz.SavedIdx < len(m.SubGHz.Files) {
+					f := m.SubGHz.Files[m.SubGHz.SavedIdx]
+					if err := subghz.DeleteSubFile(f.Path); err != nil {
+						m.SubGHz.PlayErr = err.Error()
+					} else {
+						m.SubGHz.SavedDetail = false
+						m.SubGHz.RefreshFiles()
+						m.SubGHz.PlayMsg = "Deleted"
+						return m, m.setStatus("Deleted " + filepath.Base(f.Path))
+					}
+				}
+				return m, nil
+			case "n", "esc":
+				m.SubGHz.SavedDelete = false
+			}
+			return m, nil
+		}
 		if m.SubGHz.SavedDetail {
 			if m.SubGHz.SavedIdx < len(m.SubGHz.Files) {
 				f := m.SubGHz.Files[m.SubGHz.SavedIdx]
@@ -786,13 +808,7 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 					m.SubGHz.PlayMsg = ""
 					return m, playSubRawCmd(m.SubGHz.newBus(), p, f.Raw, m.SubGHz.TXPowerIdx)
 				case "x":
-					if err := subghz.DeleteSubFile(f.Path); err != nil {
-						m.SubGHz.PlayErr = err.Error()
-					} else {
-						m.SubGHz.SavedDetail = false
-						m.SubGHz.RefreshFiles()
-						m.SubGHz.PlayMsg = "Deleted"
-					}
+					m.SubGHz.SavedDelete = true
 				}
 			}
 			return m, nil
@@ -984,6 +1000,9 @@ func (m AppModel) startSubProbe() (AppModel, tea.Cmd) {
 func (m AppModel) subHints() []Hint {
 	if m.SubGHz.EditingFreq {
 		return []Hint{{Key: "Ent", Desc: "set"}, {Key: "Esc", Desc: "cancel"}}
+	}
+	if m.SubGHz.SavedDelete {
+		return []Hint{{Key: "y/Ent", Desc: "delete"}, {Key: "n/Esc", Desc: "cancel"}}
 	}
 	tab := SubGHzTab(m.ActiveTabs[ViewSubGHz])
 	switch tab {

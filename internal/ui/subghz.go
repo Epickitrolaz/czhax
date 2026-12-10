@@ -88,6 +88,7 @@ type SubGHzView struct {
 	Files         []subghz.SubFile
 	SavedIdx      int
 	SavedDetail   bool
+	SavedDelete   bool
 	SavedDecode   bool
 	TXPowerIdx    int // 0 = -30 dBm (default), up to +10 dBm
 	SavedEmulate  bool
@@ -617,6 +618,10 @@ func (v *SubGHzView) HandleEsc() bool {
 		v.SavedDecode = false
 		return true
 	}
+	if v.SavedDelete {
+		v.SavedDelete = false
+		return true
+	}
 	if v.SavedDetail {
 		v.SavedDetail = false
 		return true
@@ -834,6 +839,19 @@ func (v SubGHzView) renderSaved(w, h int, pal theme.Palette, focused bool) []str
 	ok := styleSuccess(pal)
 	warn := styleWarningBold(pal)
 	errSt := styleDanger(pal)
+
+	if v.SavedDelete && v.SavedDetail && v.SavedIdx < len(v.Files) {
+		f := v.Files[v.SavedIdx]
+		return RenderConfirm(ConfirmOpts{
+			Title:   DrillTitle("Delete Capture", v.ASCII),
+			Warning: "Permanently delete " + filepath.Base(f.Path),
+			Detail:  fmt.Sprintf("%.2f MHz · %d pulses", f.FrequencyMHz(), len(f.Raw)),
+			Safety:  "This cannot be undone",
+			Verb:    "Delete",
+			Focused: focused,
+			ASCII:   v.ASCII,
+		}, w, h, pal, v.Marquee)
+	}
 
 	if v.SavedDetail && v.SavedIdx < len(v.Files) {
 		f := v.Files[v.SavedIdx]

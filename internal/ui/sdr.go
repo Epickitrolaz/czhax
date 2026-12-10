@@ -167,22 +167,23 @@ type SDRView struct {
 	Marquee   Marquee
 
 	// Radio tuner state
-	RadioMode    sdrRadioMode
-	RadioFreqHz  int64
-	RadioStepIdx int
-	RadioMod     sdr.DemodMode
-	RadioBwHz    int
-	RadioGainIdx int
-	RadioSquelch int
-	PresetIdx    int
-	Presets      []sdr.Preset
-	Bookmarks    []sdr.Preset
-	RadioCursor  int
-	RunCursor    int
-	PresetCursor int
-	Input        string
-	Edit         TextEdit
-	InputErr     string
+	RadioMode      sdrRadioMode
+	RadioFreqHz    int64
+	RadioStepIdx   int
+	RadioMod       sdr.DemodMode
+	RadioBwHz      int
+	RadioGainIdx   int
+	RadioSquelch   int
+	PresetIdx      int
+	Presets        []sdr.Preset
+	Bookmarks      []sdr.Preset
+	RadioCursor    int
+	RunCursor      int
+	PresetCursor   int
+	BookmarkDelete bool
+	Input          string
+	Edit           TextEdit
+	InputErr       string
 
 	RadioActive  bool
 	RadioSeq     int
@@ -434,6 +435,10 @@ func (v *SDRView) SetProbeResult(st sdr.ProbeStatus) {
 }
 
 func (v *SDRView) HandleEsc() bool {
+	if v.BookmarkDelete {
+		v.BookmarkDelete = false
+		return true
+	}
 	switch v.Tab {
 	case SDRTabRadio:
 		switch v.RadioMode {
@@ -716,6 +721,19 @@ func (v *SDRView) CommitSaveBookmark() error {
 	v.Note = "Saved " + name
 	v.NoteIsErr = false
 	return nil
+}
+
+// PendingBookmark returns the selected user bookmark that a delete would
+// remove.
+func (v SDRView) PendingBookmark() (string, bool) {
+	if v.RadioMode != sdrRadioPresets || len(v.Presets) == 0 {
+		return "", false
+	}
+	idx := clampIndex(v.PresetCursor, len(v.Presets))
+	if !v.Presets[idx].User || idx >= len(v.Bookmarks) {
+		return "", false
+	}
+	return v.Bookmarks[idx].Name, true
 }
 
 func (v *SDRView) DeleteSelectedBookmark() bool {
@@ -1534,6 +1552,20 @@ func (v SDRView) renderRadio(w, h int, pal theme.Palette, focused bool) []string
 	ok := styleSuccessBold(pal)
 	warn := styleWarningBold(pal)
 	bad := styleDangerBold(pal)
+
+	if v.BookmarkDelete {
+		if name, yes := v.PendingBookmark(); yes {
+			return RenderConfirm(ConfirmOpts{
+				Title:   DrillTitle("Delete Bookmark", v.ASCII),
+				Warning: "Remove bookmark " + name,
+				Safety:  "This cannot be undone",
+				Verb:    "Delete",
+				Focused: focused,
+				ASCII:   v.ASCII,
+			}, w, h, pal, v.Marquee)
+		}
+		v.BookmarkDelete = false
+	}
 
 	if v.RadioMode == sdrRadioEditFreq || v.RadioMode == sdrRadioSaveName {
 		title := DrillTitle("Tune Frequency (MHz)", v.ASCII)

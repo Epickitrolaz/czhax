@@ -303,6 +303,18 @@ func (m AppModel) handleWifiEvilKey(k string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if v.Mode == evilModeDNS {
+		if v.DNSDeleteConfirm {
+			switch k {
+			case "y", "enter", " ":
+				v.DNSDeleteConfirm = false
+				if v.DeleteDNSRule() {
+					return m, m.setStatus("DNS rule deleted")
+				}
+			case "n", "esc":
+				v.DNSDeleteConfirm = false
+			}
+			return m, nil
+		}
 		switch {
 		case m.isUp(k):
 			if n := len(v.FilteredDNSRules()); n > 0 {
@@ -316,8 +328,8 @@ func (m AppModel) handleWifiEvilKey(k string) (tea.Model, tea.Cmd) {
 			v.BeginDNSEdit()
 			return m, nil
 		case k == "x" || k == "delete" || k == "backspace":
-			if v.DeleteDNSRule() {
-				return m, m.setStatus("DNS rule deleted")
+			if _, ok := v.SelectedDNSRule(); ok {
+				v.DNSDeleteConfirm = true
 			}
 		case k == "enter":
 			v.BeginDNSEdit()
@@ -416,6 +428,9 @@ func (m AppModel) wifiTabHints() []Hint {
 			return []Hint{{Key: "Ent", Desc: "save"}, {Key: "Esc", Desc: "cancel"}}
 		}
 		if m.WifiEvil.Mode == evilModeDNS {
+			if m.WifiEvil.DNSDeleteConfirm {
+				return []Hint{{Key: "y/Ent", Desc: "delete"}, {Key: "n/Esc", Desc: "cancel"}}
+			}
 			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "a", Desc: "add"}, {Key: "x", Desc: "del"}, {Key: "Esc", Desc: "back"}}
 		}
 		return []Hint{

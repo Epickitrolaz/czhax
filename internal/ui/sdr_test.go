@@ -228,6 +228,10 @@ func TestSDRBookmarksAndTuneFromSpec(t *testing.T) {
 	m = sendKey(m, "p")
 	m.SDR.PresetCursor = 0
 	m = sendKey(m, "x")
+	if !m.SDR.BookmarkDelete {
+		t.Fatalf("expected bookmark delete confirmation")
+	}
+	m = sendKey(m, "y")
 	if len(m.SDR.Bookmarks) != 0 {
 		t.Fatalf("expected bookmark deleted, got %+v", m.SDR.Bookmarks)
 	}

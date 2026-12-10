@@ -192,6 +192,10 @@ func TestEvilPortalAndDNSEditor(t *testing.T) {
 
 	// Deleting works and the config carries the rules + portal mode.
 	m = sendKey(m, "x")
+	if !m.WifiEvil.DNSDeleteConfirm {
+		t.Fatalf("expected DNS delete confirmation")
+	}
+	m = sendKey(m, "y")
 	if len(m.WifiEvil.DNSRules) != 0 {
 		t.Fatalf("rule not deleted: %+v", m.WifiEvil.DNSRules)
 	}
