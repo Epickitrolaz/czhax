@@ -616,6 +616,10 @@ func (m AppModel) handleSDRKey(k string) (tea.Model, tea.Cmd) {
 		}
 		if v.DecActive {
 			switch {
+			case k == "v":
+				if v.DecMode == sdr.DecodeADSB {
+					v.DecMap = !v.DecMap
+				}
 			case m.isUp(k):
 				v.MoveDecEvent(-1)
 			case m.isDown(k):
@@ -627,8 +631,12 @@ func (m AppModel) handleSDRKey(k string) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		if len(v.DecEvents) > 0 {
+		if len(v.DecEvents) > 0 && !v.DecMenu {
 			switch {
+			case k == "v":
+				if v.DecMode == sdr.DecodeADSB {
+					v.DecMap = !v.DecMap
+				}
 			case m.isUp(k):
 				v.MoveDecEvent(-1)
 			case m.isDown(k):
@@ -643,6 +651,9 @@ func (m AppModel) handleSDRKey(k string) (tea.Model, tea.Cmd) {
 				v.DecMode = sdr.CycleDecodeMode(v.DecMode, 1)
 				v.DecEvents = nil
 				v.DecErr = ""
+				if v.DecMode != sdr.DecodeADSB {
+					v.DecMap = false
+				}
 				return m, m.setStatus("Decoder " + v.DecMode.String())
 			}
 			return m, nil
@@ -656,6 +667,10 @@ func (m AppModel) handleSDRKey(k string) (tea.Model, tea.Cmd) {
 			v.AdjustDec(-1)
 		case m.isRight(k):
 			v.AdjustDec(1)
+		case k == "v":
+			if v.DecMode == sdr.DecodeADSB {
+				v.DecMap = !v.DecMap
+			}
 		case k == "enter" || k == " ":
 			if v.decFields()[clampIndex(v.DecCursor, len(v.decFields()))] == sdrDecFieldStart {
 				return m.startSDRDecode()
@@ -815,12 +830,30 @@ func (m AppModel) sdrHints() []Hint {
 			return []Hint{{Key: "Ent", Desc: "back"}, {Key: "Esc", Desc: "back"}}
 		}
 		if v.DecActive {
+			if v.DecMode == sdr.DecodeADSB {
+				key, desc := "v", "map"
+				if v.DecMap {
+					desc = "list"
+				}
+				return []Hint{{Key: "↑↓", Desc: "aircraft"}, {Key: "Ent", Desc: "info"}, {Key: key, Desc: desc}, {Key: "Esc", Desc: "stop"}}
+			}
 			return []Hint{{Key: "↑↓", Desc: "msg"}, {Key: "Ent", Desc: "info"}, {Key: "Esc", Desc: "stop"}}
 		}
 		if len(v.DecEvents) > 0 {
-			return []Hint{{Key: "↑↓", Desc: "msg"}, {Key: "Ent", Desc: "info"}, {Key: "s", Desc: "again"}, {Key: "m", Desc: "mode"}, {Key: "Esc", Desc: "tabs"}}
+			if v.DecMode == sdr.DecodeADSB {
+				key, desc := "v", "map"
+				if v.DecMap {
+					desc = "list"
+				}
+				return []Hint{{Key: "↑↓", Desc: "aircraft"}, {Key: "Ent", Desc: "info"}, {Key: key, Desc: desc}, {Key: "s", Desc: "again"}, {Key: "Esc", Desc: "menu"}}
+			}
+			return []Hint{{Key: "↑↓", Desc: "msg"}, {Key: "Ent", Desc: "info"}, {Key: "s", Desc: "again"}, {Key: "m", Desc: "mode"}, {Key: "Esc", Desc: "menu"}}
 		}
-		return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "←→", Desc: "chg"}, {Key: "Ent", Desc: "start"}, {Key: "Esc", Desc: "tabs"}}
+		hints := []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "←→", Desc: "chg"}, {Key: "Ent", Desc: "start"}, {Key: "Esc", Desc: "tabs"}}
+		if v.DecMode == sdr.DecodeADSB {
+			hints = append(hints[:3], append([]Hint{{Key: "v", Desc: "map"}}, hints[3:]...)...)
+		}
+		return hints
 
 	default:
 		switch v.RadioMode {

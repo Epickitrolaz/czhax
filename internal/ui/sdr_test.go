@@ -753,14 +753,29 @@ func TestSDRNoDongleAndDVBStatus(t *testing.T) {
 			ProductID: "2838",
 			Product:   "RTL2838UHIDIR",
 			DVBDriver: true,
+			ClaimErr:  "usb_claim_interface error -6",
 		}},
 		Tools: sdr.Tools{RTLFM: "/usr/bin/rtl_fm"},
 	})
 	out2 := m.View()
-	if !strings.Contains(out2, "DVB busy") {
-		t.Fatalf("expected DVB busy warning in:\n%s", out2)
+	if !strings.Contains(out2, "DVB driver") {
+		t.Fatalf("expected a DVB hint in:\n%s", out2)
 	}
-	assertFitsBounds(t, out2, 40, 10, "DVBBusy")
+	if strings.Contains(out2, "ERR") || strings.Contains(out2, "DVB busy") {
+		t.Fatalf("DVB should not be reported as a hard error:\n%s", out2)
+	}
+	assertFitsBounds(t, out2, 40, 10, "DVBHint")
+
+	// A real claim error without the DVB fallback remains an error.
+	m.SDR.SetProbeResult(sdr.ProbeStatus{
+		Devices: []sdr.USBDevice{{
+			Index: 0, Product: "RTL2838UHIDIR", ClaimErr: "usb_claim_interface error -6",
+		}},
+		Tools: sdr.Tools{RTLFM: "/usr/bin/rtl_fm"},
+	})
+	if !strings.Contains(m.View(), "ERR") {
+		t.Fatalf("expected a non-DVB claim error to stay ERR:\n%s", m.View())
+	}
 }
 
 func TestSDRWaterfallSixelAndTrueColor(t *testing.T) {

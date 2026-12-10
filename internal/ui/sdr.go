@@ -276,6 +276,8 @@ type SDRView struct {
 	DecEvents   []sdr.DecodeEvent
 	DecCursorEv int
 	DecDetail   bool
+	DecMap      bool
+	DecMenu     bool
 	DecErr      string
 	DecStatus   string
 	DecStarted  time.Time
@@ -507,6 +509,18 @@ func (v *SDRView) HandleEsc() bool {
 		}
 		if v.DecActive {
 			v.StopDecode()
+			return true
+		}
+		if v.DecMenu {
+			// Second Esc leaves the decoder for the tab bar.
+			v.DecMenu = false
+			return false
+		}
+		if len(v.DecEvents) > 0 {
+			// Return to the decoder menu so another mode can be picked
+			// without leaving the SDR view. The last log is kept until the
+			// next run starts.
+			v.DecMenu = true
 			return true
 		}
 	}
@@ -1489,11 +1503,13 @@ func (v SDRView) dongleHeader(title string, w int, pal theme.Palette) string {
 		return PaneHeaderMarquee(msg, RenderBadge(BadgeErr, pal), w, pal, v.Marquee)
 	}
 	dev := v.Probe.Devices[clampIndex(v.DeviceIdx, len(v.Probe.Devices))]
-	if v.Probe.Err != "" && dev.ClaimErr != "" {
-		return PaneHeaderMarquee(v.Probe.Err, RenderBadge(BadgeErr, pal), w, pal, v.Marquee)
+	if dev.ClaimErr != "" && !dev.DVBDriver {
+		return PaneHeaderMarquee(dev.ClaimErr, RenderBadge(BadgeErr, pal), w, pal, v.Marquee)
 	}
 	if dev.DVBDriver {
-		return PaneHeaderMarquee(dev.Label()+" (DVB busy)", RenderBadge(BadgeErr, pal), w, pal, v.Marquee)
+		// Informational only: every capture path detaches the module first, so
+		// this is not an error state.
+		return PaneHeaderMarquee(dev.Label()+" · DVB driver", RenderInfoBadge("DVB", pal), w, pal, v.Marquee)
 	}
 	if v.Probe.Tools.RTLFM == "" {
 		return PaneHeaderMarquee(dev.Label()+" (no rtl_fm)", RenderBadge(BadgeIdle, pal), w, pal, v.Marquee)

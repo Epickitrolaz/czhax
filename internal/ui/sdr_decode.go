@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/czhax/czhax/internal/sdr"
 	"github.com/czhax/czhax/internal/theme"
 )
@@ -44,6 +45,9 @@ func (v *SDRView) AdjustDec(delta int) {
 		v.DecEvents = nil
 		v.DecDetail = false
 		v.DecErr = ""
+		if v.DecMode != sdr.DecodeADSB {
+			v.DecMap = false
+		}
 	case sdrDecFieldGain:
 		v.DecGainIdx = (clampIndex(v.DecGainIdx, len(sdr.GainOptions)) + delta + len(sdr.GainOptions)) % len(sdr.GainOptions)
 	}
@@ -62,6 +66,7 @@ func (v *SDRView) StartDecode() (context.Context, int, sdr.DecodeConfig, chan sd
 	v.DecErr = ""
 	v.DecStatus = ""
 	v.DecDetail = false
+	v.DecMenu = false
 	v.DecCursorEv = 0
 	cfg := sdr.DecodeConfig{
 		Mode:        v.DecMode,
@@ -157,6 +162,12 @@ func (v SDRView) renderDecode(w, h int, pal theme.Palette, focused bool) []strin
 	if v.DecDetail {
 		return v.renderDecodeDetail(w, h, pal)
 	}
+	if v.DecMenu {
+		return v.renderDecodeSetup(w, h, pal, focused)
+	}
+	if v.DecMap && v.DecMode == sdr.DecodeADSB {
+		return v.renderDecodeMap(w, h, pal)
+	}
 	if v.DecActive {
 		return v.renderDecodeLive(w, h, pal, focused)
 	}
@@ -164,6 +175,143 @@ func (v SDRView) renderDecode(w, h int, pal theme.Palette, focused bool) []strin
 		return v.renderDecodeResults(w, h, pal, focused)
 	}
 	return v.renderDecodeSetup(w, h, pal, focused)
+}
+
+// renderDecodeMap paints the embedded world land mask and every ADS-B
+// position fix, with the selected aircraft marked in inverse video.
+func (v SDRView) renderDecodeMap(w, h int, pal theme.Palette) []string {
+	count := 0
+	for _, ev := range v.DecEvents {
+		if ev.HasPos {
+			count++
+		}
+	}
+	var badge string
+	switch {
+	case v.DecActive:
+		badge = RenderBadge(BadgeRun, pal)
+	case count > 0:
+		badge = RenderInfoBadge(fmt.Sprintf("%d", count), pal)
+	default:
+		badge = RenderBadge(BadgeIdle, pal)
+	}
+	rows := []string{PaneHeaderMarquee("ADS-B map", badge, w, pal, v.Marquee)}
+	if h <= 1 {
+		return v.Marquee.SplitLinesPadded(rows, w, h)
+	}
+	info := v.decodeMapInfo(w, pal)
+	if h == 2 {
+		rows = append(rows, info)
+		return v.Marquee.SplitLinesPadded(rows, w, h)
+	}
+	mapH := h - 2
+	markers := make(map[int]int, len(v.DecEvents))
+	for i, ev := range v.DecEvents {
+		if !ev.HasPos {
+			continue
+		}
+		x, y := sdr.ProjectLatLon(ev.Lat, ev.Lon, w, mapH)
+		markers[y*w+x] = i
+	}
+	if sel, ok := v.selectedDecEvent(); ok && sel.HasPos {
+		x, y := sdr.ProjectLatLon(sel.Lat, sel.Lon, w, mapH)
+		markers[y*w+x] = v.DecCursorEv
+	}
+	for y := 0; y < mapH; y++ {
+		rows = append(rows, v.renderMapRow(y, w, mapH, markers, pal))
+	}
+	rows = append(rows, info)
+	return v.Marquee.SplitLinesPadded(rows, w, h)
+}
+
+func (v SDRView) renderMapRow(y, w, mapH int, markers map[int]int, pal theme.Palette) string {
+	const (
+		runWater = iota
+		runLand
+		runAircraft
+		runSelected
+	)
+	styleFor := func(class int) lipgloss.Style {
+		switch class {
+		case runLand:
+			return styleMuted(pal)
+		case runAircraft:
+			return styleSuccessBold(pal)
+		case runSelected:
+			return styleSelected(pal)
+		default:
+			return styleText(pal)
+		}
+	}
+	var b strings.Builder
+	var run strings.Builder
+	cur := -1
+	flush := func() {
+		if run.Len() == 0 {
+			return
+		}
+		b.WriteString(styleFor(cur).Render(run.String()))
+		run.Reset()
+	}
+	for x := 0; x < w; x++ {
+		class := runWater
+		ch := ' '
+		if idx, ok := markers[y*w+x]; ok {
+			ch = '▲'
+			class = runAircraft
+			if idx == v.DecCursorEv {
+				ch = '▸'
+				class = runSelected
+			}
+		} else {
+			mx := x * sdr.WorldMaskWidth / max(1, w)
+			my := y * sdr.WorldMaskHeight / max(1, mapH)
+			if sdr.WorldLand(mx, my) {
+				ch = '░'
+				class = runLand
+			}
+		}
+		if class != cur {
+			flush()
+			cur = class
+		}
+		run.WriteRune(ch)
+	}
+	flush()
+	return b.String()
+}
+
+func (v SDRView) decodeMapInfo(w int, pal theme.Palette) string {
+	muted := styleMuted(pal)
+	danger := styleDangerBold(pal)
+	labelW := 3
+	if v.DecErr != "" {
+		return PaneRowStyled("Sel", danger.Render(v.Marquee.Truncate(v.DecErr, max(6, w-labelW-2))), labelW, w, pal)
+	}
+	if ev, ok := v.selectedDecEvent(); ok {
+		name := ev.Callsign
+		if name == "" {
+			name = ev.Source
+		}
+		if name == "" {
+			name = ev.Title()
+		}
+		parts := []string{name}
+		if ev.AltFt >= 18000 {
+			parts = append(parts, fmt.Sprintf("FL%d", ev.AltFt/100))
+		} else if ev.AltFt != 0 {
+			parts = append(parts, sdr.FormatFeet(ev.AltFt))
+		}
+		if ev.SpeedKt > 0 {
+			parts = append(parts, sdr.FormatKnots(ev.SpeedKt))
+		}
+		return PaneRowStyled("Sel", styleText(pal).Render(v.Marquee.Truncate(strings.Join(parts, " · "), max(6, w-labelW-2))), labelW, w, pal)
+	}
+	msg := "Waiting for ADS-B frames..."
+	if !v.DecActive {
+		msg = "No aircraft positions"
+	}
+	return PaneRowStyled("Sel", muted.Render(msg), labelW, w, pal)
 }
 
 func (v SDRView) renderDecodeSetup(w, h int, pal theme.Palette, focused bool) []string {

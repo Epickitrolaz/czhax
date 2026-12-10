@@ -266,3 +266,24 @@ func TestAPRSDemodEndToEnd(t *testing.T) {
 		t.Fatalf("unexpected comment %q", ev.Info)
 	}
 }
+
+func TestWorldMaskAndProjection(t *testing.T) {
+	x, y := ProjectLatLon(48, 0, WorldMaskWidth, WorldMaskHeight)
+	if x != 48 || y != 11 {
+		t.Fatalf("unexpected Europe projection %d,%d", x, y)
+	}
+	if !WorldLand(x, y) {
+		t.Fatal("expected land near 48N 0E")
+	}
+	x, y = ProjectLatLon(0, -150, WorldMaskWidth, WorldMaskHeight)
+	if x != 8 || y != 24 {
+		t.Fatalf("unexpected Pacific projection %d,%d", x, y)
+	}
+	if WorldLand(x, y) {
+		t.Fatal("expected water near 0N 150W")
+	}
+	x, y = ProjectLatLon(-120, 300, 34, 8)
+	if x != 33 || y != 7 {
+		t.Fatalf("expected clamped projection, got %d,%d", x, y)
+	}
+}

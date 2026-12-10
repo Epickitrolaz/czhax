@@ -70,3 +70,58 @@ func TestSDRDecodeEventUpsert(t *testing.T) {
 		t.Fatalf("expected merge to retain altitude and add position: %+v", ev)
 	}
 }
+
+func TestSDRDecodeMapAndEscMenu(t *testing.T) {
+	m := newTestSDRApp(t, 53, 14)
+	m.ActiveTabs[ViewSDR] = int(SDRTabDecode)
+	m.SDR.Tab = SDRTabDecode
+	m.Focus = FocusContent
+	m.SDR.DecMode = sdr.DecodeADSB
+	m.SDR.DecActive = false
+	m.SDR.DecEvents = []sdr.DecodeEvent{{
+		Mode: sdr.DecodeADSB, Source: "4840D6", Callsign: "KLM1023",
+		Lat: 52.25, Lon: 4.5, HasPos: true, AltFt: 38000, SpeedKt: 450,
+	}}
+
+	// v opens the world map and keeps the frame bounds.
+	m = sendKey(m, "v")
+	if !m.SDR.DecMap {
+		t.Fatal("expected v to open the ADS-B map")
+	}
+	assertFitsBounds(t, m.View(), 53, 14, "SDR/Decode/Map")
+	m = sendKey(m, "v")
+	if m.SDR.DecMap {
+		t.Fatal("expected v to close the ADS-B map")
+	}
+
+	// Esc from the results returns to the decoder menu, not the tab bar.
+	m = sendKey(m, "esc")
+	if !m.SDR.DecMenu || m.Focus != FocusContent {
+		t.Fatalf("expected esc to open the decoder menu, menu=%v focus=%v", m.SDR.DecMenu, m.Focus)
+	}
+	assertFitsBounds(t, m.View(), 53, 14, "SDR/Decode/Menu")
+	// A second Esc leaves for the tab bar.
+	m = sendKey(m, "esc")
+	if m.Focus != FocusTabs || m.SDR.DecMenu {
+		t.Fatalf("expected second esc to return to tabs, menu=%v focus=%v", m.SDR.DecMenu, m.Focus)
+	}
+}
+
+func TestSDRDecodeMapBoundsAtSmallSizes(t *testing.T) {
+	for _, sz := range []struct {
+		name string
+		w, h int
+	}{{"40x10", 40, 10}, {"45x10", 45, 10}, {"53x14", 53, 14}} {
+		m := newTestSDRApp(t, sz.w, sz.h)
+		m.ActiveTabs[ViewSDR] = int(SDRTabDecode)
+		m.SDR.Tab = SDRTabDecode
+		m.Focus = FocusContent
+		m.SDR.DecMode = sdr.DecodeADSB
+		m.SDR.DecMap = true
+		m.SDR.DecEvents = []sdr.DecodeEvent{
+			{Mode: sdr.DecodeADSB, Source: "A1", Lat: -33.9, Lon: 18.4, HasPos: true, AltFt: 12000},
+			{Mode: sdr.DecodeADSB, Source: "B2", Lat: 51.5, Lon: -0.1, HasPos: true, SpeedKt: 220},
+		}
+		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/SDR/Decode/Map")
+	}
+}
