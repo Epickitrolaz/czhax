@@ -44,6 +44,13 @@ internal/
   oneshot/                 # Embedded OneShot-Extended snapshot (GPL-2.0, extracted to cache)
   localscan/ifaces.go      # WiFi, Ethernet, and USB tethering interface discovery
   localscan/nmap.go        # Nmap scan options, runner, and XML stream parser
+  localscan/vuln.go        # Automatic discovery + NSE vuln audit, findings, text reports
+  localscan/web.go         # Common HTTP service / default-path probe
+  sdr/adsb.go              # Mode S CRC, ADS-B fields and global CPR position decode
+  sdr/ais.go               # AIVDM/AIVDO sentence parser (position, static data)
+  sdr/aprs.go              # Bell 202 AFSK demod, HDLC/AX.25 and APRS position parser
+  sdr/worldmap.go          # Embedded 96x48 Natural Earth land mask + lat/lon projection
+  sdr/decode.go            # rtl_adsb / rtl_ais / rtl_fm decoder runners
   bluetooth/bluetooth.go   # HCI adapter telemetry from sysfs, hciconfig and bluetoothctl
   bluetooth/scan.go        # BLE/Classic device scan (bluetoothctl, hcitool fallback) + Fast Pair parsing
   bluetooth/attack.go      # Carwhisperer / WhisperPair / l2ping flood action dispatch
@@ -74,9 +81,14 @@ internal/
     wifi_wps.go            # WiFi -> WPS/OneShot menu, runner output, color modes
     wifi_spam.go           # WiFi -> Spam: SSID source, channel/rate/BSSID options, live stats
     wifi_evil.go           # WiFi -> Evil: twin setup (AP/uplink/NAT/portal/PMKID/deauth) + log
+    wifi_crack.go          # WiFi -> Crack: capture/wordlist/engine setup, live output, key result
+    wifi_crack_ctrl.go     # Crack runner messages, key handling and hints
     wifi_extra.go          # Spam/Evil key handling, privileged helper streaming
     local.go               # Local -> Scan interface picker, nmap options, live run, host details
     local_tap.go           # Local -> Tap: bridge two eth ports, record, DNS spoof portal
+    local_audit.go         # Local -> Audit: vuln/web setup, results, detail, save report
+    local_audit_ctrl.go    # Audit runners, key handling and hints
+    sdr_decode.go          # SDR -> Dec: ADS-B/AIS/APRS setup, live log, message detail
     bluetooth.go           # Status -> Bluetooth view
     bluetooth_scan.go      # BT -> Scan list/actions/detail/live attack output (Carwhisperer, WhisperPair, l2ping)
     files.go               # Files -> working-directory browser, text editor, image viewer, mic recorder

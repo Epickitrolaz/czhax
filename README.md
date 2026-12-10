@@ -67,9 +67,11 @@ Sidebar order: **Status, WiFi, Local, BT, IR, SubGHz, 2.4GHz, SDR, Files, System
 - **Colors**: `o` cycles SEC (red WPA3 → green open) or OneShot vulnerability coloring.
 - **Spam**: beacon flood from one SSID, numbered prefix (up to 1000) or file, any 2.4 GHz channel, random BSSID, 0–200 ms delay.
 - **Evil twin**: cloned SSID on an AP-capable adapter, optional NAT (WiFi/eth0/USB tether), pre-AP deauth + PMKID harvest, portal `off → login → custom`, DNS `host=ip` rules, submissions logged as JSONL. Headless: `czhax wifi spam|evil …`.
+- **Crack**: pick a capture from `~/czhax/captures`, auto-convert to hashcat 22000 with `hcxpcapngtool`, and run on-device with `hashcat` (falls back to `aircrack-ng`; on the 512 MB Cardputer `Auto` picks aircrack because hashcat's OpenCL compiler does not fit). Wordlists: a generated **Common 3k** list plus any `*.txt` dropped in `~/czhax/wordlists`; the recovered key and tool log stay on screen.
 
 ### Local
-- **Scan**: WiFi/Ethernet/USB-tether interfaces; `nmap` presets (host discovery, quick, `-sV`, `-A`, top 1000, full `-p-`); live host/port/MAC/vendor/OS parsing; targeted host scan.
+- **Scan**: WiFi/Ethernet/USB-tether interfaces; `nmap` presets (host discovery, quick, `-sV`, `-A`, top 1000, full `-p-`); live host/port/MAC/vendor/OS parsing; targeted host scan. `w` saves the host/port list as a text report in `~/czhax/reports`.
+- **Audit**: `Vulnerability scan` auto-discovers live hosts then runs `nmap` NSE `vuln,http-title,http-enum,http-headers` (top 200 ports, 24-host cap) and lists CVEs/severity findings; `Web services` probes the common admin ports and default paths (`/admin`, `/login`, `/cgi-bin/luci`, `/phpmyadmin/`, `/manager/html`, `/wp-login.php`, `/server-status`, …) for installed panels. `w` saves the full report.
 - **DHCP starvation**: raw `DHCPDISCOVER` with fresh random MACs, probe or flood, 1–250 req/s, live `sent/offers/unique/drops`; retries `EAGAIN/ENOBUFS` instead of aborting. `sudo czhax local dhcp …`
 - **Ethernet tap**: transparent two-port bridge (STP off, no addresses), built-in pcap recording and decoded log, live counters/top talker, passive DNS/HTTP/TLS-SNI/Basic-auth/form recon, optional DNS-spoof captive portal (`login` or `~/czhax/user/portal.html`), restores `br_netfilter` on stop.
 
@@ -106,6 +108,7 @@ Sidebar order: **Status, WiFi, Local, BT, IR, SubGHz, 2.4GHz, SDR, Files, System
 - **Waterfall** (`m` cycles Bars → Top 50 → Waterfall, `f` fullscreen): paints the full KMS pixel surface (318×156 in 53×14 fullscreen) with a live spectrum trace, scrolling 64-color history and a pixel crosshair. A single Sixel DCS is emitted per frame; 24-bit half-block and ASCII fallbacks are automatic when Sixel is unavailable.
 - **433**: `rtl_433` ISM decoder (433.92/315/868.3/915 MHz) with packet details and JSONL logging.
 - **Srv**: `rtl_tcp` IQ server with bind/port/freq/rate/gain. `czhax sdr serve …`
+- **Dec**: rtl_adsb Mode S/ADS-B (callsign, altitude, speed, CPR position) with `rtl_adsb`; AIS AIVDM (MMSI, vessel name, position, SOG/COG) through `rtl_ais`; APRS 1200 baud AX.25/AFSK decoded natively from `rtl_fm` audio (position, comment, digipeater path). `↑↓` browses messages, `Enter` opens details, `Esc`/`q` stops.
 
 ### Files
 - Browse `~/czhax` (configurable `work_dir`), folders first, sizes, nested navigation.
@@ -134,6 +137,7 @@ make build-all   # arm64, armv7, amd64 + SHA256
 
 - [OneShot-Extended](https://github.com/chkndrp/OneShot-Extended) is bundled as a pinned GPL-2.0 snapshot under `internal/oneshot/upstream` and run with `python3`; CZHax does not modify it.
 - Bluetooth uses native Carwhisperer sockets plus BlueZ `l2ping`/`btmgmt`/`gatttool`. WhisperPair is implemented in CZHax; no extra toolkit is downloaded.
+- ADS-B/AIS use the distro `rtl_adsb`/`rtl_ais` demodulators; APRS decoding is native CZHax code. WPA cracking uses distro `hashcat`/`aircrack-ng`; the built-in candidate list is generated locally.
 
 See [DESIGN.md](DESIGN.md) for the design language and [AGENTS.md](AGENTS.md) for the tab/view conventions.
 

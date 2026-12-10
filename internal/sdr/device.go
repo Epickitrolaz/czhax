@@ -109,6 +109,8 @@ type Tools struct {
 	RTLTest  string
 	RTLTCP   string
 	RTL433   string
+	RTLADSB  string
+	RTLAIS   string
 	Player   string
 }
 
@@ -148,6 +150,8 @@ func DiscoverTools() Tools {
 		RTLTest:  FindTool("rtl_test"),
 		RTLTCP:   FindTool("rtl_tcp"),
 		RTL433:   FindTool("rtl_433"),
+		RTLADSB:  FindTool("rtl_adsb"),
+		RTLAIS:   FindTool("rtl_ais"),
 	}
 	for _, p := range []string{"aplay", "pw-play", "ffplay", "mpv"} {
 		if path := FindTool(p); path != "" {
@@ -408,10 +412,8 @@ func Probe(ctx context.Context, skipRTLTest bool) ProbeStatus {
 
 	if len(st.Devices) == 0 {
 		st.Err = "No RTL-SDR USB dongle detected"
-	} else if st.Devices[0].ClaimErr != "" {
+	} else if st.Devices[0].ClaimErr != "" && !st.Devices[0].DVBDriver {
 		st.Err = st.Devices[0].ClaimErr
-	} else if st.Devices[0].DVBDriver {
-		st.Err = "DVB kernel driver bound (sudo modprobe -r dvb_usb_rtl28xxu)"
 	} else if tools.RTLFM == "" && tools.RTLSDR == "" {
 		st.Err = "rtl-sdr tools missing (apt install rtl-sdr)"
 	}

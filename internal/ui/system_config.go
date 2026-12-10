@@ -352,6 +352,10 @@ func (m AppModel) handleSystemConfigTextKey(k string, msg tea.KeyMsg) (tea.Model
 		m.BluetoothEmu.WorkDir = resolved
 		m.WifiEvil.BaseDir = resolved
 		m.WifiEvil.CaptureDir = workdir.Captures(resolved)
+		m.WifiCrack.WorkDir = resolved
+		m.WifiCrack.CaptureDir = workdir.Captures(resolved)
+		m.WifiCrack.WordlistDir = workdir.Wordlists(resolved)
+		m.WifiCrack.Reload()
 		m.SubGHz.Dir = workdir.SubGHz(resolved)
 		m.SubGHz.RefreshFiles()
 		m.G24GHz.LogDir = workdir.Captures(resolved)

@@ -447,12 +447,13 @@ type xmlNmapRun struct {
 }
 
 type xmlHost struct {
-	Status     xmlStatus       `xml:"status"`
-	Addresses  []xmlAddress    `xml:"address"`
-	Hostnames  []xmlHostname   `xml:"hostnames>hostname"`
-	ExtraPorts []xmlExtraPorts `xml:"ports>extraports"`
-	Ports      []xmlPort       `xml:"ports>port"`
-	OSMatches  []xmlOSMatch    `xml:"os>osmatch"`
+	Status      xmlStatus       `xml:"status"`
+	Addresses   []xmlAddress    `xml:"address"`
+	Hostnames   []xmlHostname   `xml:"hostnames>hostname"`
+	ExtraPorts  []xmlExtraPorts `xml:"ports>extraports"`
+	Ports       []xmlPort       `xml:"ports>port"`
+	OSMatches   []xmlOSMatch    `xml:"os>osmatch"`
+	HostScripts []xmlScript     `xml:"hostscript>script"`
 }
 
 type xmlExtraPorts struct {
@@ -477,10 +478,31 @@ type xmlHostname struct {
 }
 
 type xmlPort struct {
-	Protocol string     `xml:"protocol,attr"`
-	PortID   int        `xml:"portid,attr"`
-	State    xmlStatus  `xml:"state"`
-	Service  xmlService `xml:"service"`
+	Protocol string      `xml:"protocol,attr"`
+	PortID   int         `xml:"portid,attr"`
+	State    xmlStatus   `xml:"state"`
+	Service  xmlService  `xml:"service"`
+	Scripts  []xmlScript `xml:"script"`
+}
+
+// xmlScript captures an NSE script result, including the nested Lua tables
+// that structured scripts such as vulners emit.
+type xmlScript struct {
+	ID     string           `xml:"id,attr"`
+	Output string           `xml:"output,attr"`
+	Elems  []xmlScriptElem  `xml:"elem"`
+	Tables []xmlScriptTable `xml:"table"`
+}
+
+type xmlScriptTable struct {
+	Key    string           `xml:"key,attr"`
+	Elems  []xmlScriptElem  `xml:"elem"`
+	Tables []xmlScriptTable `xml:"table"`
+}
+
+type xmlScriptElem struct {
+	Key  string `xml:"key,attr"`
+	Text string `xml:",chardata"`
 }
 
 type xmlService struct {

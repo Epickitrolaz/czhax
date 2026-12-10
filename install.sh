@@ -381,7 +381,7 @@ setup_packages() {
     aircrack-ng hcxtools hcxdumptool mdk4 pixiewps reaver tshark nmap
     macchanger iw wireless-tools rfkill hostapd dnsmasq iptables iproute2 bluez bluez-tools
     bluez-deprecated-tools bettercap usbutils pciutils alsa-utils ffmpeg mpv
-    rtl-sdr rtl-433 gpiod python3-spidev python3-libgpiod
+    rtl-sdr rtl-ais rtl-433 hashcat gpiod python3-spidev python3-libgpiod
   )
   local avail=() p
   apt-get update -qq

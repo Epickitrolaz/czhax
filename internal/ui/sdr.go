@@ -21,6 +21,7 @@ const (
 	SDRTabSpec
 	SDRTabISM
 	SDRTabServer
+	SDRTabDecode
 )
 
 type sdrRadioMode int
@@ -263,6 +264,25 @@ type SDRView struct {
 	SrvErr      string
 	SrvClients  int
 	SrvLastLine string
+
+	// Decoder tab state (ADS-B / AIS / APRS)
+	DecMode     sdr.DecodeMode
+	DecGainIdx  int
+	DecCursor   int
+	DecActive   bool
+	DecSeq      int
+	DecCancel   context.CancelFunc
+	DecCh       chan sdr.DecodeEvent
+	DecEvents   []sdr.DecodeEvent
+	DecCursorEv int
+	DecDetail   bool
+	DecMap      bool
+	DecMenu     bool
+	DecErr      string
+	DecStatus   string
+	DecStarted  time.Time
+	DecElapsed  time.Duration
+	DecCount    int
 }
 
 func NewSDRView(workDir, captureDir, bookmarksPath string) SDRView {
@@ -288,6 +308,7 @@ func NewSDRView(workDir, captureDir, bookmarksPath string) SDRView {
 		SrvFreqHz:     100_000_000,
 		SrvRateIdx:    1, // 2.048M
 		SrvGainIdx:    0, // Auto
+		DecGainIdx:    0, // Auto
 	}
 	v.rebuildPresets()
 	return v
@@ -352,7 +373,7 @@ func (v SDRView) IsTextInput() bool {
 }
 
 func (v SDRView) AnyActive() bool {
-	return v.RadioActive || v.SpecActive || v.ISMActive || v.SrvActive
+	return v.RadioActive || v.SpecActive || v.ISMActive || v.SrvActive || v.DecActive
 }
 
 func (v *SDRView) StopRadio() {
@@ -386,11 +407,19 @@ func (v *SDRView) StopServer() {
 	}
 }
 
+func (v *SDRView) StopDecode() {
+	if v.DecCancel != nil {
+		v.DecCancel()
+		v.DecCancel = nil
+	}
+}
+
 func (v *SDRView) StopAll() {
 	v.StopRadio()
 	v.StopSpec()
 	v.StopISM()
 	v.StopServer()
+	v.StopDecode()
 }
 
 func (v *SDRView) SetProbeResult(st sdr.ProbeStatus) {
@@ -471,6 +500,32 @@ func (v *SDRView) HandleEsc() bool {
 		}
 		if v.SrvActive {
 			v.StopServer()
+			return true
+		}
+	case SDRTabDecode:
+		if v.DecDetail {
+			v.DecDetail = false
+			return true
+		}
+		if v.DecActive {
+			v.StopDecode()
+			return true
+		}
+		if v.DecMenu {
+			// Second Esc leaves the decoder for the tab bar.
+			v.DecMenu = false
+			return false
+		}
+		if v.DecMap && len(v.DecEvents) == 0 {
+			// Empty map opened from the setup form: close it back to the menu.
+			v.DecMap = false
+			return true
+		}
+		if len(v.DecEvents) > 0 {
+			// Return to the decoder menu so another mode can be picked
+			// without leaving the SDR view. The last log is kept until the
+			// next run starts.
+			v.DecMenu = true
 			return true
 		}
 	}
@@ -1434,6 +1489,8 @@ func (v SDRView) RenderLines(w, h int, pal theme.Palette, focused bool) []string
 		return v.renderISM(w, h, pal, focused)
 	case SDRTabServer:
 		return v.renderServer(w, h, pal, focused)
+	case SDRTabDecode:
+		return v.renderDecode(w, h, pal, focused)
 	default:
 		return v.renderRadio(w, h, pal, focused)
 	}
@@ -1451,11 +1508,13 @@ func (v SDRView) dongleHeader(title string, w int, pal theme.Palette) string {
 		return PaneHeaderMarquee(msg, RenderBadge(BadgeErr, pal), w, pal, v.Marquee)
 	}
 	dev := v.Probe.Devices[clampIndex(v.DeviceIdx, len(v.Probe.Devices))]
-	if v.Probe.Err != "" && dev.ClaimErr != "" {
-		return PaneHeaderMarquee(v.Probe.Err, RenderBadge(BadgeErr, pal), w, pal, v.Marquee)
+	if dev.ClaimErr != "" && !dev.DVBDriver {
+		return PaneHeaderMarquee(dev.ClaimErr, RenderBadge(BadgeErr, pal), w, pal, v.Marquee)
 	}
 	if dev.DVBDriver {
-		return PaneHeaderMarquee(dev.Label()+" (DVB busy)", RenderBadge(BadgeErr, pal), w, pal, v.Marquee)
+		// Informational only: every capture path detaches the module first, so
+		// this is not an error state.
+		return PaneHeaderMarquee(dev.Label()+" · DVB driver", RenderInfoBadge("DVB", pal), w, pal, v.Marquee)
 	}
 	if v.Probe.Tools.RTLFM == "" {
 		return PaneHeaderMarquee(dev.Label()+" (no rtl_fm)", RenderBadge(BadgeIdle, pal), w, pal, v.Marquee)

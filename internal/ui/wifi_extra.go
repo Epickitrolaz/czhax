@@ -422,6 +422,8 @@ func (m AppModel) wifiTabHints() []Hint {
 			{Key: "Ent", Desc: "ok"},
 			{Key: "Esc", Desc: "tabs"},
 		}
+	case WiFiTabCrack:
+		return m.wifiCrackHints()
 	case WiFiTabEvil:
 		if m.WifiEvil.Mode == evilModeRunning {
 			return []Hint{{Key: "Esc", Desc: "stop"}}

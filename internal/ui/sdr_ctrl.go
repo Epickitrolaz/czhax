@@ -58,6 +58,16 @@ type sdrSrvDoneMsg struct {
 	err error
 }
 
+type sdrDecodeEventMsg struct {
+	seq int
+	ev  sdr.DecodeEvent
+}
+
+type sdrDecodeDoneMsg struct {
+	seq int
+	err error
+}
+
 type sdrTickMsg struct{}
 
 func probeSDRCmd(skipRTLTest bool) tea.Cmd {
@@ -185,6 +195,40 @@ func waitSDRServerLineCmd(seq int, ch <-chan string) tea.Cmd {
 			return nil
 		}
 		return sdrSrvLineMsg{seq: seq, line: line}
+	}
+}
+
+func runSDRDecodeCmd(ctx context.Context, seq int, cfg sdr.DecodeConfig, ch chan sdr.DecodeEvent) tea.Cmd {
+	return func() tea.Msg {
+		defer close(ch)
+		err := sdr.RunDecode(ctx, cfg, func(ev sdr.DecodeEvent) {
+			select {
+			case ch <- ev:
+			default:
+				select {
+				case <-ch:
+				default:
+				}
+				select {
+				case ch <- ev:
+				default:
+				}
+			}
+		}, nil)
+		return sdrDecodeDoneMsg{seq: seq, err: err}
+	}
+}
+
+func waitSDRDecodeEventCmd(seq int, ch <-chan sdr.DecodeEvent) tea.Cmd {
+	if ch == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		ev, ok := <-ch
+		if !ok {
+			return nil
+		}
+		return sdrDecodeEventMsg{seq: seq, ev: ev}
 	}
 }
 
@@ -563,6 +607,83 @@ func (m AppModel) handleSDRKey(k string) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case SDRTabDecode:
+		if v.DecDetail {
+			if k == "enter" || k == "esc" || k == " " {
+				v.DecDetail = false
+			}
+			return m, nil
+		}
+		if v.DecActive {
+			switch {
+			case k == "v":
+				if v.DecMode == sdr.DecodeADSB {
+					v.DecMap = !v.DecMap
+				}
+			case m.isUp(k):
+				v.MoveDecEvent(-1)
+			case m.isDown(k):
+				v.MoveDecEvent(1)
+			case k == "enter":
+				if _, ok := v.selectedDecEvent(); ok {
+					v.DecDetail = true
+				}
+			}
+			return m, nil
+		}
+		if len(v.DecEvents) > 0 && !v.DecMenu {
+			switch {
+			case k == "v":
+				if v.DecMode == sdr.DecodeADSB {
+					v.DecMap = !v.DecMap
+				}
+			case m.isUp(k):
+				v.MoveDecEvent(-1)
+			case m.isDown(k):
+				v.MoveDecEvent(1)
+			case k == "enter" || k == " ":
+				if _, ok := v.selectedDecEvent(); ok {
+					v.DecDetail = true
+				}
+			case k == "s":
+				return m.startSDRDecode()
+			case k == "m":
+				v.DecMode = sdr.CycleDecodeMode(v.DecMode, 1)
+				v.DecEvents = nil
+				v.DecErr = ""
+				if v.DecMode != sdr.DecodeADSB {
+					v.DecMap = false
+				}
+				return m, m.setStatus("Decoder " + v.DecMode.String())
+			}
+			return m, nil
+		}
+		switch {
+		case m.isUp(k):
+			v.MoveDecCursor(-1)
+		case m.isDown(k):
+			v.MoveDecCursor(1)
+		case m.isLeft(k):
+			v.AdjustDec(-1)
+		case m.isRight(k):
+			v.AdjustDec(1)
+		case k == "v":
+			if v.DecMode == sdr.DecodeADSB {
+				v.DecMap = !v.DecMap
+				if len(v.DecEvents) > 0 {
+					// Show the previous log/map instead of leaving the key
+					// without a visible effect while the menu is open.
+					v.DecMenu = false
+				}
+			}
+		case k == "enter" || k == " ":
+			if v.decFields()[clampIndex(v.DecCursor, len(v.decFields()))] == sdrDecFieldStart {
+				return m.startSDRDecode()
+			}
+			v.AdjustDec(1)
+		}
+		return m, nil
+
 	default: // SDRTabRadio
 		switch v.RadioMode {
 		case sdrRadioPresets:
@@ -708,6 +829,40 @@ func (m AppModel) sdrHints() []Hint {
 			return []Hint{{Key: "Esc", Desc: "stop"}, {Key: "q", Desc: "stop"}}
 		}
 		return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "←→", Desc: "chg"}, {Key: "Ent", Desc: "ok"}, {Key: "Esc", Desc: "tabs"}}
+
+	case SDRTabDecode:
+		if v.DecDetail {
+			return []Hint{{Key: "Ent", Desc: "back"}, {Key: "Esc", Desc: "back"}}
+		}
+		if v.DecActive {
+			if v.DecMode == sdr.DecodeADSB {
+				key, desc := "v", "map"
+				if v.DecMap {
+					desc = "list"
+				}
+				return []Hint{{Key: "↑↓", Desc: "aircraft"}, {Key: "Ent", Desc: "info"}, {Key: key, Desc: desc}, {Key: "Esc", Desc: "stop"}}
+			}
+			return []Hint{{Key: "↑↓", Desc: "msg"}, {Key: "Ent", Desc: "info"}, {Key: "Esc", Desc: "stop"}}
+		}
+		if len(v.DecEvents) > 0 {
+			if v.DecMode == sdr.DecodeADSB {
+				key, desc := "v", "map"
+				if v.DecMap {
+					desc = "list"
+				}
+				return []Hint{{Key: "↑↓", Desc: "aircraft"}, {Key: "Ent", Desc: "info"}, {Key: key, Desc: desc}, {Key: "s", Desc: "again"}, {Key: "Esc", Desc: "menu"}}
+			}
+			return []Hint{{Key: "↑↓", Desc: "msg"}, {Key: "Ent", Desc: "info"}, {Key: "s", Desc: "again"}, {Key: "m", Desc: "mode"}, {Key: "Esc", Desc: "menu"}}
+		}
+		hints := []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "←→", Desc: "chg"}, {Key: "Ent", Desc: "start"}, {Key: "Esc", Desc: "tabs"}}
+		if v.DecMode == sdr.DecodeADSB {
+			desc := "map"
+			if v.DecMap {
+				desc = "list"
+			}
+			hints = append(hints[:3], append([]Hint{{Key: "v", Desc: desc}}, hints[3:]...)...)
+		}
+		return hints
 
 	default:
 		switch v.RadioMode {
