@@ -56,6 +56,8 @@ func Ensure(root string) error {
 		User(root),
 		Audio(root),
 		Recordings(root),
+		Reports(root),
+		Wordlists(root),
 	} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
@@ -70,3 +72,10 @@ func Temp(root string) string       { return filepath.Join(root, "temp") }
 func User(root string) string       { return filepath.Join(root, "user") }
 func Audio(root string) string      { return filepath.Join(User(root), "audio") }
 func Recordings(root string) string { return filepath.Join(User(root), "recordings") }
+
+// Reports holds saved scan/audit reports (plain text) for later inspection.
+func Reports(root string) string { return filepath.Join(root, "reports") }
+
+// Wordlists holds user-supplied WPA candidate lists. The built-in list is
+// generated here on first use.
+func Wordlists(root string) string { return filepath.Join(root, "wordlists") }

@@ -33,6 +33,7 @@ const (
 	WiFiTabScan = iota
 	WiFiTabSpam
 	WiFiTabEvil
+	WiFiTabCrack
 )
 
 const (
@@ -44,6 +45,7 @@ const (
 	LocalTabScan = iota
 	LocalTabDHCP
 	LocalTabTap
+	LocalTabAudit
 )
 
 const (
@@ -94,13 +96,13 @@ func SidebarLabel(name string) string {
 
 var TopViews = []ViewDef{
 	{ID: ViewStatus, Name: "Status", Short3: "Sts", Tabs: []string{"Device", "WiFi", "BT"}},
-	{ID: ViewWiFi, Name: "WiFi", Short3: "WiF", Tabs: []string{"Scan", "Spam", "Evil"}},
-	{ID: ViewLocal, Name: "Local", Short3: "Loc", Tabs: []string{"Scan", "DHCP", "Tap"}},
+	{ID: ViewWiFi, Name: "WiFi", Short3: "WiF", Tabs: []string{"Scan", "Spam", "Evil", "Crack"}},
+	{ID: ViewLocal, Name: "Local", Short3: "Loc", Tabs: []string{"Scan", "DHCP", "Tap", "Audit"}},
 	{ID: ViewBluetooth, Name: "BT", Short3: "BT", Tabs: []string{"Scan", "Emu"}},
 	{ID: ViewIR, Name: "IR", Short3: "IR", Tabs: []string{"Remote", "Learn", "Browse"}},
 	{ID: ViewSubGHz, Name: "SubGHz", Short3: "Sub", Tabs: []string{"Spec", "Read", "Play", "Jam"}},
 	{ID: View24GHz, Name: "2.4GHz", Short3: "2.4", Tabs: []string{"Spec", "Mouse", "Jam"}},
-	{ID: ViewSDR, Name: "SDR", Short3: "SDR", Tabs: []string{"Radio", "Spec", "433", "Srv"}},
+	{ID: ViewSDR, Name: "SDR", Short3: "SDR", Tabs: []string{"Radio", "Spec", "433", "Srv", "Dec"}},
 	{ID: ViewFiles, Name: "Files", Short3: "Fil", Tabs: []string{"Files"}},
 	{ID: ViewSystem, Name: "System", Short3: "Sys", Tabs: []string{"Tools", "Config"}},
 }

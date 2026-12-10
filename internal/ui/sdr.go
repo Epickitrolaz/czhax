@@ -21,6 +21,7 @@ const (
 	SDRTabSpec
 	SDRTabISM
 	SDRTabServer
+	SDRTabDecode
 )
 
 type sdrRadioMode int
@@ -263,6 +264,23 @@ type SDRView struct {
 	SrvErr      string
 	SrvClients  int
 	SrvLastLine string
+
+	// Decoder tab state (ADS-B / AIS / APRS)
+	DecMode     sdr.DecodeMode
+	DecGainIdx  int
+	DecCursor   int
+	DecActive   bool
+	DecSeq      int
+	DecCancel   context.CancelFunc
+	DecCh       chan sdr.DecodeEvent
+	DecEvents   []sdr.DecodeEvent
+	DecCursorEv int
+	DecDetail   bool
+	DecErr      string
+	DecStatus   string
+	DecStarted  time.Time
+	DecElapsed  time.Duration
+	DecCount    int
 }
 
 func NewSDRView(workDir, captureDir, bookmarksPath string) SDRView {
@@ -288,6 +306,7 @@ func NewSDRView(workDir, captureDir, bookmarksPath string) SDRView {
 		SrvFreqHz:     100_000_000,
 		SrvRateIdx:    1, // 2.048M
 		SrvGainIdx:    0, // Auto
+		DecGainIdx:    0, // Auto
 	}
 	v.rebuildPresets()
 	return v
@@ -352,7 +371,7 @@ func (v SDRView) IsTextInput() bool {
 }
 
 func (v SDRView) AnyActive() bool {
-	return v.RadioActive || v.SpecActive || v.ISMActive || v.SrvActive
+	return v.RadioActive || v.SpecActive || v.ISMActive || v.SrvActive || v.DecActive
 }
 
 func (v *SDRView) StopRadio() {
@@ -386,11 +405,19 @@ func (v *SDRView) StopServer() {
 	}
 }
 
+func (v *SDRView) StopDecode() {
+	if v.DecCancel != nil {
+		v.DecCancel()
+		v.DecCancel = nil
+	}
+}
+
 func (v *SDRView) StopAll() {
 	v.StopRadio()
 	v.StopSpec()
 	v.StopISM()
 	v.StopServer()
+	v.StopDecode()
 }
 
 func (v *SDRView) SetProbeResult(st sdr.ProbeStatus) {
@@ -471,6 +498,15 @@ func (v *SDRView) HandleEsc() bool {
 		}
 		if v.SrvActive {
 			v.StopServer()
+			return true
+		}
+	case SDRTabDecode:
+		if v.DecDetail {
+			v.DecDetail = false
+			return true
+		}
+		if v.DecActive {
+			v.StopDecode()
 			return true
 		}
 	}
@@ -1434,6 +1470,8 @@ func (v SDRView) RenderLines(w, h int, pal theme.Palette, focused bool) []string
 		return v.renderISM(w, h, pal, focused)
 	case SDRTabServer:
 		return v.renderServer(w, h, pal, focused)
+	case SDRTabDecode:
+		return v.renderDecode(w, h, pal, focused)
 	default:
 		return v.renderRadio(w, h, pal, focused)
 	}

@@ -109,6 +109,8 @@ type Tools struct {
 	RTLTest  string
 	RTLTCP   string
 	RTL433   string
+	RTLADSB  string
+	RTLAIS   string
 	Player   string
 }
 
@@ -148,6 +150,8 @@ func DiscoverTools() Tools {
 		RTLTest:  FindTool("rtl_test"),
 		RTLTCP:   FindTool("rtl_tcp"),
 		RTL433:   FindTool("rtl_433"),
+		RTLADSB:  FindTool("rtl_adsb"),
+		RTLAIS:   FindTool("rtl_ais"),
 	}
 	for _, p := range []string{"aplay", "pw-play", "ffplay", "mpv"} {
 		if path := FindTool(p); path != "" {

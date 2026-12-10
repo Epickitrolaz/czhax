@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode"
@@ -323,9 +324,11 @@ type AppModel struct {
 	WifiScan      WifiScanView
 	WifiSpam      WifiSpamView
 	WifiEvil      WifiEvilView
+	WifiCrack     WifiCrackView
 	Local         LocalView
 	LocalDHCP     LocalDHCPView
 	LocalTap      LocalTapView
+	LocalAudit    LocalAuditView
 	IR            IRView
 	SDR           SDRView
 	SubGHz        SubGHzView
@@ -369,9 +372,11 @@ func NewAppModel(cfg config.Config, cfgPath, version string) AppModel {
 		WifiScan:      NewWifiScanView(),
 		WifiSpam:      NewWifiSpamView(),
 		WifiEvil:      NewWifiEvilView(),
+		WifiCrack:     NewWifiCrackView(root, workdir.Captures(root), workdir.Wordlists(root)),
 		Local:         NewLocalView(),
 		LocalDHCP:     NewLocalDHCPView(),
 		LocalTap:      NewLocalTapView(),
+		LocalAudit:    NewLocalAuditView(),
 		IR:            NewIRView(cfgPath),
 		SDR:           NewSDRView(root, workdir.Captures(root), sdr.DefaultBookmarksPath()),
 		SubGHz:        NewSubGHzView(workdir.SubGHz(root)),
@@ -1403,6 +1408,24 @@ func (m AppModel) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.setStatus("Evil twin stopped")
 
+	case wifiCrackLineMsg:
+		if !m.WifiCrack.Active || msg.seq != m.WifiCrack.Seq {
+			return m, nil
+		}
+		m.WifiCrack.AppendLine(msg.seq, msg.line)
+		return m, waitWifiCrackLineCmd(msg.seq, m.WifiCrack.Ch)
+
+	case wifiCrackDoneMsg:
+		m.WifiCrack.Finish(msg.seq, msg.res, msg.err)
+		switch {
+		case msg.res.Password != "":
+			return m, tea.Batch(m.setStatus("Key recovered: "+msg.res.Password), m.resetMarquee())
+		case msg.err != nil && !strings.Contains(strings.ToLower(msg.err.Error()), "canceled"):
+			return m, tea.Batch(m.setStatus("Crack failed"), m.resetMarquee())
+		default:
+			return m, tea.Batch(m.setStatus("No key in wordlist"), m.resetMarquee())
+		}
+
 	case wifiHelperTickMsg:
 		if m.WifiSpam.Active {
 			m.WifiSpam.Elapsed = time.Since(m.WifiSpam.Started)
@@ -1410,10 +1433,13 @@ func (m AppModel) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.WifiEvil.Active {
 			m.WifiEvil.Elapsed = time.Since(m.WifiEvil.Started)
 		}
+		if m.WifiCrack.Active {
+			m.WifiCrack.Elapsed = time.Since(m.WifiCrack.Started)
+		}
 		if m.LocalTap.Active {
 			m.LocalTap.Elapsed = time.Since(m.LocalTap.Started)
 		}
-		if m.WifiSpam.Active || m.WifiEvil.Active || m.LocalTap.Active {
+		if m.WifiSpam.Active || m.WifiEvil.Active || m.WifiCrack.Active || m.LocalTap.Active {
 			return m, wifiHelperTickCmd()
 		}
 		return m, nil
@@ -1422,6 +1448,7 @@ func (m AppModel) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.Local.SyncInterfaces(msg.ifaces)
 		m.LocalDHCP.SyncInterfaces(msg.ifaces)
 		m.LocalTap.SyncInterfaces(msg.ifaces)
+		m.syncAuditTarget()
 		m.WifiEvil.SyncUplinks(msg.ifaces)
 		return m, nil
 
@@ -1434,6 +1461,7 @@ func (m AppModel) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case localScanDoneMsg:
 		m.Local.FinishScan(msg.seq, msg.res, msg.err)
+		m.syncAuditTarget()
 		switch {
 		case msg.err != nil && !m.Local.Result.Canceled:
 			return m, tea.Batch(m.setStatus("Nmap failed"), m.resetMarquee())
@@ -1494,13 +1522,66 @@ func (m AppModel) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, localDHCPTickCmd()
 
 	case localScanTickMsg:
-		if !m.Local.Scanning {
+		active := false
+		if m.Local.Scanning {
+			if !m.Local.ScanStarted.IsZero() {
+				m.Local.ScanElapsed = time.Since(m.Local.ScanStarted)
+			}
+			active = true
+		}
+		if m.LocalAudit.Running {
+			if !m.LocalAudit.Started.IsZero() {
+				m.LocalAudit.Elapsed = time.Since(m.LocalAudit.Started)
+			}
+			active = true
+		}
+		if !active {
 			return m, nil
 		}
-		if !m.Local.ScanStarted.IsZero() {
-			m.Local.ScanElapsed = time.Since(m.Local.ScanStarted)
-		}
 		return m, localScanTickCmd()
+
+	case localAuditVulnProgressMsg:
+		if !m.LocalAudit.Running || msg.seq != m.LocalAudit.Seq {
+			return m, nil
+		}
+		m.LocalAudit.ApplyVulnProgress(msg.seq, msg.p)
+		return m, waitLocalAuditVulnCmd(msg.seq, m.LocalAudit.ChV)
+
+	case localAuditVulnDoneMsg:
+		m.LocalAudit.FinishVuln(msg.seq, msg.res, msg.err)
+		m.syncAuditTarget()
+		switch {
+		case msg.err != nil && !strings.Contains(strings.ToLower(msg.err.Error()), "canceled"):
+			return m, m.setStatus("Audit failed")
+		case msg.res.Canceled:
+			return m, m.setStatus(fmt.Sprintf("Audit stopped · %d findings", len(msg.res.Findings)))
+		default:
+			return m, m.setStatus(fmt.Sprintf("Audit: %d findings", len(msg.res.Findings)))
+		}
+
+	case localAuditWebProgressMsg:
+		if !m.LocalAudit.Running || msg.seq != m.LocalAudit.Seq {
+			return m, nil
+		}
+		m.LocalAudit.ApplyWebProgress(msg.seq, msg.p)
+		return m, waitLocalAuditWebCmd(msg.seq, m.LocalAudit.ChW)
+
+	case localAuditWebDoneMsg:
+		m.LocalAudit.FinishWeb(msg.seq, msg.res, msg.err)
+		switch {
+		case msg.err != nil && !strings.Contains(strings.ToLower(msg.err.Error()), "canceled"):
+			return m, m.setStatus("Web probe failed")
+		case msg.res.Canceled:
+			return m, m.setStatus(fmt.Sprintf("Probe stopped · %d services", len(msg.res.Services)))
+		default:
+			return m, m.setStatus(fmt.Sprintf("Probe: %d web services", len(msg.res.Services)))
+		}
+
+	case reportSavedMsg:
+		if msg.err != nil {
+			return m, m.setStatus("Save failed: " + msg.err.Error())
+		}
+		return m, m.setStatus("Saved " + filepath.Base(msg.path))
 
 	case sdrProbeDoneMsg:
 		m.SDR.SetProbeResult(msg.st)
@@ -1568,6 +1649,20 @@ func (m AppModel) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(m.setStatus("ISM decoder stopped"), m.resetMarquee())
 
+	case sdrDecodeEventMsg:
+		if !m.SDR.DecActive || msg.seq != m.SDR.DecSeq {
+			return m, nil
+		}
+		m.SDR.ApplyDecodeEvent(msg.seq, msg.ev)
+		return m, waitSDRDecodeEventCmd(msg.seq, m.SDR.DecCh)
+
+	case sdrDecodeDoneMsg:
+		m.SDR.FinishDecode(msg.seq, msg.err)
+		if msg.err != nil && !isSdrCanceled(msg.err) {
+			return m, tea.Batch(m.setStatus("Decoder failed"), m.resetMarquee())
+		}
+		return m, tea.Batch(m.setStatus("Decoder stopped"), m.resetMarquee())
+
 	case sdrTickMsg:
 		if m.SDR.RadioActive && !m.SDR.RadioStarted.IsZero() {
 			m.SDR.RadioElapsed = time.Since(m.SDR.RadioStarted)
@@ -1580,6 +1675,9 @@ func (m AppModel) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.SDR.SrvActive && !m.SDR.SrvStarted.IsZero() {
 			m.SDR.SrvElapsed = time.Since(m.SDR.SrvStarted)
+		}
+		if m.SDR.DecActive && !m.SDR.DecStarted.IsZero() {
+			m.SDR.DecElapsed = time.Since(m.SDR.DecStarted)
 		}
 		if m.SDR.AnyActive() {
 			return m, sdrTickCmd()
@@ -1789,6 +1887,10 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.WifiScan.StopWPSRun()
 		return m, m.setStatus("OneShot stopped")
 	}
+	if m.WifiCrack.Active && (k == "ctrl+c" || k == "q") {
+		m.WifiCrack.Stop()
+		return m, m.setStatus("Stopping crack...")
+	}
 	if m.Local.Scanning && (k == "ctrl+c" || k == "q") {
 		m.Local.StopScan()
 		return m, m.setStatus("Stopping nmap...")
@@ -1800,6 +1902,14 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.LocalTap.Active && (k == "ctrl+c" || k == "q") {
 		m.LocalTap.Stop()
 		return m, m.setStatus("Stopping tap...")
+	}
+	if m.LocalAudit.Running && (k == "ctrl+c" || k == "q") {
+		m.LocalAudit.Stop()
+		return m, m.setStatus("Stopping audit...")
+	}
+	if m.SDR.DecActive && (k == "ctrl+c" || k == "q") {
+		m.SDR.StopDecode()
+		return m, m.setStatus("Stopping decoder...")
 	}
 	if m.BluetoothScan.RunActive && (k == "ctrl+c" || k == "q") {
 		m.BluetoothScan.StopAttack()
@@ -2077,6 +2187,7 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.System.RefreshBootState()
 			} else if m.ActiveView == ViewWiFi {
 				m.WifiScan.SyncInterfaces(m.Wifi.Interfaces)
+				m.WifiCrack.Reload()
 				if !m.WifiScan.HasScanned && !m.WifiScan.Scanning {
 					iface := m.WifiScan.EffectiveScanIface()
 					m.WifiScan.StartScan()
@@ -2089,6 +2200,7 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				}
 				m.LocalDHCP.SyncInterfaces(m.Local.Interfaces)
 				m.LocalTap.SyncInterfaces(m.Local.Interfaces)
+				m.syncAuditTarget()
 				return m, collectLocalIfacesCmd()
 			} else if m.ActiveView == ViewBluetooth {
 				if m.ActiveTabs[ViewBluetooth] == BTTabEmu {
@@ -2481,6 +2593,10 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 			m.BluetoothEmu.WorkDir = m.WorkDir
 			m.WifiEvil.BaseDir = m.WorkDir
 			m.WifiEvil.CaptureDir = workdir.Captures(m.WorkDir)
+			m.WifiCrack.WorkDir = m.WorkDir
+			m.WifiCrack.CaptureDir = workdir.Captures(m.WorkDir)
+			m.WifiCrack.WordlistDir = workdir.Wordlists(m.WorkDir)
+			m.WifiCrack.Reload()
 			m.WifiScan.ColorMode = m.Cfg.WiFiColor
 			m.SubGHz.StopSpec()
 			m.SubGHz.SetFrontend(subghz.SubGHzFrontendBySKU(m.Cfg.SubGHzBand))
@@ -2517,6 +2633,9 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 			m.Focus = FocusTabs
 			return m, nil
 		}
+		if m.ActiveView == ViewWiFi && m.ActiveTabs[ViewWiFi] == WiFiTabCrack && m.WifiCrack.HandleEsc() {
+			return m, nil
+		}
 		if m.ActiveView == ViewWiFi && m.WifiScan.HandleEsc() {
 			return m, nil
 		}
@@ -2524,6 +2643,9 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.ActiveView == ViewLocal && m.ActiveTabs[ViewLocal] == LocalTabTap && m.LocalTap.HandleEsc() {
+			return m, nil
+		}
+		if m.ActiveView == ViewLocal && m.ActiveTabs[ViewLocal] == LocalTabAudit && m.LocalAudit.HandleEsc() {
 			return m, nil
 		}
 		if m.ActiveView == ViewLocal && m.ActiveTabs[ViewLocal] == LocalTabScan && m.Local.HandleEsc() {
@@ -2567,6 +2689,8 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 			return m.handleWifiSpamKey(k)
 		case WiFiTabEvil:
 			return m.handleWifiEvilKey(k)
+		case WiFiTabCrack:
+			return m.handleWifiCrackKey(k)
 		}
 		_, mainW, bodyH := m.dimensions()
 		pal := theme.Resolve(m.Cfg.Theme, false)
@@ -2744,6 +2868,9 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 		if m.ActiveTabs[ViewLocal] == LocalTabTap {
 			return m.handleLocalTapKey(k)
 		}
+		if m.ActiveTabs[ViewLocal] == LocalTabAudit {
+			return m.handleLocalAuditKey(k)
+		}
 		_, mainW, bodyH := m.dimensions()
 		pal := theme.Resolve(m.Cfg.Theme, false)
 		switch m.Local.Mode {
@@ -2788,6 +2915,8 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 				m.Local.MoveHost(1)
 			case k == "s":
 				m.Local.ScanSelectedHost()
+			case k == "w" || k == "W":
+				m.Save.BeginReport(workdir.Reports(m.WorkDir), "Save Scan Report", "scan", localscan.FormatScanReport(m.Local.Result))
 			case k == "enter" || k == " ":
 				if len(m.Local.Result.Hosts) > 0 {
 					m.Local.OpenHostDetail()
@@ -2810,6 +2939,8 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 				m.Local.MoveHostDetailScroll(1, mainW, bodyH, pal)
 			case k == "s" || k == "enter":
 				m.Local.ScanSelectedHost()
+			case k == "w" || k == "W":
+				m.Save.BeginReport(workdir.Reports(m.WorkDir), "Save Scan Report", "scan", localscan.FormatScanReport(m.Local.Result))
 			}
 			return m, nil
 		}
@@ -3608,7 +3739,43 @@ func (m *AppModel) cycleTab(delta int) {
 	if m.ActiveView == View24GHz && G24Tab(m.ActiveTabs[View24GHz]) != G24TabSpec {
 		m.G24GHz.ScanFull = false
 	}
+	if m.ActiveView == ViewLocal && m.ActiveTabs[ViewLocal] == LocalTabAudit {
+		m.syncAuditTarget()
+	}
 	m.stopSpectrumIfAway()
+}
+
+// syncAuditTarget keeps the Local -> Audit tab pointed at the selected
+// interface/host and at the latest scan results.
+func (m *AppModel) syncAuditTarget() {
+	if m.LocalAudit.Running {
+		return
+	}
+	target := ""
+	if m.Local.Mode == localModeHostDetail {
+		if h, ok := m.Local.SelectedHost(); ok {
+			target = h.IP
+		}
+	}
+	if target == "" {
+		target = m.Local.ActiveTarget()
+	}
+	if target == "" {
+		if inf, ok := m.Local.HighlightedIface(); ok {
+			m.Local.SelectedIface = inf
+			target = m.Local.ActiveTarget()
+		}
+	}
+	if target == "" {
+		for _, inf := range m.Local.Interfaces {
+			if inf.Connected {
+				m.Local.SelectedIface = inf
+				target = m.Local.ActiveTarget()
+				break
+			}
+		}
+	}
+	m.LocalAudit.SyncTarget(target, m.Local.Result.Hosts)
 }
 
 // stopSpectrumIfAway cancels the Sub-GHz streaming sweep when the user moves to
@@ -3827,6 +3994,11 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 			evilView.ASCII = ascii
 			evilView.Marquee = mq
 			mainLines = evilView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
+		case WiFiTabCrack:
+			crackView := m.WifiCrack
+			crackView.ASCII = ascii
+			crackView.Marquee = mq
+			mainLines = crackView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 		default:
 			scanView := m.WifiScan
 			scanView.ASCII = ascii
@@ -3846,6 +4018,11 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 			tapView.ASCII = ascii
 			tapView.Marquee = mq
 			mainLines = tapView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
+		} else if m.ActiveTabs[ViewLocal] == LocalTabAudit {
+			auditView := m.LocalAudit
+			auditView.ASCII = ascii
+			auditView.Marquee = mq
+			mainLines = auditView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 		} else {
 			localView := m.Local
 			localView.ASCII = ascii
@@ -4115,6 +4292,9 @@ func (m AppModel) currentHints() []Hint {
 		if m.ActiveTabs[ViewLocal] == LocalTabTap {
 			return m.localTapHints()
 		}
+		if m.ActiveTabs[ViewLocal] == LocalTabAudit {
+			return m.localAuditHints()
+		}
 		switch m.Local.Mode {
 		case localModeOptions:
 			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "scan"}, {Key: "Esc", Desc: "back"}}
@@ -4122,11 +4302,11 @@ func (m AppModel) currentHints() []Hint {
 			return []Hint{{Key: "Esc", Desc: "stop"}, {Key: "q", Desc: "stop"}}
 		case localModeResults:
 			if len(m.Local.Result.Hosts) > 0 {
-				return []Hint{{Key: "↑↓", Desc: "host"}, {Key: "Ent", Desc: "ports"}, {Key: "s", Desc: "scan"}, {Key: "Esc", Desc: "opts"}}
+				return []Hint{{Key: "↑↓", Desc: "host"}, {Key: "Ent", Desc: "ports"}, {Key: "s", Desc: "scan"}, {Key: "w", Desc: "save"}, {Key: "Esc", Desc: "opts"}}
 			}
 			return []Hint{{Key: "Ent", Desc: "rescan"}, {Key: "Esc", Desc: "back"}}
 		case localModeHostDetail:
-			return []Hint{{Key: "↑↓", Desc: "scr"}, {Key: "s", Desc: "scan"}, {Key: "Esc", Desc: "back"}}
+			return []Hint{{Key: "↑↓", Desc: "scr"}, {Key: "s", Desc: "scan"}, {Key: "w", Desc: "save"}, {Key: "Esc", Desc: "back"}}
 		default:
 			return []Hint{{Key: "↑↓", Desc: "if"}, {Key: "Ent", Desc: "next"}, {Key: "r", Desc: "ref"}, {Key: "Esc", Desc: "tabs"}}
 		}

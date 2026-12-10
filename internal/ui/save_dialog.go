@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ const (
 	saveTargetSubGHz saveTarget = iota
 	saveTargetMic
 	saveTargetSDR
+	saveTargetReport
 )
 
 // SaveDialog is the shared "save as" prompt used before any feature writes a
@@ -35,6 +37,9 @@ type SaveDialog struct {
 	FreqHz uint32
 	Preset string
 	Raw    []int32
+
+	// Plain-text report payload (scan / audit / web probe).
+	Body string
 }
 
 func defaultSaveName(prefix, ext string) string {
@@ -74,6 +79,22 @@ func (s *SaveDialog) BeginSDR(dir string) {
 		Dir:    dir,
 		Ext:    ".wav",
 		Value:  defaultSaveName("sdr", ".wav"),
+	}
+}
+
+// BeginReport opens the save prompt for a plain-text scan or audit report.
+func (s *SaveDialog) BeginReport(dir, title, prefix, body string) {
+	if prefix == "" {
+		prefix = "report"
+	}
+	*s = SaveDialog{
+		Active: true,
+		Target: saveTargetReport,
+		Title:  title,
+		Dir:    dir,
+		Ext:    ".txt",
+		Value:  defaultSaveName(prefix, ".txt"),
+		Body:   body,
 	}
 }
 
@@ -158,6 +179,16 @@ func (m AppModel) handleSaveKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			m.Save.Active = false
 			return m, m.setStatus("Recording " + filepath.Base(recPath))
+		case saveTargetReport:
+			body := m.Save.Body
+			m.Save.Active = false
+			return m, func() tea.Msg {
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					return reportSavedMsg{path: path, err: err}
+				}
+				err := os.WriteFile(path, []byte(body), 0o644)
+				return reportSavedMsg{path: path, err: err}
+			}
 		}
 		m.Save.Active = false
 		return m, nil
