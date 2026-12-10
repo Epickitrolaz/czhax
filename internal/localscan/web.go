@@ -264,16 +264,22 @@ func probeWebService(ctx context.Context, client *http.Client, host string, port
 	if location != "" && svc.Title == "" {
 		svc.Title = "→ " + location
 	}
+	follow := *client
+	follow.CheckRedirect = nil // follow up to the stdlib limit for path checks
 	for _, path := range WebPaths {
 		if ctx.Err() != nil {
 			return svc, true
 		}
-		st, ti, _, _, _, pok := fetchWeb(ctx, client, fmt.Sprintf("%s://%s%s", svc.Scheme, net.JoinHostPort(host, strconv.Itoa(port)), path), timeout)
+		url := fmt.Sprintf("%s://%s%s", svc.Scheme, net.JoinHostPort(host, strconv.Itoa(port)), path)
+		st, ti, _, _, _, finalPath, pok := fetchWebFollow(ctx, &follow, url, timeout)
 		if !pok || !pathPresent(st) {
 			continue
 		}
-		if path == "/" && st == svc.Status {
+		if path == "/" {
 			continue // root already represented by the service row
+		}
+		if finalPath == "/" {
+			continue // generic redirect to the site root: the path is not installed
 		}
 		svc.Paths = append(svc.Paths, WebPath{Path: path, Status: st, Title: ti})
 	}
@@ -314,6 +320,35 @@ func fetchWeb(ctx context.Context, client *http.Client, url string, timeout time
 	auth = strings.TrimSpace(resp.Header.Get("WWW-Authenticate"))
 	location = strings.TrimSpace(resp.Header.Get("Location"))
 	return resp.StatusCode, title, server, auth, location, true
+}
+
+// fetchWebFollow follows redirects and also reports the final URL path so a
+// root redirect is not mistaken for an installed admin path.
+func fetchWebFollow(ctx context.Context, client *http.Client, url string, timeout time.Duration) (status int, title, server, auth, location, finalPath string, ok bool) {
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, url, nil)
+	if err != nil {
+		return 0, "", "", "", "", "", false
+	}
+	req.Header.Set("User-Agent", "CZHax/1.0")
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, "", "", "", "", "", false
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+	if m := titleRe.FindStringSubmatch(string(body)); len(m) > 1 {
+		title = collapseSpace(stripTags(m[1]))
+	}
+	server = strings.TrimSpace(resp.Header.Get("Server"))
+	auth = strings.TrimSpace(resp.Header.Get("WWW-Authenticate"))
+	location = strings.TrimSpace(resp.Header.Get("Location"))
+	finalPath = "/"
+	if resp.Request != nil && resp.Request.URL != nil {
+		finalPath = resp.Request.URL.Path
+	}
+	return resp.StatusCode, title, server, auth, location, finalPath, true
 }
 
 func stripTags(s string) string {

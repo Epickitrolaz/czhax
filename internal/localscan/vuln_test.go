@@ -86,6 +86,20 @@ func TestFetchWebAndPaths(t *testing.T) {
 	if !pathPresent(status) || !pathPresent(401) || !pathPresent(403) || pathPresent(404) {
 		t.Fatal("pathPresent classification is wrong")
 	}
+	// A redirect to the site root must be reported as the root path so the
+	// probe does not list every guessed path as installed.
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/admin" {
+			http.Redirect(w, r, "/", http.StatusFound)
+			return
+		}
+		_, _ = w.Write([]byte("<title>root</title>"))
+	}))
+	defer redirect.Close()
+	st, _, _, _, _, finalPath, ok := fetchWebFollow(context.Background(), redirect.Client(), redirect.URL+"/admin", 2e9)
+	if !ok || st != 200 || finalPath != "/" {
+		t.Fatalf("unexpected redirect follow: status=%d path=%q ok=%v", st, finalPath, ok)
+	}
 }
 
 func TestFormatReports(t *testing.T) {

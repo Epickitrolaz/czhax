@@ -2915,7 +2915,7 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 				m.Local.MoveHost(1)
 			case k == "s":
 				m.Local.ScanSelectedHost()
-			case k == "w" || k == "W":
+			case k == "e" || k == "w" || k == "W":
 				m.Save.BeginReport(workdir.Reports(m.WorkDir), "Save Scan Report", "scan", localscan.FormatScanReport(m.Local.Result))
 			case k == "enter" || k == " ":
 				if len(m.Local.Result.Hosts) > 0 {
@@ -2939,7 +2939,7 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 				m.Local.MoveHostDetailScroll(1, mainW, bodyH, pal)
 			case k == "s" || k == "enter":
 				m.Local.ScanSelectedHost()
-			case k == "w" || k == "W":
+			case k == "e" || k == "w" || k == "W":
 				m.Save.BeginReport(workdir.Reports(m.WorkDir), "Save Scan Report", "scan", localscan.FormatScanReport(m.Local.Result))
 			}
 			return m, nil
@@ -4302,11 +4302,11 @@ func (m AppModel) currentHints() []Hint {
 			return []Hint{{Key: "Esc", Desc: "stop"}, {Key: "q", Desc: "stop"}}
 		case localModeResults:
 			if len(m.Local.Result.Hosts) > 0 {
-				return []Hint{{Key: "↑↓", Desc: "host"}, {Key: "Ent", Desc: "ports"}, {Key: "s", Desc: "scan"}, {Key: "w", Desc: "save"}, {Key: "Esc", Desc: "opts"}}
+				return []Hint{{Key: "↑↓", Desc: "host"}, {Key: "Ent", Desc: "ports"}, {Key: "s", Desc: "scan"}, {Key: "e", Desc: "save"}, {Key: "Esc", Desc: "opts"}}
 			}
 			return []Hint{{Key: "Ent", Desc: "rescan"}, {Key: "Esc", Desc: "back"}}
 		case localModeHostDetail:
-			return []Hint{{Key: "↑↓", Desc: "scr"}, {Key: "s", Desc: "scan"}, {Key: "w", Desc: "save"}, {Key: "Esc", Desc: "back"}}
+			return []Hint{{Key: "↑↓", Desc: "scr"}, {Key: "s", Desc: "scan"}, {Key: "e", Desc: "save"}, {Key: "Esc", Desc: "back"}}
 		default:
 			return []Hint{{Key: "↑↓", Desc: "if"}, {Key: "Ent", Desc: "next"}, {Key: "r", Desc: "ref"}, {Key: "Esc", Desc: "tabs"}}
 		}

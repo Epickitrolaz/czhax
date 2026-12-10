@@ -142,7 +142,7 @@ func (m AppModel) handleLocalAuditKey(k string) (tea.Model, tea.Cmd) {
 			}
 		case k == "s":
 			return m.startLocalAudit()
-		case k == "w" || k == "W":
+		case k == "e" || k == "w" || k == "W":
 			if title, prefix, body := v.Report(); body != "" {
 				m.Save.BeginReport(workdir.Reports(m.WorkDir), title, prefix, body)
 			}
@@ -156,7 +156,7 @@ func (m AppModel) handleLocalAuditKey(k string) (tea.Model, tea.Cmd) {
 			v.MoveDetailScroll(-1, mainW, bodyH)
 		case m.isDown(k):
 			v.MoveDetailScroll(1, mainW, bodyH)
-		case k == "w" || k == "W":
+		case k == "e" || k == "w" || k == "W":
 			if title, prefix, body := v.Report(); body != "" {
 				m.Save.BeginReport(workdir.Reports(m.WorkDir), title, prefix, body)
 			}
@@ -178,7 +178,7 @@ func (m AppModel) handleLocalAuditKey(k string) (tea.Model, tea.Cmd) {
 				return m.startLocalAudit()
 			}
 			v.AdjustKind(1)
-		case k == "w" || k == "W":
+		case k == "e" || k == "w" || k == "W":
 			if title, prefix, body := v.Report(); body != "" {
 				m.Save.BeginReport(workdir.Reports(m.WorkDir), title, prefix, body)
 			}
@@ -194,13 +194,13 @@ func (m AppModel) localAuditHints() []Hint {
 		return []Hint{{Key: "Esc", Desc: "stop"}, {Key: "q", Desc: "stop"}}
 	case auditModeResults:
 		if v.itemCount() > 0 {
-			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "info"}, {Key: "s", Desc: "again"}, {Key: "w", Desc: "save"}, {Key: "Esc", Desc: "setup"}}
+			return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "info"}, {Key: "s", Desc: "again"}, {Key: "e", Desc: "save"}, {Key: "Esc", Desc: "setup"}}
 		}
 		return []Hint{{Key: "Ent", Desc: "scan"}, {Key: "Esc", Desc: "setup"}}
 	case auditModeDetail:
-		return []Hint{{Key: "↑↓", Desc: "scr"}, {Key: "w", Desc: "save"}, {Key: "Esc", Desc: "back"}}
+		return []Hint{{Key: "↑↓", Desc: "scr"}, {Key: "e", Desc: "save"}, {Key: "Esc", Desc: "back"}}
 	default:
-		return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "←→", Desc: "mode"}, {Key: "Ent", Desc: "start"}, {Key: "w", Desc: "save"}, {Key: "Esc", Desc: "tabs"}}
+		return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "←→", Desc: "mode"}, {Key: "Ent", Desc: "start"}, {Key: "e", Desc: "save"}, {Key: "Esc", Desc: "tabs"}}
 	}
 }
 
