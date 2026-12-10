@@ -2463,3 +2463,38 @@ func TestSubGHzCaptureGateRejectsNoise(t *testing.T) {
 		t.Fatal("noise-floor gate did not reject below-floor burst")
 	}
 }
+
+func TestSubGHzPowerFollowsNavMode(t *testing.T) {
+	cfg := config.Default()
+	cfg.NavMode = config.NavWASD
+	m := NewAppModel(cfg, filepath.Join(t.TempDir(), "config.json"), "v0.2.0")
+	m.ActiveView = ViewSubGHz
+	m.ActiveTabs[ViewSubGHz] = int(SubTabRead)
+	m.Focus = FocusContent
+	m.SubGHz.TXConfirm = true
+	m.SubGHz.TXPowerIdx = 2
+
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	m = next.(AppModel)
+	if m.SubGHz.TXPowerIdx != 1 {
+		t.Fatalf("WASD left did not change power: %d", m.SubGHz.TXPowerIdx)
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	m = next.(AppModel)
+	if m.SubGHz.TXPowerIdx != 2 {
+		t.Fatalf("WASD right did not change power: %d", m.SubGHz.TXPowerIdx)
+	}
+
+	cfg.NavMode = config.NavArrowsVim
+	m.Cfg.NavMode = cfg.NavMode
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'h'}})
+	m = next.(AppModel)
+	if m.SubGHz.TXPowerIdx != 1 {
+		t.Fatalf("vim left did not change power: %d", m.SubGHz.TXPowerIdx)
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'l'}})
+	m = next.(AppModel)
+	if m.SubGHz.TXPowerIdx != 2 {
+		t.Fatalf("vim right did not change power: %d", m.SubGHz.TXPowerIdx)
+	}
+}

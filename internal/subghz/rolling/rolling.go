@@ -167,15 +167,21 @@ func Decode(name string, raw []int32, freqMHz float64) (Frame, bool) {
 	if len(raw) < 6 {
 		return Frame{}, false
 	}
+	// Several protocols need an inter-frame gap to clock out their final bit.
+	// Saved .sub files often end on the last pulse, so feed a synthetic gap to
+	// a copy and keep the original raw on the returned frame.
+	probe := make([]int32, 0, len(raw)+1)
+	probe = append(probe, raw...)
+	probe = append(probe, -40000)
 	if name != "" {
-		if f, ok := decodeNamed(name, raw); ok {
+		if f, ok := decodeNamed(name, probe); ok {
 			f.Raw = append([]int32(nil), raw...)
 			return f, true
 		}
 		return Frame{}, false
 	}
 	for _, p := range Protocols {
-		if f, ok := decodeNamed(p.Name, raw); ok {
+		if f, ok := decodeNamed(p.Name, probe); ok {
 			f.Raw = append([]int32(nil), raw...)
 			return f, true
 		}

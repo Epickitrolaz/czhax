@@ -625,14 +625,15 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 			}
 		}
 		if m.SubGHz.TXConfirm {
-			switch k {
-			case "left", "right", "p":
+			if m.isLeft(k) || m.isRight(k) || k == "p" || k == "+" || k == "-" {
 				delta := 1
-				if k == "left" {
+				if m.isLeft(k) || k == "-" {
 					delta = -1
 				}
 				m.SubGHz.cycleTXPower(delta)
 				return m, nil
+			}
+			switch k {
 			case "y", "enter", " ":
 				m.SubGHz.TXBusy = true
 				m.SubGHz.TXErr = ""
@@ -671,9 +672,9 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 		}
 		if m.SubGHz.HasSignal {
 			switch {
-			case k == "left" || k == "right" || k == "p" || k == "+" || k == "-":
+			case m.isLeft(k) || m.isRight(k) || k == "p" || k == "+" || k == "-":
 				delta := 1
-				if k == "left" || k == "-" {
+				if m.isLeft(k) || k == "-" {
 					delta = -1
 				}
 				m.SubGHz.cycleTXPower(delta)
@@ -745,14 +746,15 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 			if m.SubGHz.SavedIdx < len(m.SubGHz.Files) {
 				f := m.SubGHz.Files[m.SubGHz.SavedIdx]
 				if m.SubGHz.SavedTXConfirm {
-					switch k {
-					case "left", "right", "p", "+", "-":
+					if m.isLeft(k) || m.isRight(k) || k == "p" || k == "+" || k == "-" {
 						delta := 1
-						if k == "left" || k == "-" {
+						if m.isLeft(k) || k == "-" {
 							delta = -1
 						}
 						m.SubGHz.cycleTXPower(delta)
 						return m, nil
+					}
+					switch k {
 					case "y", "enter", " ":
 						m.SubGHz.SavedTXConfirm = false
 						mod := subghz.CCModOOK
@@ -805,14 +807,17 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 					}
 					return m, nil
 				}
-				switch k {
-				case "left", "right", "p", "+", "-":
+				// `d` is the decode shortcut; in WASD mode it is also "right",
+				// so keep decode and use p/arrows for power here.
+				if m.isLeft(k) || (m.isRight(k) && k != "d") || k == "p" || k == "+" || k == "-" {
 					delta := 1
-					if k == "left" || k == "-" {
+					if m.isLeft(k) || k == "-" {
 						delta = -1
 					}
 					m.SubGHz.cycleTXPower(delta)
 					return m, nil
+				}
+				switch k {
 				case "d":
 					m.SubGHz.SavedFrame, m.SubGHz.SavedHasFrame = subghz.RollingFrame(f)
 					m.SubGHz.SavedDecode = true
