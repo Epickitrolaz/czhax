@@ -368,20 +368,6 @@ func Probe(ctx context.Context, skipRTLTest bool) ProbeStatus {
 		Tools:   tools,
 	}
 
-	// A bound DVB module makes rtl_test report usb_claim_interface errors even
-	// though every capture path detaches it first. Try the same detach here so
-	// the probe reflects whether the dongle is actually usable.
-	if !skipRTLTest {
-		for _, d := range devs {
-			if d.DVBDriver {
-				DetachDVBDriverIfNeeded(devs)
-				devs = DiscoverUSBDevices()
-				st.Devices = devs
-				break
-			}
-		}
-	}
-
 	if !skipRTLTest && tools.RTLTest != "" && len(devs) > 0 {
 		tctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
