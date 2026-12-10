@@ -670,6 +670,11 @@ func (m AppModel) handleSDRKey(k string) (tea.Model, tea.Cmd) {
 		case k == "v":
 			if v.DecMode == sdr.DecodeADSB {
 				v.DecMap = !v.DecMap
+				if len(v.DecEvents) > 0 {
+					// Show the previous log/map instead of leaving the key
+					// without a visible effect while the menu is open.
+					v.DecMenu = false
+				}
 			}
 		case k == "enter" || k == " ":
 			if v.decFields()[clampIndex(v.DecCursor, len(v.decFields()))] == sdrDecFieldStart {
