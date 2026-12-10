@@ -2408,7 +2408,7 @@ func TestSubGHzTXPowerAndThreshold(t *testing.T) {
 	if m.SubGHz.ReadThresholdDBm != before+5 {
 		t.Fatalf("threshold %v -> %v", before, m.SubGHz.ReadThresholdDBm)
 	}
-	if !strings.Contains(m.View(), "noise gate") {
+	if !strings.Contains(m.View(), "gate") {
 		t.Fatalf("capture view does not show threshold:\n%s", m.View())
 	}
 }
@@ -2426,5 +2426,40 @@ func TestFilesMicRecordUsesNameDialog(t *testing.T) {
 	}
 	if filepath.Ext(m.Save.Value) != ".wav" {
 		t.Fatalf("default mic name %q", m.Save.Value)
+	}
+}
+
+func TestSubGHzCaptureGateRejectsNoise(t *testing.T) {
+	cfg := config.Default()
+	m := NewAppModel(cfg, filepath.Join(t.TempDir(), "config.json"), "v0.2.0")
+	m.ActiveView = ViewSubGHz
+	m.ActiveTabs[ViewSubGHz] = int(SubTabRead)
+	m.Focus = FocusContent
+	m.SubGHz.Listening = true
+	m.SubGHz.ListSeq = 1
+	m.SubGHz.ReadThresholdDBm = -90
+	m.SubGHz.NoiseFloorDBm = -104
+
+	short := []int32{400, -400, 400, -400, 400, -400}
+	next, _ := m.Update(subReadUpdateMsg{seq: 1, u: subReadUpdate{rssi: -60, raw: short, pulses: len(short)}})
+	m = next.(AppModel)
+	if m.SubGHz.HasSignal {
+		t.Fatal("short noise burst captured")
+	}
+
+	good := []int32{400, -800, 400, -800, 400, -800, 400, -800, 400, -800, 400, -800, 400, -800}
+	next, _ = m.Update(subReadUpdateMsg{seq: 1, u: subReadUpdate{rssi: -60, raw: good, pulses: len(good)}})
+	m = next.(AppModel)
+	if !m.SubGHz.HasSignal {
+		t.Fatal("valid burst not captured")
+	}
+
+	// Even a generous user threshold is lifted to the measured noise floor.
+	m.SubGHz.HasSignal = false
+	m.SubGHz.ReadThresholdDBm = -120
+	next, _ = m.Update(subReadUpdateMsg{seq: 1, u: subReadUpdate{rssi: -80, raw: good, pulses: len(good)}})
+	m = next.(AppModel)
+	if m.SubGHz.HasSignal {
+		t.Fatal("noise-floor gate did not reject below-floor burst")
 	}
 }

@@ -58,6 +58,7 @@ type SubGHzView struct {
 	// Capture tab (Classic read & Raw read modes + rolling-code detection + RF controls)
 	ReadRawMode      bool
 	ReadThresholdDBm float64
+	NoiseFloorDBm    float64
 	ReadCursor       int
 	Listening        bool
 	ListSeq          int
@@ -147,10 +148,11 @@ type SubGHzView struct {
 }
 
 type subReadUpdate struct {
-	rssi   float64
-	raw    []int32
-	pulses int
-	err    error
+	rssi       float64
+	noiseFloor float64
+	raw        []int32
+	pulses     int
+	err        error
 }
 
 type subSpecUpdate struct {
@@ -174,6 +176,7 @@ func NewSubGHzView(dir string) SubGHzView {
 		Mod:              subghz.CCModOOK,
 		Power:            0,
 		ReadThresholdDBm: -90,
+		NoiseFloorDBm:    0,
 		TXPowerIdx:       0,
 		JamPowerIdx:      0, // lowest possible TX power (-30 dBm)
 		JamMode:          subghz.SubJamCW,
@@ -754,8 +757,9 @@ func (v SubGHzView) renderRead(w, h int, pal theme.Palette, focused bool) []stri
 
 	if v.Listening {
 		ratio := (v.RSSI + 120.0) / 80.0
-		hintLine := mut.Render(" Hold remote button now (Classic)")
-		if v.RSSI >= v.ReadThresholdDBm {
+		gate := v.CaptureThresholdDBm()
+		hintLine := mut.Render(fmt.Sprintf(" Hold remote (gate %.0f dBm)", gate))
+		if v.RSSI >= gate {
 			hintLine = ok.Render(" Carrier detected (capturing)")
 		}
 		lines = append(lines,
@@ -795,7 +799,7 @@ func (v SubGHzView) renderRead(w, h int, pal theme.Palette, focused bool) []stri
 		{"Freq", fmt.Sprintf("%.2f MHz", freq), txt},
 		{"Mod", v.Mod.String(), txt},
 		{"Band", fmt.Sprintf("%s (%s)", v.Frontend.SKU, v.Frontend.Name), txt},
-		{"Thr", fmt.Sprintf("%.0f dBm · noise gate", v.ReadThresholdDBm), txt},
+		{"Thr", fmt.Sprintf("%.0f dBm · gate %.0f", v.ReadThresholdDBm, v.CaptureThresholdDBm()), txt},
 	}
 	avail := max(1, h-len(lines))
 	cur := clampInt(v.ReadCursor, 0, len(rows)-1)
@@ -1231,6 +1235,14 @@ func subEstimate(raw []int32) string {
 	default:
 		return fmt.Sprintf(" OOK ~%d/%dus", posAvg, negAvg)
 	}
+}
+
+func (v SubGHzView) CaptureThresholdDBm() float64 {
+	gate := v.ReadThresholdDBm
+	if v.NoiseFloorDBm < 0 && v.NoiseFloorDBm+6 > gate {
+		gate = v.NoiseFloorDBm + 6
+	}
+	return gate
 }
 
 func (v SubGHzView) txPowerLabel() string {

@@ -88,6 +88,11 @@ func runSubListenCmd(ctx context.Context, seq int, bus subghz.Bus, preset subghz
 		}
 		defer g.Close()
 
+		noise, _, marc, noiseErr := subghz.SampleCC1101RSSI(bus, 5)
+		if noiseErr == nil && marc != 0x0D {
+			noise = -120
+		}
+		first := true
 		for {
 			select {
 			case <-ctx.Done():
@@ -98,8 +103,12 @@ func runSubListenCmd(ctx context.Context, seq int, bus subghz.Bus, preset subghz
 			if err := subghz.RecoverCC1101AsyncRX(bus, cfg); err != nil {
 				return subListenDoneMsg{seq: seq, err: err}
 			}
-			rssi, _, err := subghz.ReadCC1101RSSI(bus)
+			rssi, _, _, err := subghz.SampleCC1101RSSI(bus, 3)
 			u := subReadUpdate{rssi: rssi, raw: raw, pulses: len(raw), err: err}
+			if first {
+				u.noiseFloor = noise
+				first = false
+			}
 			select {
 			case ch <- u:
 			default:
@@ -123,6 +132,11 @@ func waitSubReadCmd(seq int, ch <-chan subReadUpdate) tea.Cmd {
 		return subReadUpdateMsg{seq: seq, u: u}
 	}
 }
+
+const (
+	subMinCapturePulses = 12
+	subMinCaptureUS     = 1500
+)
 
 func playSubRawCmd(bus subghz.Bus, preset subghz.SubFreqPreset, raw []int32, powerIdx int) tea.Cmd {
 	return func() tea.Msg {
@@ -248,11 +262,16 @@ func (m AppModel) handleSubMsg(msg tea.Msg) (AppModel, tea.Cmd, bool) {
 			m.SubGHz.ProbeErr = ""
 			m.SubGHz.ProbeOK = true
 			m.SubGHz.RSSI = msg.u.rssi
+			if msg.u.noiseFloor < 0 {
+				m.SubGHz.NoiseFloorDBm = msg.u.noiseFloor
+			}
 			if msg.u.rssi > m.SubGHz.PeakRSSI || m.SubGHz.PeakRSSI == 0 {
 				m.SubGHz.PeakRSSI = msg.u.rssi
 			}
 			m.SubGHz.EdgeCount += msg.u.pulses
-			if msg.u.rssi >= m.SubGHz.ReadThresholdDBm && len(msg.u.raw) >= 4 {
+			if msg.u.rssi >= m.SubGHz.CaptureThresholdDBm() &&
+				len(msg.u.raw) >= subMinCapturePulses &&
+				subghz.RawDurationUS(msg.u.raw) >= subMinCaptureUS {
 				m.SubGHz.LastRaw = append([]int32(nil), msg.u.raw...)
 				m.SubGHz.LastFreq = m.SubGHz.FreqMHz()
 				m.SubGHz.LastPreset = m.SubGHz.currentPreset().Preset
@@ -278,7 +297,12 @@ func (m AppModel) handleSubMsg(msg tea.Msg) (AppModel, tea.Cmd, bool) {
 				return m, waitSubReadCmd(msg.seq, m.SubGHz.RecCh), true
 			}
 			m.SubGHz.RSSI = msg.u.rssi
-			if msg.u.rssi >= m.SubGHz.ReadThresholdDBm-10 && len(msg.u.raw) > 0 {
+			if msg.u.noiseFloor < 0 {
+				m.SubGHz.NoiseFloorDBm = msg.u.noiseFloor
+			}
+			if msg.u.rssi >= m.SubGHz.CaptureThresholdDBm()-10 &&
+				len(msg.u.raw) >= subMinCapturePulses &&
+				subghz.RawDurationUS(msg.u.raw) >= subMinCaptureUS {
 				m.SubGHz.RecRaw = append(m.SubGHz.RecRaw, msg.u.raw...)
 				if len(m.SubGHz.RecRaw) > 60000 {
 					m.SubGHz.RecRaw = m.SubGHz.RecRaw[:60000]
@@ -438,6 +462,7 @@ func (m AppModel) startSubListen() (AppModel, tea.Cmd) {
 	m.SubGHz.ListenCh = ch
 	m.SubGHz.PeakRSSI = 0
 	m.SubGHz.EdgeCount = 0
+	m.SubGHz.NoiseFloorDBm = 0
 	m.SubGHz.HasSignal = false
 	m.SubGHz.LastAnalysis = subghz.SignalAnalysis{}
 	m.SubGHz.TXErr = ""
@@ -462,6 +487,7 @@ func (m AppModel) startSubRawRecord() (AppModel, tea.Cmd) {
 	m.SubGHz.RecCancel = cancel
 	m.SubGHz.RecCh = ch
 	m.SubGHz.RecRaw = nil
+	m.SubGHz.NoiseFloorDBm = 0
 	m.SubGHz.RecStart = time.Now()
 	m.SubGHz.LastAnalysis = subghz.SignalAnalysis{}
 	m.SubGHz.RSSI = 0
