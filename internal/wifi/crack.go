@@ -343,7 +343,10 @@ func RunCrack(ctx context.Context, cfg CrackConfig, onLine func(string)) (CrackR
 		}
 	}
 	if engine == CrackHashcat && !HashcatViable() {
-		return res, fmt.Errorf("hashcat needs %d MB RAM (use aircrack-ng)", hashcatMinRAMMB)
+		return res, fmt.Errorf("hashcat needs %d MB RAM (use aircrack-ng with a pcap)", hashcatMinRAMMB)
+	}
+	if engine == CrackAircrack && strings.EqualFold(filepath.Ext(cfg.Capture), ".22000") {
+		return res, errors.New("22000 captures need hashcat; select a pcap/pcapng for aircrack-ng")
 	}
 	res.Engine = engine.String()
 	emit("Engine " + res.Engine)
