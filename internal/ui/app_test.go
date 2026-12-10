@@ -3,6 +3,7 @@ package ui
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/czhax/czhax/internal/bluetooth"
 	"github.com/czhax/czhax/internal/config"
 	"github.com/czhax/czhax/internal/subghz"
+	"github.com/czhax/czhax/internal/subghz/rolling"
 	"github.com/czhax/czhax/internal/theme"
 	"github.com/czhax/czhax/internal/wifi"
 )
@@ -1423,8 +1425,8 @@ func TestWASDNavigationAndSubGHzWorkflow(t *testing.T) {
 	m.SubGHz.LastAnalysis = subghz.AnalyzeRaw(keeloq, 433.92, subghz.CCModOOK)
 	readOut := m.View()
 	assertFitsBounds(t, readOut, 53, 14, "53x14/SubGHz/CaptureRolling")
-	if !strings.Contains(readOut, "KeeLoq") || !strings.Contains(readOut, "no decode") {
-		t.Fatalf("expected KeeLoq rolling algorithm + 'no decode' in Capture tab:\n%s", readOut)
+	if !strings.Contains(readOut, "KeeLoq") || !strings.Contains(readOut, "Data") {
+		t.Fatalf("expected KeeLoq rolling decode fields in Capture tab:\n%s", readOut)
 	}
 
 	// Step 3: Play tab shows playback + Decode inspector.
@@ -2266,5 +2268,55 @@ func TestG24JamWidebandSweeps2MHzStep(t *testing.T) {
 		if bus.seq[i] != w {
 			t.Fatalf("wideband seq[%d] = ch%d, want ch%d", i, bus.seq[i], w)
 		}
+	}
+}
+
+func TestSubGHzRollingEmulateFlow(t *testing.T) {
+	raw, _, err := rolling.Generate(rolling.Frame{
+		Protocol: "Somfy Telis", Bits: 56, Serial: 0x121300, Button: 8, Counter: 0x2F,
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fr, ok := rolling.Decode("Somfy Telis", raw, 433.92)
+	if !ok {
+		t.Fatal("decode failed")
+	}
+	key := make([]byte, 8)
+	binary.BigEndian.PutUint64(key, fr.Key)
+	dir := t.TempDir()
+	m := NewAppModel(config.Default(), filepath.Join(t.TempDir(), "config.json"), "v0.2.0")
+	m.ActiveView = ViewSubGHz
+	m.ActiveTabs[ViewSubGHz] = int(SubTabSaved)
+	m.SubGHz.Files = []subghz.SubFile{{
+		Path:      filepath.Join(dir, "somfy.sub"),
+		Filetype:  "Flipper SubGhz Key File",
+		Frequency: 433920000,
+		Protocol:  "Somfy Telis",
+		Bit:       56,
+		Key:       key,
+	}}
+	m.SubGHz.SavedIdx = 0
+	m.SubGHz.SavedDetail = true
+	m.SubGHz.SavedDecode = true
+	m.Focus = FocusContent
+	for _, size := range [][2]int{{40, 10}, {45, 10}, {53, 14}, {100, 30}} {
+		next, _ := m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		m = next.(AppModel)
+		assertFitsBounds(t, m.View(), size[0], size[1], "rolling/decode")
+	}
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	m = next.(AppModel)
+	if !m.SubGHz.SavedTXConfirm || len(m.SubGHz.EmulateRaw) == 0 {
+		t.Fatalf("emulate was not armed: confirm=%v pulses=%d err=%q",
+			m.SubGHz.SavedTXConfirm, len(m.SubGHz.EmulateRaw), m.SubGHz.PlayErr)
+	}
+	if m.SubGHz.EmulateMode != "roll" {
+		t.Fatalf("expected roll mode, got %q", m.SubGHz.EmulateMode)
+	}
+	for _, size := range [][2]int{{40, 10}, {45, 10}, {53, 14}, {100, 30}} {
+		next, _ := m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		m = next.(AppModel)
+		assertFitsBounds(t, m.View(), size[0], size[1], "rolling/confirm")
 	}
 }

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/czhax/czhax/internal/subghz/rolling"
 )
 
 // SignalAnalysis classifies a captured or saved Sub-GHz waveform/key file and
@@ -49,6 +51,9 @@ var rollingProtocolNames = []string{
 func AnalyzeSubFile(f SubFile) SignalAnalysis {
 	if !f.IsRaw() {
 		proto := strings.TrimSpace(f.Protocol)
+		if fr, ok := RollingFrame(f); ok {
+			return analysisFromRolling(fr)
+		}
 		if proto == "" {
 			proto = "Key"
 		}
@@ -91,6 +96,9 @@ func AnalyzeSubFile(f SubFile) SignalAnalysis {
 // coding and detect common rolling-code signatures (preamble + frame timing).
 func AnalyzeRaw(raw []int32, freqMHz float64, mod CC1101Modulation) SignalAnalysis {
 	trimmed := TrimRaw(raw)
+	if fr, ok := rolling.Decode("", trimmed, freqMHz); ok {
+		return analysisFromRolling(fr)
+	}
 	if len(trimmed) < 8 {
 		return SignalAnalysis{
 			Kind:       "Short",
@@ -291,6 +299,25 @@ func AnalyzeRaw(raw []int32, freqMHz float64, mod CC1101Modulation) SignalAnalys
 		PreamblePulses: preamble,
 		Detail:         fmt.Sprintf("%s · TE %dus · ~%db", algo, te, estBits),
 		DecodeNote:     fmt.Sprintf("Fixed code (%s, %s, ~%d bits)", algo, enc, estBits),
+	}
+}
+
+func analysisFromRolling(f rolling.Frame) SignalAnalysis {
+	enc := "PWM OOK"
+	info, _ := rolling.Lookup(f.Protocol)
+	if info.Encoding != "" {
+		enc = info.Encoding
+	} else if info.Modulation == "2-FSK" {
+		enc = "2-FSK"
+	}
+	return SignalAnalysis{
+		Kind:       "Rolling",
+		Algorithm:  f.Protocol,
+		IsRolling:  true,
+		Encoding:   enc,
+		BitCount:   f.Bits,
+		Detail:     f.Summary(),
+		DecodeNote: strings.ReplaceAll(f.Comment(), "\n", " · "),
 	}
 }
 

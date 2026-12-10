@@ -10,6 +10,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/czhax/czhax/internal/subghz"
+	"github.com/czhax/czhax/internal/subghz/rolling"
 	"github.com/czhax/czhax/internal/theme"
 )
 
@@ -86,6 +87,11 @@ type SubGHzView struct {
 	SavedDetail    bool
 	SavedDecode    bool
 	SavedTXConfirm bool
+	SavedEmulate   bool
+	SavedFrame     rolling.Frame
+	SavedHasFrame  bool
+	EmulateRaw     []int32
+	EmulateMode    string
 	Playing        bool
 	PlayErr        string
 	PlayMsg        string
@@ -715,13 +721,16 @@ func (v SubGHzView) renderRead(w, h int, pal theme.Palette, focused bool) []stri
 		algoVal := a.Algorithm
 		if a.IsRolling {
 			algoStyle = warn
-			algoVal = a.Algorithm + " (rolling · no decode)"
 		}
 		lines = append(lines,
 			PaneRowStyled("Signal", ok.Render(fmt.Sprintf("%d pulses · %.1f ms", len(v.LastRaw), float64(dur)/1000.0)), labelW, w, pal),
 			PaneRowStyled("Algo", algoStyle.Render(Truncate(algoVal, max(6, w-labelW-2))), labelW, w, pal),
-			PaneRow("Est", strings.TrimSpace(subEstimate(v.LastRaw)), labelW, w, pal),
 		)
+		if a.DecodeNote != "" {
+			lines = append(lines, PaneRow("Data", Truncate(a.DecodeNote, max(6, w-labelW-2)), labelW, w, pal))
+		} else {
+			lines = append(lines, PaneRow("Est", strings.TrimSpace(subEstimate(v.LastRaw)), labelW, w, pal))
+		}
 		action := SelectionMarker(true, v.ASCII) + "[Ent] Play  [s] Save"
 		lines = append(lines, SelectableRow(action, true, focused, w, pal))
 		return v.Marquee.SplitLinesPadded(lines, w, h)
@@ -832,11 +841,21 @@ func (v SubGHzView) renderSaved(w, h int, pal theme.Palette, focused bool) []str
 		f := v.Files[v.SavedIdx]
 		analysis := subghz.AnalyzeSubFile(f)
 		if v.SavedTXConfirm {
+			title := "Replay " + filepath.Base(f.Path)
+			warning := "Transmit saved Sub-GHz file"
+			detail := fmt.Sprintf("%.2f MHz · %d pulses", f.FrequencyMHz(), len(f.Raw))
+			safety := "Antenna attached · PA_MIN (-30 dBm)"
+			if v.SavedEmulate {
+				title = "Emulate " + filepath.Base(f.Path)
+				warning = "Transmit rolling-code frame"
+				detail = fmt.Sprintf("%.2f MHz · %d pulses · %s", f.FrequencyMHz(), len(v.EmulateRaw), v.EmulateMode)
+				safety = "Counter advanced where supported · PA_MIN (-30 dBm)"
+			}
 			return RenderConfirm(ConfirmOpts{
-				Title:   DrillTitle("Replay "+filepath.Base(f.Path), v.ASCII),
-				Warning: "Transmit saved Sub-GHz file",
-				Detail:  fmt.Sprintf("%.2f MHz · %d pulses", f.FrequencyMHz(), len(f.Raw)),
-				Safety:  "Antenna attached · PA_MIN (-30 dBm)",
+				Title:   DrillTitle(title, v.ASCII),
+				Warning: warning,
+				Detail:  detail,
+				Safety:  safety,
 				Verb:    "Play",
 				Focused: focused,
 				ASCII:   v.ASCII,
@@ -852,13 +871,36 @@ func (v SubGHzView) renderSaved(w, h int, pal theme.Palette, focused bool) []str
 			lines := []string{
 				PaneHeaderMarquee(DrillTitle("Decode · "+filepath.Base(f.Path), v.ASCII), badge, w, pal, v.Marquee),
 				PaneRowStyled("Algo", algoSty.Render(Truncate(analysis.Algorithm, max(6, w-9))), 7, w, pal),
-				PaneRow("Enc", fmt.Sprintf("%s · TE %dus · %db", analysis.Encoding, analysis.TEUS, analysis.BitCount), 7, w, pal),
+				PaneRow("Enc", fmt.Sprintf("%s · %db", analysis.Encoding, analysis.BitCount), 7, w, pal),
 				PaneRowStyled("Result", styleText(pal).Render(Truncate(analysis.DecodeNote, max(6, w-9))), 7, w, pal),
+			}
+			fr, hasFrame := v.SavedFrame, v.SavedHasFrame
+			if !hasFrame {
+				fr, hasFrame = subghz.RollingFrame(f)
+			}
+			if hasFrame {
+				mode := "replay"
+				if info, ok := rolling.Lookup(fr.Protocol); ok {
+					mode = info.Emulation.String()
+				}
+				if fr.Serial != 0 {
+					lines = append(lines, PaneRow("Sn", fmt.Sprintf("%X", fr.Serial), 7, w, pal))
+				}
+				if fr.Button != 0 {
+					lines = append(lines, PaneRow("Btn", fmt.Sprintf("%X", fr.Button), 7, w, pal))
+				}
+				if fr.Counter != 0 {
+					lines = append(lines, PaneRow("Cnt", fmt.Sprintf("%X", fr.Counter), 7, w, pal))
+				}
+				lines = append(lines, PaneRow("Emul", mode, 7, w, pal))
 			}
 			if len(f.Key) > 0 {
 				lines = append(lines, PaneRow("Key", fmt.Sprintf("%X", f.Key), 7, w, pal))
 			}
-			lines = append(lines, SelectableRow(SelectionMarker(true, v.ASCII)+"[Esc] Back", true, focused, w, pal))
+			if v.PlayErr != "" {
+				lines = append(lines, " "+errSt.Render(Truncate(v.PlayErr, max(4, w-1))))
+			}
+			lines = append(lines, SelectableRow(SelectionMarker(true, v.ASCII)+"[e] Emulate  [Esc] Back", true, focused, w, pal))
 			return v.Marquee.SplitLinesPadded(lines, w, h)
 		}
 		lines := []string{PaneHeaderMarquee(DrillTitle("Play Signal", v.ASCII), v.badge(v.Playing, pal), w, pal, v.Marquee)}

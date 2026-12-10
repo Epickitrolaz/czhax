@@ -11,6 +11,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/czhax/czhax/internal/config"
 	"github.com/czhax/czhax/internal/subghz"
+	"github.com/czhax/czhax/internal/subghz/rolling"
 )
 
 type subProbeDoneMsg struct {
@@ -700,30 +701,63 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 					switch k {
 					case "y", "enter", " ":
 						m.SubGHz.SavedTXConfirm = false
-						p := subghz.SubFreqPreset{MHz: f.FrequencyMHz(), Preset: f.Preset, Mod: subghz.CCModOOK}
+						mod := subghz.CCModOOK
+						raw := f.Raw
+						if m.SubGHz.SavedEmulate {
+							raw = m.SubGHz.EmulateRaw
+							if info, ok := rolling.Lookup(m.SubGHz.SavedFrame.Protocol); ok && info.Modulation == "2-FSK" {
+								mod = subghz.CCMod2FSK
+							}
+						}
+						m.SubGHz.SavedEmulate = false
+						p := subghz.SubFreqPreset{MHz: f.FrequencyMHz(), Preset: f.Preset, Mod: mod}
 						m.SubGHz.Playing = true
 						m.SubGHz.PlayErr = ""
 						m.SubGHz.PlayMsg = ""
-						return m, playSubRawCmd(m.SubGHz.newBus(), p, f.Raw)
+						return m, playSubRawCmd(m.SubGHz.newBus(), p, raw)
 					case "n", "esc":
 						m.SubGHz.SavedTXConfirm = false
+						m.SubGHz.SavedEmulate = false
 					}
 					return m, nil
 				}
 				if m.SubGHz.SavedDecode {
-					if k == "d" || k == "enter" || k == "esc" {
+					switch k {
+					case "d", "esc":
 						m.SubGHz.SavedDecode = false
+						m.SubGHz.PlayErr = ""
+					case "e":
+						fr, ok := m.SubGHz.SavedFrame, m.SubGHz.SavedHasFrame
+						if !ok {
+							fr, ok = subghz.RollingFrame(f)
+						}
+						if !ok {
+							m.SubGHz.PlayErr = "no rolling frame decoded"
+							return m, nil
+						}
+						raw, mode, err := subghz.Emulate(fr, true)
+						if err != nil {
+							m.SubGHz.PlayErr = err.Error()
+							return m, nil
+						}
+						m.SubGHz.EmulateRaw = raw
+						m.SubGHz.EmulateMode = mode.String()
+						m.SubGHz.SavedEmulate = true
+						m.SubGHz.SavedTXConfirm = true
+						m.SubGHz.PlayErr = ""
 					}
 					return m, nil
 				}
 				switch k {
 				case "d":
+					m.SubGHz.SavedFrame, m.SubGHz.SavedHasFrame = subghz.RollingFrame(f)
 					m.SubGHz.SavedDecode = true
 					return m, nil
 				case "b":
 					return m, m.cycleSubBand(1)
 				case "enter", " ":
 					if !f.IsRaw() {
+						m.SubGHz.SavedFrame, m.SubGHz.SavedHasFrame = subghz.RollingFrame(f)
 						m.SubGHz.SavedDecode = true
 						return m, nil
 					}
@@ -963,7 +997,7 @@ func (m AppModel) subHints() []Hint {
 	case SubTabSaved:
 		if m.SubGHz.SavedDetail {
 			if m.SubGHz.SavedDecode {
-				return []Hint{{Key: "Esc", Desc: "back"}}
+				return []Hint{{Key: "e", Desc: "emulate"}, {Key: "Esc", Desc: "back"}}
 			}
 			return []Hint{{Key: "Ent", Desc: "play"}, {Key: "d", Desc: "decode"}, {Key: "x", Desc: "del"}, {Key: "Esc", Desc: "back"}}
 		}

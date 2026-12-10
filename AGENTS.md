@@ -62,6 +62,7 @@ internal/
   ir/miremote.go           # Xiaomi Mi Remote TVKILL JSON / exported .ir loader
   ir/library.go            # Provider directory index and remote metadata
   subghz/                  # Hydra RF pure-Go spidev + GPIO v2 drivers (CC1101, nRF24L01+)
+  subghz/rolling/          # Decoders + frame generation for all 21 dynamic Flipper rolling protocols (official + custom firmware)
   ui/
     design.go              # Shared palette/style tokens, PaneHeader, PaneRow, SelectableRow, Badge
     layout.go              # TopViews registry, viewport/sidebar sizing, FitLine, SplitLinesPadded, MiniBar
