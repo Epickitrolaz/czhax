@@ -2320,3 +2320,111 @@ func TestSubGHzRollingEmulateFlow(t *testing.T) {
 		assertFitsBounds(t, m.View(), size[0], size[1], "rolling/confirm")
 	}
 }
+
+func TestSubGHzCaptureEscClearAndNamedSave(t *testing.T) {
+	cfg := config.Default()
+	m := NewAppModel(cfg, filepath.Join(t.TempDir(), "config.json"), "v0.2.0")
+	m.ActiveView = ViewSubGHz
+	m.ActiveTabs[ViewSubGHz] = int(SubTabRead)
+	m.Focus = FocusContent
+	m.SubGHz.Dir = t.TempDir()
+	m.SubGHz.HasSignal = true
+	m.SubGHz.LastRaw = []int32{400, -800, 400, -800}
+	m.SubGHz.LastFreq = 433.92
+	m.SubGHz.LastSaved = "old.sub"
+
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = next.(AppModel)
+	if m.SubGHz.HasSignal || m.SubGHz.LastSaved != "" {
+		t.Fatalf("Esc did not clear capture: has=%v saved=%q", m.SubGHz.HasSignal, m.SubGHz.LastSaved)
+	}
+
+	m.SubGHz.HasSignal = true
+	m.SubGHz.LastRaw = []int32{400, -800, 400, -800}
+	m.SubGHz.LastFreq = 433.92
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	m = next.(AppModel)
+	if !m.Save.Active {
+		t.Fatal("save did not open filename dialog")
+	}
+	if filepath.Ext(m.Save.Value) != ".sub" {
+		t.Fatalf("default name %q", m.Save.Value)
+	}
+	m.Save.Value = ""
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("capture")})
+	m = next.(AppModel)
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(AppModel)
+	if m.Save.Active {
+		t.Fatal("save dialog stayed open after Enter")
+	}
+	if cmd == nil {
+		t.Fatal("no save command returned")
+	}
+	msg := cmd()
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		for _, c := range batch {
+			if c == nil {
+				continue
+			}
+			if res, ok := c().(subSaveDoneMsg); ok {
+				msg = res
+			}
+		}
+	}
+	if res, ok := msg.(subSaveDoneMsg); !ok || res.err != nil {
+		t.Fatalf("save failed: %#v", msg)
+	}
+	if _, err := os.Stat(filepath.Join(m.SubGHz.Dir, "capture.sub")); err != nil {
+		t.Fatalf("expected named capture file: %v", err)
+	}
+}
+
+func TestSubGHzTXPowerAndThreshold(t *testing.T) {
+	cfg := config.Default()
+	m := NewAppModel(cfg, filepath.Join(t.TempDir(), "config.json"), "v0.2.0")
+	m.ActiveView = ViewSubGHz
+	m.ActiveTabs[ViewSubGHz] = int(SubTabRead)
+	m.Focus = FocusContent
+	m.SubGHz.HasSignal = true
+	m.SubGHz.LastRaw = []int32{400, -800, 400, -800}
+
+	for i := 0; i < len(subghz.CC1101PowerPresets)-1; i++ {
+		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'p'}})
+		m = next.(AppModel)
+	}
+	if m.SubGHz.TXPowerIdx != len(subghz.CC1101PowerPresets)-1 {
+		t.Fatalf("power index %d", m.SubGHz.TXPowerIdx)
+	}
+	if !strings.Contains(m.View(), "+10 dBm") {
+		t.Fatalf("captured view does not show selected power:\n%s", m.View())
+	}
+
+	m.SubGHz.HasSignal = false
+	m.SubGHz.ReadCursor = 5
+	before := m.SubGHz.ReadThresholdDBm
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRight})
+	m = next.(AppModel)
+	if m.SubGHz.ReadThresholdDBm != before+5 {
+		t.Fatalf("threshold %v -> %v", before, m.SubGHz.ReadThresholdDBm)
+	}
+	if !strings.Contains(m.View(), "noise gate") {
+		t.Fatalf("capture view does not show threshold:\n%s", m.View())
+	}
+}
+
+func TestFilesMicRecordUsesNameDialog(t *testing.T) {
+	cfg := config.Default()
+	m := NewAppModel(cfg, filepath.Join(t.TempDir(), "config.json"), "v0.2.0")
+	m.ActiveView = ViewFiles
+	m.Focus = FocusContent
+	m.Files.Mode = filesModeList
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	m = next.(AppModel)
+	if !m.Save.Active || m.Save.Target != saveTargetMic {
+		t.Fatalf("mic recording did not open save dialog: active=%v target=%v", m.Save.Active, m.Save.Target)
+	}
+	if filepath.Ext(m.Save.Value) != ".wav" {
+		t.Fatalf("default mic name %q", m.Save.Value)
+	}
+}

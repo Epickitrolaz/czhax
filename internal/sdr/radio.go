@@ -454,6 +454,16 @@ func (c *RadioController) RecordingPath() string {
 
 // StartRecording opens a WAV capture file in dir.
 func (c *RadioController) StartRecording(dir string, freqHz int64, mode DemodMode) (string, error) {
+	name := fmt.Sprintf("sdr_%s_%s_%s.wav",
+		strings.ReplaceAll(fmt.Sprintf("%.3fM", float64(freqHz)/1e6), ".", "_"),
+		strings.ToLower(mode.String()),
+		time.Now().Format("20060102_150405"),
+	)
+	return c.StartRecordingNamed(dir, name)
+}
+
+// StartRecordingNamed opens a WAV capture file with a user-chosen name.
+func (c *RadioController) StartRecordingNamed(dir, name string) (string, error) {
 	if c == nil {
 		return "", errors.New("radio not active")
 	}
@@ -468,11 +478,13 @@ func (c *RadioController) StartRecording(dir string, freqHz int64, mode DemodMod
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	name := fmt.Sprintf("sdr_%s_%s_%s.wav",
-		strings.ReplaceAll(fmt.Sprintf("%.3fM", float64(freqHz)/1e6), ".", "_"),
-		strings.ToLower(mode.String()),
-		time.Now().Format("20060102_150405"),
-	)
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", errors.New("empty recording name")
+	}
+	if filepath.Ext(name) == "" {
+		name += ".wav"
+	}
 	path := filepath.Join(dir, name)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {

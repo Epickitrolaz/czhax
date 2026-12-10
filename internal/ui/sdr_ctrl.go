@@ -612,15 +612,14 @@ func (m AppModel) handleSDRKey(k string) (tea.Model, tea.Cmd) {
 					v.AdjustRadio(1)
 					return m.startSDRRadio()
 				case sdrRunRecord:
-					wasRec := v.RadioRecPath != ""
-					path, err := v.ToggleRecord()
-					if err != nil {
-						return m, m.setStatus("Record failed")
-					}
-					if wasRec {
+					if v.RadioRecPath != "" {
+						path, err := v.ToggleRecord()
+						if err != nil {
+							return m, m.setStatus("Record failed")
+						}
 						return m, m.setStatus("Saved " + filepath.Base(path))
 					}
-					return m, m.setStatus("Recording WAV...")
+					m.Save.BeginSDR(v.CaptureDir)
 				case sdrRunStop:
 					v.StopRadio()
 					return m, m.setStatus("Stopping radio...")
