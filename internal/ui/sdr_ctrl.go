@@ -851,7 +851,11 @@ func (m AppModel) sdrHints() []Hint {
 		}
 		hints := []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "←→", Desc: "chg"}, {Key: "Ent", Desc: "start"}, {Key: "Esc", Desc: "tabs"}}
 		if v.DecMode == sdr.DecodeADSB {
-			hints = append(hints[:3], append([]Hint{{Key: "v", Desc: "map"}}, hints[3:]...)...)
+			desc := "map"
+			if v.DecMap {
+				desc = "list"
+			}
+			hints = append(hints[:3], append([]Hint{{Key: "v", Desc: desc}}, hints[3:]...)...)
 		}
 		return hints
 

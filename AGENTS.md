@@ -49,6 +49,7 @@ internal/
   sdr/adsb.go              # Mode S CRC, ADS-B fields and global CPR position decode
   sdr/ais.go               # AIVDM/AIVDO sentence parser (position, static data)
   sdr/aprs.go              # Bell 202 AFSK demod, HDLC/AX.25 and APRS position parser
+  sdr/worldmap.go          # Embedded 96x48 Natural Earth land mask + lat/lon projection
   sdr/decode.go            # rtl_adsb / rtl_ais / rtl_fm decoder runners
   bluetooth/bluetooth.go   # HCI adapter telemetry from sysfs, hciconfig and bluetoothctl
   bluetooth/scan.go        # BLE/Classic device scan (bluetoothctl, hcitool fallback) + Fast Pair parsing

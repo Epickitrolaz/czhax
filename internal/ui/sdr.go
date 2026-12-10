@@ -516,6 +516,11 @@ func (v *SDRView) HandleEsc() bool {
 			v.DecMenu = false
 			return false
 		}
+		if v.DecMap && len(v.DecEvents) == 0 {
+			// Empty map opened from the setup form: close it back to the menu.
+			v.DecMap = false
+			return true
+		}
 		if len(v.DecEvents) > 0 {
 			// Return to the decoder menu so another mode can be picked
 			// without leaving the SDR view. The last log is kept until the
