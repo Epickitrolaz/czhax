@@ -424,7 +424,7 @@ func (v LocalAuditView) renderSetup(w, h int, pal theme.Palette, focused bool) [
 		case v.Target == "":
 			rows = append(rows, " "+muted.Render("Pick an interface in Scan first"))
 		default:
-			rows = append(rows, " "+ok.Render(v.Marquee.Truncate("Ent: start · w: save last report", max(6, w-1))))
+			rows = append(rows, " "+ok.Render(v.Marquee.Truncate("Ent: start · e: save last report", max(6, w-1))))
 		}
 	}
 	return v.Marquee.SplitLinesPadded(rows, w, h)

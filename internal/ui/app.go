@@ -2050,6 +2050,10 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.BluetoothScan.RunActive {
 			return m, m.setStatus("Bluetooth action running")
 		}
+		if m.ActiveView == ViewWiFi && m.ActiveTabs[ViewWiFi] == WiFiTabCrack {
+			m.WifiCrack.Reload()
+			return m, m.setStatus("Reloaded captures and wordlists")
+		}
 		if m.ActiveView == ViewWiFi && m.Focus == FocusContent && m.ActiveTabs[ViewWiFi] == WiFiTabScan {
 			if m.WifiScan.Mode == scanModeList {
 				if !m.WifiScan.Scanning {
