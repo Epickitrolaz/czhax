@@ -361,12 +361,24 @@ func (v *FilesView) ConfirmDelete() error {
 }
 
 func (v *FilesView) StartRecording() (context.Context, int, string, bool) {
+	return v.StartRecordingNamed(fmt.Sprintf("mic-%s.wav", time.Now().Format("20060102-150405")))
+}
+
+// StartRecordingNamed starts a mic recording with a user-chosen file name.
+func (v *FilesView) StartRecordingNamed(name string) (context.Context, int, string, bool) {
 	if v.Recording {
 		return nil, 0, "", false
 	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, 0, "", false
+	}
+	if filepath.Ext(name) == "" {
+		name += ".wav"
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	v.RecordSeq++
-	v.RecordPath = filepath.Join(workdir.Recordings(v.Root), fmt.Sprintf("mic-%s.wav", time.Now().Format("20060102-150405")))
+	v.RecordPath = filepath.Join(workdir.Recordings(v.Root), name)
 	v.Recording = true
 	v.RecordStarted = time.Now()
 	v.RecordElapsed = 0

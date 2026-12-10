@@ -181,6 +181,11 @@ func CC1101WordToMHz(f2, f1, f0 byte) float64 {
 
 // DecodeCC1101RSSI converts raw RSSI status register byte into dBm.
 func DecodeCC1101RSSI(raw byte) float64 {
+	// 0xFF is the classic floating-MISO / bus-collision value and decodes to
+	// +53 dBm, which would otherwise defeat every capture threshold.
+	if raw == 0xFF {
+		return -120
+	}
 	s := float64(int8(raw))
 	return s/2.0 - 74.0
 }
@@ -343,13 +348,13 @@ func ccResetSweepRadio(bus Bus, mdm4 byte, mod CC1101Modulation) error {
 // VCO after reset and RX/TX stay off-frequency at the noise floor.
 func ccInitRadio(bus Bus, mdmcfg4, mdmcfg3, mdmcfg2 byte) error {
 	for _, kv := range [][2]byte{
-		{ccRegFIFOTHR, 0x47},  // ADC_RETENTION=1 for <=325 kHz RX BW stability
-		{ccRegFSCTRL1, 0x06},  // ~152 kHz IF
+		{ccRegFIFOTHR, 0x47}, // ADC_RETENTION=1 for <=325 kHz RX BW stability
+		{ccRegFSCTRL1, 0x06}, // ~152 kHz IF
 		{ccRegMDMCFG4, mdmcfg4},
 		{ccRegMDMCFG3, mdmcfg3},
 		{ccRegMDMCFG2, mdmcfg2},
-		{ccRegMCSM0, 0x18},    // FS_AUTOCAL=01: calibrate on every IDLE->RX/TX
-		{ccRegFREND1, 0xB6},   // SmartRF RX front-end current (>101 kHz BW)
+		{ccRegMCSM0, 0x18},  // FS_AUTOCAL=01: calibrate on every IDLE->RX/TX
+		{ccRegFREND1, 0xB6}, // SmartRF RX front-end current (>101 kHz BW)
 		{ccRegTEST2, 0x81},
 		{ccRegTEST1, 0x35},
 		{ccRegTEST0, 0x0B},

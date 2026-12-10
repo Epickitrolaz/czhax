@@ -88,8 +88,8 @@ Sidebar order: **Status, WiFi, Local, BT, IR, SubGHz, 2.4GHz, SDR, Files, System
 
 ### SubGHz — Flipper-style (CC1101)
 - `Spec`: **entry tab** showing full-height Sub-GHz Bars or Waterfall (`m` view, `f` fullscreen, `z/x` zoom, `p` preset, `b` SKU band `424`/`824`/`924`, `Space` sweep/pause). Move the cursor with `←→`/`A,D` and press **`Enter`** on any frequency to jump straight to `Read` tuned there.
-- `Read`: unified capture tab with **Classic read** ↔ **Raw read** (`m`), live **rolling-code decoding** for all 21 dynamic Flipper protocols (official set plus custom-firmware additions: `Somfy Telis/Keytis`, `Nice FloR-S/One`, `CAME Atomo`, `Alutech AT-4N`, `KingGates Stylo4k`, `FAAC SLH`, `iDo`, `Star Line`, `Hay21`, `KIA Seed`, `Scher-Khan`, `Security+ 1.0/2.0`, `Phoenix V2`, `Prastel`, `Ditec GOL4`, `Jarolift`, `Beninca ARC`, `BelKorn`, `KeeLoq`), plus inline `Freq` (preset step or manual MHz input), `Mod` (`OOK`/`2-FSK`/`GFSK`), and `Band` (`424`/`824`/`924`) controls.
-- `Play`: browse saved `.sub` captures and key files, inspect rolling-code/encoding classification, decode serial/button/counter fields (`d` / `Enter` on key files), and **emulate** with `e` → `y` (counter advances for Somfy, Hay21, Scher-Khan, Security+ 1.0/2.0, Phoenix V2, Prastel and Ditec GOL4; other protocols replay the saved frame). `Enter` still does confirmation-gated raw replay, `b` switches band and `x` deletes. See [docs/rolling-codes.md](docs/rolling-codes.md).
+- `Read`: unified capture tab with **Classic read** ↔ **Raw read** (`m`), live **rolling-code decoding** for all 21 dynamic Flipper protocols (official set plus custom-firmware additions: `Somfy Telis/Keytis`, `Nice FloR-S/One`, `CAME Atomo`, `Alutech AT-4N`, `KingGates Stylo4k`, `FAAC SLH`, `iDo`, `Star Line`, `Hay21`, `KIA Seed`, `Scher-Khan`, `Security+ 1.0/2.0`, `Phoenix V2`, `Prastel`, `Ditec GOL4`, `Jarolift`, `Beninca ARC`, `BelKorn`, `KeeLoq`), plus inline `Freq` (preset step or manual MHz input), `Mod` (`OOK`/`2-FSK`/`GFSK`), `Band` (`424`/`824`/`924`) and a `Thr` noise-gate row (5 dBm steps) so distant noise does not trigger a capture. `Esc` clears the captured signal and returns to the read form without leaving the view.
+- `Play`: browse saved `.sub` captures and key files, inspect rolling-code/encoding classification, decode serial/button/counter fields (`i` / `Enter` on key files), and **emulate** with `e` → `y` (counter advances for Somfy, Hay21, Scher-Khan, Security+ 1.0/2.0, Phoenix V2, Prastel and Ditec GOL4; other protocols replay the saved frame). TX power is shown as `Power` and selectable with `p`/`←→` (default `-30 dBm`, up to `+10 dBm`). `Enter` still does confirmation-gated raw replay, `b` switches band and `x` deletes. See [docs/rolling-codes.md](docs/rolling-codes.md).
 - `Jam`: CC1101 continuous / hopping RF jammer using infinite TXFIFO streaming with **manual `Freq` (spot or exact MHz)**, configurable **`Hop` interval** (`10–500 ms`), **TX power defaulting to lowest (`-30 dBm`)** up to `+10 dBm`, SKU-safe frequency ranges, `Mod`/`Band` controls, and 4 modes (**CW carrier**, **Noise flood**, **Band sweep**, **Burst pulse**), gated by TX confirmation.
 - Capture uses the CC1101 GDO0 edge stream; replay quantises raw timings onto an OOK bit clock through the TX FIFO.
 - **The Hydra RF Sub-GHz front-end is per-SKU**: 424 = 433 MHz, 824 = 868 MHz, 924 = 915 MHz (persisted to `~/.config/czhax/config.json`). Use the band setting matching the silkscreen.
@@ -101,7 +101,7 @@ Sidebar order: **Status, WiFi, Local, BT, IR, SubGHz, 2.4GHz, SDR, Files, System
 - `Mouse`: MouseJack-style flow — `f` sweeps 2-byte address prefixes and reconstructs full 5-byte addresses, `c` captures HID frames, `↑↓` selects, `Enter` replays at PA_MIN (confirmation-gated). HID mouse/keyboard reports are decoded inline.
 
 ### SDR (RTL-SDR)
-- **Radio**: WBFM/NFM/AM/USB/LSB via `rtl_fm`, live S-meter, gain/squelch while listening, WAV recording, presets, bookmarks; bandwidth adjustable per mode.
+- **Radio**: WBFM/NFM/AM/USB/LSB via `rtl_fm`, live S-meter, gain/squelch while listening, WAV recording with a filename prompt before recording starts, presets, bookmarks; bandwidth adjustable per mode.
 - **Spec**: start/end frequency, 0.5 s sweeps, zoom up to 256×, contrast cycling; local FFT ≤3 MHz, `rtl_power` above.
 - **Waterfall** (`m` cycles Bars → Top 50 → Waterfall, `f` fullscreen): paints the full KMS pixel surface (318×156 in 53×14 fullscreen) with a live spectrum trace, scrolling 64-color history and a pixel crosshair. A single Sixel DCS is emitted per frame; 24-bit half-block and ASCII fallbacks are automatic when Sixel is unavailable.
 - **433**: `rtl_433` ISM decoder (433.92/315/868.3/915 MHz) with packet details and JSONL logging.
@@ -109,7 +109,7 @@ Sidebar order: **Status, WiFi, Local, BT, IR, SubGHz, 2.4GHz, SDR, Files, System
 
 ### Files
 - Browse `~/czhax` (configurable `work_dir`), folders first, sizes, nested navigation.
-- Create file/folder, rename, delete, in-TUI text editor (`Ctrl+S`), image viewer, `mpv`/`ffplay` playback, microphone WAV recording.
+- Create file/folder, rename, delete, in-TUI text editor (`Ctrl+S`), image viewer, `mpv`/`ffplay` playback, microphone WAV recording with a filename prompt before recording starts.
 - Captures, recordings, BT audio and user files share the working directory.
 
 ### System

@@ -341,6 +341,7 @@ type AppModel struct {
 	ConfirmExit   bool
 	RestartOnQuit bool
 	StatusMsg     string
+	Save          SaveDialog
 
 	MarqueeGen   int
 	MarqueeStep  int
@@ -1705,6 +1706,9 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if k == "ctrl+l" {
 		return m, tea.ClearScreen
 	}
+	if m.Save.Active {
+		return m.handleSaveKey(msg)
+	}
 
 	if m.ConfirmExit {
 		switch k {
@@ -2973,10 +2977,8 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 			case k == "x" || k == "delete" || k == "backspace":
 				m.Files.BeginDelete()
 			case k == "a":
-				ctx, seq, path, ok := m.Files.StartRecording()
-				if ok {
-					return m, tea.Batch(m.setStatus("Recording..."), recordMicCmd(ctx, seq, path), filesRecordTickCmd())
-				}
+				m.Save.BeginMic(workdir.Recordings(m.WorkDir))
+				return m, nil
 			}
 			return m, nil
 
@@ -3804,6 +3806,10 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 
 	var mainLines []string
 	switch {
+	case m.Save.Active:
+		save := m.Save
+		save.ASCII = m.Cfg.Border == config.BorderAscii
+		mainLines = save.Render(mainW, bodyH, pal, mq)
 	case m.ShowHelp:
 		helpView := m.Help
 		helpView.Marquee = mq
@@ -4017,6 +4023,9 @@ func clampMouseDelta(v int) int8 {
 }
 
 func (m AppModel) currentHints() []Hint {
+	if m.Save.Active {
+		return []Hint{{Key: "Ent", Desc: "save"}, {Key: "Esc", Desc: "cancel"}}
+	}
 	if m.ShowHelp {
 		return []Hint{{Key: "↑↓", Desc: "scroll"}, {Key: "Esc", Desc: "close"}}
 	}

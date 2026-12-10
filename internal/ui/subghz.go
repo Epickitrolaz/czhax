@@ -56,22 +56,24 @@ type SubGHzView struct {
 	ProbeErr string
 
 	// Capture tab (Classic read & Raw read modes + rolling-code detection + RF controls)
-	ReadRawMode  bool
-	ReadCursor   int
-	Listening    bool
-	ListSeq      int
-	ListenCxl    context.CancelFunc
-	ListenCh     chan subReadUpdate
-	RSSI         float64
-	PeakRSSI     float64
-	EdgeCount    int
-	HasSignal    bool
-	LastRaw      []int32
-	LastFreq     float64
-	LastPreset   string
-	LastAnalysis subghz.SignalAnalysis
-	Status       string
-	StatusErr    bool
+	ReadRawMode      bool
+	ReadThresholdDBm float64
+	NoiseFloorDBm    float64
+	ReadCursor       int
+	Listening        bool
+	ListSeq          int
+	ListenCxl        context.CancelFunc
+	ListenCh         chan subReadUpdate
+	RSSI             float64
+	PeakRSSI         float64
+	EdgeCount        int
+	HasSignal        bool
+	LastRaw          []int32
+	LastFreq         float64
+	LastPreset       string
+	LastAnalysis     subghz.SignalAnalysis
+	Status           string
+	StatusErr        bool
 
 	Recording bool
 	RecSeq    int
@@ -87,6 +89,7 @@ type SubGHzView struct {
 	SavedDetail    bool
 	SavedDecode    bool
 	SavedTXConfirm bool
+	TXPowerIdx     int // 0 = -30 dBm (default), up to +10 dBm
 	SavedEmulate   bool
 	SavedFrame     rolling.Frame
 	SavedHasFrame  bool
@@ -145,10 +148,11 @@ type SubGHzView struct {
 }
 
 type subReadUpdate struct {
-	rssi   float64
-	raw    []int32
-	pulses int
-	err    error
+	rssi       float64
+	noiseFloor float64
+	raw        []int32
+	pulses     int
+	err        error
 }
 
 type subSpecUpdate struct {
@@ -165,18 +169,21 @@ type subJamUpdate struct {
 func NewSubGHzView(dir string) SubGHzView {
 	f := subghz.SubGHzFrontendBySKU("424")
 	return SubGHzView{
-		BusFactory:   func() subghz.Bus { return subghz.NewLinuxBus() },
-		Dir:          dir,
-		Frontend:     f,
-		FreqIdx:      subghz.NearestFreqPresetIndex(subghz.FreqPresetsForFrontend(f.SKU), f.DefaultMHz),
-		Mod:          subghz.CCModOOK,
-		Power:        0,
-		JamPowerIdx:  0, // lowest possible TX power (-30 dBm)
-		JamMode:      subghz.SubJamCW,
-		JamFreqMHz:   f.DefaultMHz,
-		JamHopIdx:    2, // 25 ms dwell/hop
-		SpecPreset:   0,
-		SpecContrast: 0,
+		BusFactory:       func() subghz.Bus { return subghz.NewLinuxBus() },
+		Dir:              dir,
+		Frontend:         f,
+		FreqIdx:          subghz.NearestFreqPresetIndex(subghz.FreqPresetsForFrontend(f.SKU), f.DefaultMHz),
+		Mod:              subghz.CCModOOK,
+		Power:            0,
+		ReadThresholdDBm: -90,
+		NoiseFloorDBm:    0,
+		TXPowerIdx:       0,
+		JamPowerIdx:      0, // lowest possible TX power (-30 dBm)
+		JamMode:          subghz.SubJamCW,
+		JamFreqMHz:       f.DefaultMHz,
+		JamHopIdx:        2, // 25 ms dwell/hop
+		SpecPreset:       0,
+		SpecContrast:     0,
 	}
 }
 
@@ -627,6 +634,17 @@ func (v *SubGHzView) HandleEsc() bool {
 		v.SavedDetail = false
 		return true
 	}
+	if v.HasSignal || v.LastSaved != "" || v.TXDone != "" || v.TXErr != "" {
+		v.HasSignal = false
+		v.LastRaw = nil
+		v.LastSaved = ""
+		v.LastAnalysis = subghz.SignalAnalysis{}
+		v.TXDone = ""
+		v.TXErr = ""
+		v.Status = ""
+		v.StatusErr = false
+		return true
+	}
 	return false
 }
 
@@ -687,8 +705,8 @@ func (v SubGHzView) renderRead(w, h int, pal theme.Palette, focused bool) []stri
 		return RenderConfirm(ConfirmOpts{
 			Title:   fmt.Sprintf("Replay %.2f MHz", freq),
 			Warning: "Transmit Sub-GHz burst",
-			Detail:  fmt.Sprintf("%.2f MHz %s %s", freq, v.Mod, subghz.CC1101PowerPresets[0].Label),
-			Safety:  "Antenna attached · PA_MIN (-30 dBm)",
+			Detail:  fmt.Sprintf("%.2f MHz %s %s", freq, v.Mod, v.txPowerLabel()),
+			Safety:  "Antenna attached · ←→/p change power",
 			Verb:    "Play",
 			Focused: focused,
 			ASCII:   v.ASCII,
@@ -731,6 +749,7 @@ func (v SubGHzView) renderRead(w, h int, pal theme.Palette, focused bool) []stri
 		} else {
 			lines = append(lines, PaneRow("Est", strings.TrimSpace(subEstimate(v.LastRaw)), labelW, w, pal))
 		}
+		lines = append(lines, PaneRow("Power", v.txPowerLabel()+"  [p/←→]", labelW, w, pal))
 		action := SelectionMarker(true, v.ASCII) + "[Ent] Play  [s] Save"
 		lines = append(lines, SelectableRow(action, true, focused, w, pal))
 		return v.Marquee.SplitLinesPadded(lines, w, h)
@@ -738,8 +757,9 @@ func (v SubGHzView) renderRead(w, h int, pal theme.Palette, focused bool) []stri
 
 	if v.Listening {
 		ratio := (v.RSSI + 120.0) / 80.0
-		hintLine := mut.Render(" Hold remote button now (Classic)")
-		if v.RSSI >= subSignalRSSI {
+		gate := v.CaptureThresholdDBm()
+		hintLine := mut.Render(fmt.Sprintf(" Hold remote (gate %.0f dBm)", gate))
+		if v.RSSI >= gate {
 			hintLine = ok.Render(" Carrier detected (capturing)")
 		}
 		lines = append(lines,
@@ -779,6 +799,7 @@ func (v SubGHzView) renderRead(w, h int, pal theme.Palette, focused bool) []stri
 		{"Freq", fmt.Sprintf("%.2f MHz", freq), txt},
 		{"Mod", v.Mod.String(), txt},
 		{"Band", fmt.Sprintf("%s (%s)", v.Frontend.SKU, v.Frontend.Name), txt},
+		{"Thr", fmt.Sprintf("%.0f dBm · gate %.0f", v.ReadThresholdDBm, v.CaptureThresholdDBm()), txt},
 	}
 	avail := max(1, h-len(lines))
 	cur := clampInt(v.ReadCursor, 0, len(rows)-1)
@@ -843,13 +864,13 @@ func (v SubGHzView) renderSaved(w, h int, pal theme.Palette, focused bool) []str
 		if v.SavedTXConfirm {
 			title := "Replay " + filepath.Base(f.Path)
 			warning := "Transmit saved Sub-GHz file"
-			detail := fmt.Sprintf("%.2f MHz · %d pulses", f.FrequencyMHz(), len(f.Raw))
-			safety := "Antenna attached · PA_MIN (-30 dBm)"
+			detail := fmt.Sprintf("%.2f MHz · %d pulses · %s", f.FrequencyMHz(), len(f.Raw), v.txPowerLabel())
+			safety := "Antenna attached · ←→/p change power"
 			if v.SavedEmulate {
 				title = "Emulate " + filepath.Base(f.Path)
 				warning = "Transmit rolling-code frame"
-				detail = fmt.Sprintf("%.2f MHz · %d pulses · %s", f.FrequencyMHz(), len(v.EmulateRaw), v.EmulateMode)
-				safety = "Counter advanced where supported · PA_MIN (-30 dBm)"
+				detail = fmt.Sprintf("%.2f MHz · %d pulses · %s · %s", f.FrequencyMHz(), len(v.EmulateRaw), v.EmulateMode, v.txPowerLabel())
+				safety = "Counter advanced where supported · ←→/p change power"
 			}
 			return RenderConfirm(ConfirmOpts{
 				Title:   DrillTitle(title, v.ASCII),
@@ -894,6 +915,7 @@ func (v SubGHzView) renderSaved(w, h int, pal theme.Palette, focused bool) []str
 				}
 				lines = append(lines, PaneRow("Emul", mode, 7, w, pal))
 			}
+			lines = append(lines, PaneRow("Power", v.txPowerLabel()+"  [p/←→]", 7, w, pal))
 			if len(f.Key) > 0 {
 				lines = append(lines, PaneRow("Key", fmt.Sprintf("%X", f.Key), 7, w, pal))
 			}
@@ -919,15 +941,16 @@ func (v SubGHzView) renderSaved(w, h int, pal theme.Palette, focused bool) []str
 		} else {
 			lines = append(lines, PaneRow("Bits", fmt.Sprintf("%d · TE %d", f.Bit, f.TE), labelW, w, pal))
 		}
+		lines = append(lines, PaneRow("Power", v.txPowerLabel()+"  [p/←→]", labelW, w, pal))
 		if v.PlayErr != "" {
 			lines = append(lines, " "+errSt.Render(Truncate(v.PlayErr, max(4, w-1))))
 		} else if v.PlayMsg != "" {
 			lines = append(lines, " "+ok.Render(Truncate(v.PlayMsg, max(4, w-1))))
 		}
 		if f.IsRaw() {
-			lines = append(lines, SelectableRow(SelectionMarker(true, v.ASCII)+"[Ent] Play  [d] Decode  [x] Del", true, focused, w, pal))
+			lines = append(lines, SelectableRow(SelectionMarker(true, v.ASCII)+"[Ent] Play  [i] Decode  [x] Del", true, focused, w, pal))
 		} else {
-			lines = append(lines, SelectableRow(SelectionMarker(true, v.ASCII)+"[Ent/d] Decode  [x] Del", true, focused, w, pal))
+			lines = append(lines, SelectableRow(SelectionMarker(true, v.ASCII)+"[Ent/i] Decode  [x] Del", true, focused, w, pal))
 		}
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}
@@ -1212,4 +1235,22 @@ func subEstimate(raw []int32) string {
 	default:
 		return fmt.Sprintf(" OOK ~%d/%dus", posAvg, negAvg)
 	}
+}
+
+func (v SubGHzView) CaptureThresholdDBm() float64 {
+	gate := v.ReadThresholdDBm
+	if v.NoiseFloorDBm < 0 && v.NoiseFloorDBm+6 > gate {
+		gate = v.NoiseFloorDBm + 6
+	}
+	return gate
+}
+
+func (v SubGHzView) txPowerLabel() string {
+	idx := clampInt(v.TXPowerIdx, 0, len(subghz.CC1101PowerPresets)-1)
+	return subghz.CC1101PowerPresets[idx].Label
+}
+
+func (v *SubGHzView) cycleTXPower(delta int) {
+	n := len(subghz.CC1101PowerPresets)
+	v.TXPowerIdx = clampInt(v.TXPowerIdx+delta, 0, n-1)
 }

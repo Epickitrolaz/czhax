@@ -95,10 +95,10 @@ func AnalyzeSubFile(f SubFile) SignalAnalysis {
 // AnalyzeRaw examines signed microsecond pulse timings to estimate modulation
 // coding and detect common rolling-code signatures (preamble + frame timing).
 func AnalyzeRaw(raw []int32, freqMHz float64, mod CC1101Modulation) SignalAnalysis {
-	trimmed := TrimRaw(raw)
-	if fr, ok := rolling.Decode("", trimmed, freqMHz); ok {
+	if fr, ok := rolling.Decode("", raw, freqMHz); ok {
 		return analysisFromRolling(fr)
 	}
+	trimmed := TrimRaw(raw)
 	if len(trimmed) < 8 {
 		return SignalAnalysis{
 			Kind:       "Short",
@@ -212,17 +212,22 @@ func AnalyzeRaw(raw []int32, freqMHz float64, mod CC1101Modulation) SignalAnalys
 	}
 
 	// 3) KeeLoq (HCS200/201/300/301): ~11-12 equal 50% preamble cycles (~300-500us) + header gap ~10*TE (~3500-4500us) + 66 PWM bits (1:2 ratio).
-	if preamble >= 16 && hasKeeLoqHeader(trimmed, te) && te >= 240 && te <= 560 && len(highs) >= 50 {
+	if preamble >= 8 && hasKeeLoqHeader(trimmed, te) && te >= 240 && te <= 560 {
+		algorithm := "KeeLoq"
+		note := "KeeLoq preamble detected; capture is incomplete"
+		if len(highs) >= 50 {
+			note = "KeeLoq hopping-code detected; decoder needs a complete 66-bit frame"
+		}
 		return SignalAnalysis{
 			Kind:           "Rolling",
-			Algorithm:      "KeeLoq (HCS)",
+			Algorithm:      algorithm,
 			IsRolling:      true,
 			Encoding:       "PWM OOK",
 			TEUS:           te,
 			BitCount:       66,
 			PreamblePulses: preamble,
-			Detail:         fmt.Sprintf("KeeLoq (HCS) · TE %dus · 66b rolling", te),
-			DecodeNote:     "KeeLoq hopping-code algorithm detected (preamble + 66b PWM); decoder pending",
+			Detail:         fmt.Sprintf("KeeLoq · TE %dus · 66b rolling", te),
+			DecodeNote:     note,
 		}
 	}
 

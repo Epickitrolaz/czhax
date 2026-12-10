@@ -55,9 +55,10 @@ Raw captures and saved Flipper key files both feed the same path:
 
 ## Emulating
 
-In `Play` → open a `.sub` file → `d` / `Enter` on a key file opens the decode
-inspector. Press `e` to arm emulation, then `y` to transmit at `PA_MIN`
-(−30 dBm) with the confirmation gate. The inspector shows the decoded serial,
+In `Play` → open a `.sub` file → `i` / `Enter` on a key file opens the decode
+inspector. Press `e` to arm emulation, then `y` to transmit with the
+confirmation gate. TX power defaults to `-30 dBm` and can be raised with
+`p`/`←→` on the detail screen or directly in the confirmation dialog. The inspector shows the decoded serial,
 button and counter plus the emulation mode.
 
 - **Rolling protocols** advance the counter once per `e` press where the
@@ -81,4 +82,4 @@ button and counter plus the emulation mode.
 - Only protocols with a dynamic hopping payload are covered here. Fixed-code
   protocols (Princeton, CAME, Holtek, Linear, …) remain the regular Sub-GHz
   read/replay path.
-- Transmit is always confirmation-gated and limited to the lowest power preset.
+- Transmit is always confirmation-gated. Power starts at the lowest preset (`-30 dBm`) and can be raised with `p`/`←→`; +10 dBm is allowed but the operator is responsible for the antenna and local RF rules.

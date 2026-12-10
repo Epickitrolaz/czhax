@@ -689,6 +689,23 @@ func (v *SDRView) SelectPresetFromList() {
 	v.RadioMode = sdrRadioSetup
 }
 
+// StartRecordingNamed starts a WAV capture with a user-chosen file name.
+func (v *SDRView) StartRecordingNamed(name string) (string, error) {
+	if v.RadioCtrl == nil {
+		return "", fmt.Errorf("radio not running")
+	}
+	if v.RadioCtrl.RecordingPath() != "" {
+		return v.RadioCtrl.RecordingPath(), nil
+	}
+	path, err := v.RadioCtrl.StartRecordingNamed(v.CaptureDir, name)
+	if err != nil {
+		v.RadioErr = err.Error()
+		return "", err
+	}
+	v.RadioRecPath = path
+	return path, nil
+}
+
 func (v *SDRView) ToggleRecord() (string, error) {
 	if v.RadioCtrl == nil {
 		return "", fmt.Errorf("radio not running")
