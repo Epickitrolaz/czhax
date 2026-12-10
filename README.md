@@ -67,7 +67,7 @@ Sidebar order: **Status, WiFi, Local, BT, IR, SubGHz, 2.4GHz, SDR, Files, System
 - **Colors**: `o` cycles SEC (red WPA3 → green open) or OneShot vulnerability coloring.
 - **Spam**: beacon flood from one SSID, numbered prefix (up to 1000) or file, any 2.4 GHz channel, random BSSID, 0–200 ms delay.
 - **Evil twin**: cloned SSID on an AP-capable adapter, optional NAT (WiFi/eth0/USB tether), pre-AP deauth + PMKID harvest, portal `off → login → custom`, DNS `host=ip` rules, submissions logged as JSONL. Headless: `czhax wifi spam|evil …`.
-- **Crack**: pick a capture from `~/czhax/captures`, auto-convert to hashcat 22000 with `hcxpcapngtool`, and run on-device with `hashcat` (falls back to `aircrack-ng`; on the 512 MB Cardputer `Auto` picks aircrack because hashcat's OpenCL compiler does not fit). Wordlists: a generated **Common 3k** list plus any `*.txt` dropped in `~/czhax/wordlists`; the recovered key and tool log stay on screen.
+- **Crack**: pick a capture from `~/czhax/captures` (Enter on Capture/Wordlist opens the full list; `←→` still cycles quickly), auto-convert to hashcat 22000 with `hcxpcapngtool`, and run on-device with `hashcat` (falls back to `aircrack-ng`; on the 512 MB Cardputer `Auto` picks aircrack because hashcat's OpenCL compiler does not fit). Wordlists: a generated **Common 3k** list plus any `*.txt` dropped in `~/czhax/wordlists`; the recovered key and tool log stay on screen.
 
 ### Local
 - **Scan**: WiFi/Ethernet/USB-tether interfaces; `nmap` presets (host discovery, quick, `-sV`, `-A`, top 1000, full `-p-`); live host/port/MAC/vendor/OS parsing; targeted host scan. `w` saves the host/port list as a text report in `~/czhax/reports`.

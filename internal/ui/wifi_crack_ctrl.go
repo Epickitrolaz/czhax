@@ -85,6 +85,20 @@ func (m AppModel) handleWifiCrackKey(k string) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case crackModePickCapture, crackModePickWordlist:
+		switch {
+		case m.isUp(k):
+			v.MovePick(-1)
+		case m.isDown(k):
+			v.MovePick(1)
+		case k == "enter" || k == " ":
+			v.ConfirmPick()
+		case k == "r":
+			v.Reload()
+			v.PickCursor = clampIndex(v.PickCursor, max(1, v.pickerCount()))
+		}
+		return m, nil
+
 	default:
 		switch {
 		case m.isUp(k):
@@ -99,8 +113,15 @@ func (m AppModel) handleWifiCrackKey(k string) (tea.Model, tea.Cmd) {
 			v.Reload()
 			return m, m.setStatus("Reloaded captures/wordlists")
 		case k == "enter" || k == " ":
-			if v.fields()[clampIndex(v.Cursor, len(v.fields()))] == crackFieldStart {
+			f := v.fields()[clampIndex(v.Cursor, len(v.fields()))]
+			if f == crackFieldStart {
 				return m.startWifiCrack()
+			}
+			if f == crackFieldCapture || f == crackFieldWordlist {
+				if !v.OpenPick() {
+					return m, m.setStatus("No captures found")
+				}
+				return m, nil
 			}
 			v.Adjust(1)
 		}
@@ -118,7 +139,14 @@ func (m AppModel) wifiCrackHints() []Hint {
 			return []Hint{{Key: "Ent", Desc: "again"}, {Key: "r", Desc: "reload"}, {Key: "Esc", Desc: "setup"}}
 		}
 		return []Hint{{Key: "Ent", Desc: "retry"}, {Key: "Esc", Desc: "setup"}}
+	case crackModePickCapture, crackModePickWordlist:
+		return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "use"}, {Key: "r", Desc: "reload"}, {Key: "Esc", Desc: "back"}}
 	default:
-		return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "←→", Desc: "chg"}, {Key: "r", Desc: "reload"}, {Key: "Ent", Desc: "start"}, {Key: "Esc", Desc: "tabs"}}
+		action := "start"
+		f := v.fields()[clampIndex(v.Cursor, len(v.fields()))]
+		if f == crackFieldCapture || f == crackFieldWordlist {
+			action = "list"
+		}
+		return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "←→", Desc: "chg"}, {Key: "r", Desc: "reload"}, {Key: "Ent", Desc: action}, {Key: "Esc", Desc: "tabs"}}
 	}
 }

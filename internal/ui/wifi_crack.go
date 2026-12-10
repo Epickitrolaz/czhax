@@ -18,6 +18,8 @@ const (
 	crackModeSetup wifiCrackMode = iota
 	crackModeRunning
 	crackModeDone
+	crackModePickCapture
+	crackModePickWordlist
 )
 
 type wifiCrackField int
@@ -42,6 +44,7 @@ type WifiCrackView struct {
 	WordlistIdx int
 	Engine      wifi.CrackEngine
 	Cursor      int
+	PickCursor  int
 
 	Mode    wifiCrackMode
 	Active  bool
@@ -138,6 +141,58 @@ func (v WifiCrackView) engineLabel() string {
 		return "Auto · " + d.String()
 	}
 	return "Auto"
+}
+
+// pickerCount returns the number of rows in the open picker.
+func (v WifiCrackView) pickerCount() int {
+	if v.Mode == crackModePickCapture {
+		return len(v.Captures)
+	}
+	return len(v.Wordlists) + 1
+}
+
+// MovePick moves the file picker cursor.
+func (v *WifiCrackView) MovePick(delta int) {
+	n := v.pickerCount()
+	if n == 0 {
+		v.PickCursor = 0
+		return
+	}
+	v.PickCursor = (clampIndex(v.PickCursor, n) + delta + n) % n
+}
+
+// ConfirmPick applies the highlighted capture or wordlist.
+func (v *WifiCrackView) ConfirmPick() {
+	switch v.Mode {
+	case crackModePickCapture:
+		if v.PickCursor >= 0 && v.PickCursor < len(v.Captures) {
+			v.CaptureIdx = v.PickCursor
+		}
+	case crackModePickWordlist:
+		if v.PickCursor >= 0 && v.PickCursor <= len(v.Wordlists) {
+			v.WordlistIdx = v.PickCursor
+		}
+	}
+	v.Mode = crackModeSetup
+}
+
+// OpenPick opens the list for the highlighted setup field.
+func (v *WifiCrackView) OpenPick() bool {
+	f := v.fields()[clampIndex(v.Cursor, len(v.fields()))]
+	switch f {
+	case crackFieldCapture:
+		if len(v.Captures) == 0 {
+			return false
+		}
+		v.PickCursor = clampIndex(v.CaptureIdx, len(v.Captures))
+		v.Mode = crackModePickCapture
+		return true
+	case crackFieldWordlist:
+		v.PickCursor = clampIndex(v.WordlistIdx, len(v.Wordlists)+1)
+		v.Mode = crackModePickWordlist
+		return true
+	}
+	return false
 }
 
 func (v WifiCrackView) fields() []wifiCrackField {
@@ -257,6 +312,9 @@ func (v *WifiCrackView) HandleEsc() bool {
 		v.Err = ""
 		v.Note = ""
 		return true
+	case crackModePickCapture, crackModePickWordlist:
+		v.Mode = crackModeSetup
+		return true
 	default:
 		return false
 	}
@@ -268,9 +326,50 @@ func (v WifiCrackView) RenderLines(w, h int, pal theme.Palette, focused bool) []
 		return v.renderRunning(w, h, pal)
 	case crackModeDone:
 		return v.renderDone(w, h, pal)
+	case crackModePickCapture, crackModePickWordlist:
+		return v.renderPicker(w, h, pal, focused)
 	default:
 		return v.renderSetup(w, h, pal, focused)
 	}
+}
+
+func (v WifiCrackView) renderPicker(w, h int, pal theme.Palette, focused bool) []string {
+	muted := styleMuted(pal)
+	ok := styleSuccessBold(pal)
+	title := "Captures"
+	count := len(v.Captures)
+	if v.Mode == crackModePickWordlist {
+		title = "Wordlists"
+		count = len(v.Wordlists) + 1
+	}
+	rows := []string{PaneHeaderMarquee(DrillTitle(title, v.ASCII), RenderInfoBadge(fmt.Sprintf("%d", count), pal), w, pal, v.Marquee)}
+	if h <= 1 {
+		return v.Marquee.SplitLinesPadded(rows, w, h)
+	}
+	if count == 0 {
+		msg := "No captures in captures/"
+		if v.Mode == crackModePickWordlist {
+			msg = "No wordlists"
+		}
+		rows = append(rows, " "+muted.Render(v.Marquee.Truncate(msg, max(6, w-1))))
+		return v.Marquee.SplitLinesPadded(rows, w, h)
+	}
+	avail := max(0, h-1)
+	cursor := clampIndex(v.PickCursor, count)
+	start, end := ScrollWindow(count, cursor, avail)
+	for i := start; i < end; i++ {
+		var label, detail string
+		if v.Mode == crackModePickCapture {
+			label = v.Captures[i]
+		} else if i == 0 {
+			label = wifi.BuiltinWordlistName
+			detail = "generated"
+		} else {
+			label = v.Wordlists[i-1]
+		}
+		rows = append(rows, MenuRow(label, detail, i == cursor, focused, v.ASCII, ok, w, pal))
+	}
+	return v.Marquee.SplitLinesPadded(rows, w, h)
 }
 
 func (v WifiCrackView) renderSetup(w, h int, pal theme.Palette, focused bool) []string {
