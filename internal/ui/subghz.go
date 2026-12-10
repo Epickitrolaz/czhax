@@ -948,9 +948,9 @@ func (v SubGHzView) renderSaved(w, h int, pal theme.Palette, focused bool) []str
 			lines = append(lines, " "+ok.Render(Truncate(v.PlayMsg, max(4, w-1))))
 		}
 		if f.IsRaw() {
-			lines = append(lines, SelectableRow(SelectionMarker(true, v.ASCII)+"[Ent] Play  [d] Decode  [x] Del", true, focused, w, pal))
+			lines = append(lines, SelectableRow(SelectionMarker(true, v.ASCII)+"[Ent] Play  [i] Decode  [x] Del", true, focused, w, pal))
 		} else {
-			lines = append(lines, SelectableRow(SelectionMarker(true, v.ASCII)+"[Ent/d] Decode  [x] Del", true, focused, w, pal))
+			lines = append(lines, SelectableRow(SelectionMarker(true, v.ASCII)+"[Ent/i] Decode  [x] Del", true, focused, w, pal))
 		}
 		return v.Marquee.SplitLinesPadded(lines, w, h)
 	}

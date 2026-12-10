@@ -807,9 +807,7 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 					}
 					return m, nil
 				}
-				// `d` is the decode shortcut; in WASD mode it is also "right",
-				// so keep decode and use p/arrows for power here.
-				if m.isLeft(k) || (m.isRight(k) && k != "d") || k == "p" || k == "+" || k == "-" {
+				if m.isLeft(k) || m.isRight(k) || k == "p" || k == "+" || k == "-" {
 					delta := 1
 					if m.isLeft(k) || k == "-" {
 						delta = -1
@@ -818,7 +816,7 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 					return m, nil
 				}
 				switch k {
-				case "d":
+				case "i", "d":
 					m.SubGHz.SavedFrame, m.SubGHz.SavedHasFrame = subghz.RollingFrame(f)
 					m.SubGHz.SavedDecode = true
 					return m, nil
@@ -1080,7 +1078,7 @@ func (m AppModel) subHints() []Hint {
 			if m.SubGHz.SavedDecode {
 				return []Hint{{Key: "e", Desc: "emulate"}, {Key: "p", Desc: "power"}, {Key: "Esc", Desc: "back"}}
 			}
-			return []Hint{{Key: "Ent", Desc: "play"}, {Key: "d", Desc: "decode"}, {Key: "p", Desc: "power"}, {Key: "x", Desc: "del"}, {Key: "Esc", Desc: "back"}}
+			return []Hint{{Key: "Ent", Desc: "play"}, {Key: "i", Desc: "decode"}, {Key: "p", Desc: "power"}, {Key: "x", Desc: "del"}, {Key: "Esc", Desc: "back"}}
 		}
 		return []Hint{{Key: "↑↓", Desc: "sel"}, {Key: "Ent", Desc: "open"}, {Key: "b", Desc: "band"}, {Key: "r", Desc: "reload"}}
 	case SubTabJam:

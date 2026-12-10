@@ -1439,10 +1439,10 @@ func TestWASDNavigationAndSubGHzWorkflow(t *testing.T) {
 	}}
 	m.SubGHz.SavedIdx = 0
 	m.SubGHz.SavedDetail = true
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
 	m = next.(AppModel)
 	if !m.SubGHz.SavedDecode {
-		t.Fatalf("expected SavedDecode=true after 'd'")
+		t.Fatalf("expected SavedDecode=true after 'i'")
 	}
 	assertFitsBounds(t, m.View(), 53, 14, "53x14/SubGHz/PlayDecode")
 
@@ -2496,5 +2496,31 @@ func TestSubGHzPowerFollowsNavMode(t *testing.T) {
 	m = next.(AppModel)
 	if m.SubGHz.TXPowerIdx != 2 {
 		t.Fatalf("vim right did not change power: %d", m.SubGHz.TXPowerIdx)
+	}
+}
+
+func TestSubGHzPlayWASDDecodeConflict(t *testing.T) {
+	cfg := config.Default()
+	cfg.NavMode = config.NavWASD
+	m := NewAppModel(cfg, filepath.Join(t.TempDir(), "config.json"), "v0.2.0")
+	m.ActiveView = ViewSubGHz
+	m.ActiveTabs[ViewSubGHz] = int(SubTabSaved)
+	m.Focus = FocusContent
+	m.SubGHz.Files = []subghz.SubFile{{Path: filepath.Join(t.TempDir(), "x.sub"), Frequency: 433920000, Protocol: "RAW", Raw: []int32{400, -800}}}
+	m.SubGHz.SavedDetail = true
+	m.SubGHz.TXPowerIdx = 1
+
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	m = next.(AppModel)
+	if m.SubGHz.SavedDecode {
+		t.Fatal("WASD d opened decode instead of increasing power")
+	}
+	if m.SubGHz.TXPowerIdx != 2 {
+		t.Fatalf("WASD d did not increase power: %d", m.SubGHz.TXPowerIdx)
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
+	m = next.(AppModel)
+	if !m.SubGHz.SavedDecode {
+		t.Fatal("i did not open decode")
 	}
 }
