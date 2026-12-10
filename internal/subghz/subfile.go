@@ -31,7 +31,13 @@ type SubFile struct {
 	Bit       int
 	TE        int
 	Key       []byte
-	Raw       []int32
+	// Data/CRC/SecplusPacket1 are extra fields dynamic protocols write so a
+	// second payload or checksum survives a round trip.
+	Data           uint64
+	CRC            uint32
+	SecplusPacket1 uint64
+	Manufacture    string
+	Raw            []int32
 }
 
 // FrequencyMHz returns the file frequency in MHz.
@@ -84,6 +90,15 @@ func LoadSubFile(path string) (SubFile, error) {
 			out.TE, _ = strconv.Atoi(val)
 		case "Key":
 			out.Key = parseKeyBytes(val)
+		case "Data":
+			out.Data = parseUint64Hex(val)
+		case "CRC":
+			n, _ := strconv.ParseUint(strings.TrimSpace(val), 0, 32)
+			out.CRC = uint32(n)
+		case "Secplus_packet_1":
+			out.SecplusPacket1 = parseUint64Hex(val)
+		case "Manufacture":
+			out.Manufacture = val
 		case "RAW_Data":
 			out.Raw = append(out.Raw, parseRawLine(val)...)
 		}
@@ -106,6 +121,26 @@ func parseKeyBytes(s string) []byte {
 			continue
 		}
 		out = append(out, byte(n))
+	}
+	return out
+}
+
+func parseUint64Hex(s string) uint64 {
+	parts := strings.Fields(s)
+	if len(parts) == 1 {
+		n, err := strconv.ParseUint(strings.TrimPrefix(parts[0], "0x"), 16, 64)
+		if err == nil {
+			return n
+		}
+		return 0
+	}
+	var out uint64
+	for _, p := range parts {
+		n, err := strconv.ParseUint(strings.TrimPrefix(p, "0x"), 16, 8)
+		if err != nil {
+			continue
+		}
+		out = out<<8 | n
 	}
 	return out
 }
