@@ -181,6 +181,7 @@ type SDRView struct {
 	RunCursor    int
 	PresetCursor int
 	Input        string
+	Edit         TextEdit
 	InputErr     string
 
 	RadioActive  bool
@@ -649,6 +650,7 @@ func (v *SDRView) applyPreset(p sdr.Preset) {
 
 func (v *SDRView) BeginEditFreq() {
 	v.Input = fmt.Sprintf("%.3f", float64(v.RadioFreqHz)/1e6)
+	v.Edit.End(v.Input)
 	v.InputErr = ""
 	v.RadioMode = sdrRadioEditFreq
 }
@@ -681,6 +683,7 @@ func (v *SDRView) CommitEditFreq() (ok bool, wasRunning bool) {
 
 func (v *SDRView) BeginSaveBookmark() {
 	v.Input = strings.TrimSpace(sdr.FormatFreqShort(v.RadioFreqHz) + " " + v.RadioMod.String())
+	v.Edit.End(v.Input)
 	v.InputErr = ""
 	v.RadioMode = sdrRadioSaveName
 }
@@ -1018,6 +1021,7 @@ func (v *SDRView) BeginEditSweep(which sdrSpecEdit) {
 		hz = v.SpecEndHz
 	}
 	v.Input = fmt.Sprintf("%.3f", float64(hz)/1e6)
+	v.Edit.End(v.Input)
 }
 
 func (v *SDRView) CommitEditSweep() bool {
@@ -1405,6 +1409,7 @@ func (v *SDRView) BeginEditSrv(which sdrSrvEdit) {
 	} else {
 		v.Input = fmt.Sprintf("%.3f", float64(v.SrvFreqHz)/1e6)
 	}
+	v.Edit.End(v.Input)
 }
 
 func (v *SDRView) CommitEditSrv() bool {
@@ -1538,11 +1543,13 @@ func (v SDRView) renderRadio(w, h int, pal theme.Palette, focused bool) []string
 			hint = sdr.FormatFreqMHz(v.RadioFreqHz) + " · " + v.RadioMod.String() + " " + sdr.FormatBandwidth(v.RadioBwHz)
 		}
 		return RenderPrompt(PromptOpts{
-			Title:    title,
-			Subtitle: hint,
-			Value:    v.Input,
-			Err:      v.InputErr,
-			Focused:  focused,
+			Title:     title,
+			Subtitle:  hint,
+			Value:     v.Input,
+			Cursor:    v.Edit.Cursor,
+			CursorSet: true,
+			Err:       v.InputErr,
+			Focused:   focused,
 		}, w, h, pal, v.Marquee)
 	}
 
@@ -1686,11 +1693,13 @@ func (v SDRView) renderSpec(w, h int, pal theme.Palette, focused bool) []string 
 			which = "End"
 		}
 		return RenderPrompt(PromptOpts{
-			Title:    DrillTitle("Sweep "+which+" (MHz)", v.ASCII),
-			Subtitle: "e.g. 87.5, 108, 433.92M",
-			Value:    v.Input,
-			Err:      v.InputErr,
-			Focused:  focused,
+			Title:     DrillTitle("Sweep "+which+" (MHz)", v.ASCII),
+			Subtitle:  "e.g. 87.5, 108, 433.92M",
+			Value:     v.Input,
+			Cursor:    v.Edit.Cursor,
+			CursorSet: true,
+			Err:       v.InputErr,
+			Focused:   focused,
 		}, w, h, pal, v.Marquee)
 	}
 
@@ -2147,11 +2156,13 @@ func (v SDRView) renderServer(w, h int, pal theme.Palette, focused bool) []strin
 			title, hint = "rtl_tcp Frequency (MHz)", "e.g. 100, 433.92"
 		}
 		return RenderPrompt(PromptOpts{
-			Title:    DrillTitle(title, v.ASCII),
-			Subtitle: hint,
-			Value:    v.Input,
-			Err:      v.InputErr,
-			Focused:  focused,
+			Title:     DrillTitle(title, v.ASCII),
+			Subtitle:  hint,
+			Value:     v.Input,
+			Cursor:    v.Edit.Cursor,
+			CursorSet: true,
+			Err:       v.InputErr,
+			Focused:   focused,
 		}, w, h, pal, v.Marquee)
 	}
 

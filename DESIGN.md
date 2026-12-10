@@ -177,12 +177,11 @@ footer and the on-screen hints agree.
 
 ## 9. Destructive & transmitting actions
 
-- A transmit is always a **two-step** action: highlight the action, then a
-  confirm screen with `y/Enter` / `n/Esc`.
-- The confirm screen must state: target/preset, range/channel, power, and a
-  one-line safety note (`Antenna attached`, `Only your own network`).
+- Transmit starts on the primary action (`Enter`/`Space`) without a second
+  confirmation step. Show target/preset, range/channel and safe power on the
+  form or running pane before and during transmission.
 - Never auto-transmit on focus or navigation.
-- Delete requires the same confirm rhythm; the footer switches to
+- Delete still requires the confirm rhythm; the footer switches to
   `[y] delete [n] cancel`.
 - While a run is active, the header badge is `RUN` and the footer exposes the
   stop key.
@@ -224,6 +223,6 @@ Before shipping a new view/tab:
 - [ ] `Esc` returns to tabs; arrows stay in the content; `q` stops an active run first.
 - [ ] Footer hints come from `currentHints()` and match the keys.
 - [ ] Presets use `p`, modes use `m`, auto uses `a`, run/pause uses `Space`.
-- [ ] Any transmit is confirmation-gated and states the safe power.
+- [ ] Transmit starts on `Enter`/`Space` and the safe power is visible.
 - [ ] No new colours outside the palette roles.
 - [ ] Tests cover bounds, navigation and the new message paths.

@@ -122,6 +122,7 @@ type BluetoothEmuView struct {
 	LogScroll   int
 
 	InputBuf string
+	Edit     TextEdit
 
 	// Active emulation runtime state
 	Active      bool
@@ -668,10 +669,12 @@ func (v BluetoothEmuView) RenderLines(w, h int, pal theme.Palette, focused bool)
 
 func (v BluetoothEmuView) renderTextPrompt(w, h int, pal theme.Palette, title, subtitle, buf string, focused bool) []string {
 	return RenderPrompt(PromptOpts{
-		Title:    DrillTitle("BT Emu · "+title, v.ASCII),
-		Subtitle: subtitle,
-		Value:    buf,
-		Focused:  focused,
+		Title:     DrillTitle("BT Emu · "+title, v.ASCII),
+		Subtitle:  subtitle,
+		Value:     buf,
+		Cursor:    v.Edit.Cursor,
+		CursorSet: true,
+		Focused:   focused,
 	}, w, h, pal, v.Marquee)
 }
 
@@ -880,7 +883,7 @@ func (v BluetoothEmuView) renderActive(w, h int, pal theme.Palette, focused bool
 
 	case btEmuCtrlSendText:
 		lines = append(lines, hdr.Render(v.Marquee.FitLine("Send Text Burst", w)))
-		lines = append(lines, RenderInputBox(v.InputBuf, w, pal, focused))
+		lines = append(lines, RenderInputBoxAt(v.InputBuf, v.Edit.Cursor, w, pal, focused))
 		lines = append(lines, mut.Render(v.Marquee.FitLine("Enter types text · Esc back", w)))
 
 	case btEmuCtrlMacros:

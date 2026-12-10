@@ -71,6 +71,7 @@ type WifiEvilView struct {
 	Cursor   int
 	Mode     WifiEvilMode
 	Input    string
+	Edit     TextEdit
 	InputErr string
 	ASCII    bool
 
@@ -181,6 +182,7 @@ func (v *WifiEvilView) BeginDNS() {
 // BeginDNSEdit opens the "new rule" input.
 func (v *WifiEvilView) BeginDNSEdit() {
 	v.Input = ""
+	v.Edit.End(v.Input)
 	v.InputErr = ""
 	v.Mode = evilModeDNSEdit
 }
@@ -432,6 +434,7 @@ func (v *WifiEvilView) BeginEdit() bool {
 		return false
 	}
 	v.Input = v.SSID
+	v.Edit.End(v.Input)
 	v.Mode = evilModeEditSSID
 	return true
 }
@@ -536,10 +539,12 @@ func (v WifiEvilView) RenderLines(w, h int, pal theme.Palette, focused bool) []s
 
 	if v.Mode == evilModeEditSSID {
 		return RenderPrompt(PromptOpts{
-			Title:    "Evil twin · SSID",
-			Subtitle: "Enter SSID to clone:",
-			Value:    v.Input,
-			Focused:  focused,
+			Title:     "Evil twin · SSID",
+			Subtitle:  "Enter SSID to clone:",
+			Value:     v.Input,
+			Cursor:    v.Edit.Cursor,
+			CursorSet: true,
+			Focused:   focused,
 		}, w, h, pal, v.Marquee)
 	}
 
@@ -681,11 +686,13 @@ func (v WifiEvilView) renderDNS(w, h int, pal theme.Palette, focused bool) []str
 
 	if v.Mode == evilModeDNSEdit {
 		return RenderPrompt(PromptOpts{
-			Title:    DrillTitle("Add DNS Rule", v.ASCII),
-			Subtitle: "Format: host=ip (*=all)",
-			Value:    v.Input,
-			Err:      v.InputErr,
-			Focused:  focused,
+			Title:     DrillTitle("Add DNS Rule", v.ASCII),
+			Subtitle:  "Format: host=ip (*=all)",
+			Value:     v.Input,
+			Cursor:    v.Edit.Cursor,
+			CursorSet: true,
+			Err:       v.InputErr,
+			Focused:   focused,
 		}, w, h, pal, v.Marquee)
 	}
 

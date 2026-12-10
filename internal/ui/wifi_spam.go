@@ -60,10 +60,11 @@ type WifiSpamView struct {
 	IfaceIdx   int
 	Interfaces []wifi.Interface
 
-	Cursor  int
-	Mode    WifiSpamMode
-	Input   string
-	ASCII   bool
+	Cursor int
+	Mode   WifiSpamMode
+	Input  string
+	Edit   TextEdit
+	ASCII  bool
 
 	Active  bool
 	Seq     int
@@ -194,6 +195,7 @@ func (v *WifiSpamView) BeginEdit() bool {
 		return false
 	}
 	_, v.Input = v.valueField()
+	v.Edit.End(v.Input)
 	v.Mode = spamModeEdit
 	return true
 }
@@ -282,10 +284,12 @@ func (v WifiSpamView) RenderLines(w, h int, pal theme.Palette, focused bool) []s
 	if v.Mode == spamModeEdit {
 		lbl, _ := v.valueField()
 		return RenderPrompt(PromptOpts{
-			Title:    "Beacon spam · " + lbl,
-			Subtitle: "Enter " + strings.ToLower(lbl) + ":",
-			Value:    v.Input,
-			Focused:  focused,
+			Title:     "Beacon spam · " + lbl,
+			Subtitle:  "Enter " + strings.ToLower(lbl) + ":",
+			Value:     v.Input,
+			Cursor:    v.Edit.Cursor,
+			CursorSet: true,
+			Focused:   focused,
 		}, w, h, pal, v.Marquee)
 	}
 

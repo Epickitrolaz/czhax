@@ -126,6 +126,7 @@ type IRView struct {
 	MatchCategory       string
 	MatchBrand          string
 	MatchBrandQuery     string
+	Edit                TextEdit
 	MatchBrandSearching bool
 	MatchBrands         []ir.BrandCount
 	MatchBrandCursor    int
@@ -623,6 +624,7 @@ func (v *IRView) BeginRemapLabel() bool {
 	v.RemapAwaitLabel = true
 	v.RemapAwaitKey = false
 	v.RemapLabelInput = b.Name
+	v.Edit.End(v.RemapLabelInput)
 	v.Note = ""
 	v.NoteIsErr = false
 	return true
@@ -1029,6 +1031,7 @@ func (v *IRView) BeginNewRemote(fromLearn bool) {
 	v.NoteIsErr = false
 	if fromLearn {
 		v.NewRemoteInput = true
+		v.Edit.End(v.NewRemoteName)
 	} else {
 		v.RemoteMode = remoteModeNew
 	}
@@ -1081,23 +1084,9 @@ func (v *IRView) HandleTextKey(msg tea.KeyMsg) (handled bool) {
 		case tea.KeyEnter:
 			v.MatchBrandSearching = false
 			return true
-		case tea.KeyBackspace, tea.KeyDelete:
-			v.MatchBrandQuery = dropLastRune(v.MatchBrandQuery)
-			v.refreshMatchBrands()
-			v.MatchBrandCursor = 0
-			return true
-		case tea.KeyCtrlU:
-			v.MatchBrandQuery = ""
-			v.refreshMatchBrands()
-			v.MatchBrandCursor = 0
-			return true
-		case tea.KeySpace:
-			v.MatchBrandQuery += " "
-			v.refreshMatchBrands()
-			v.MatchBrandCursor = 0
-			return true
-		case tea.KeyRunes:
-			v.MatchBrandQuery += string(msg.Runes)
+		case tea.KeyLeft, tea.KeyRight, tea.KeyHome, tea.KeyEnd, tea.KeyCtrlA, tea.KeyCtrlE,
+			tea.KeyBackspace, tea.KeyDelete, tea.KeyCtrlU, tea.KeySpace, tea.KeyRunes:
+			v.Edit.HandleKey(&v.MatchBrandQuery, msg, nil)
 			v.refreshMatchBrands()
 			v.MatchBrandCursor = 0
 			return true
@@ -1109,23 +1098,9 @@ func (v *IRView) HandleTextKey(msg tea.KeyMsg) (handled bool) {
 		case tea.KeyEnter:
 			v.BrowseSearching = false
 			return true
-		case tea.KeyBackspace, tea.KeyDelete:
-			v.BrowseQuery = dropLastRune(v.BrowseQuery)
-			v.refilter()
-			v.BrowseCursor = 0
-			return true
-		case tea.KeyCtrlU:
-			v.BrowseQuery = ""
-			v.refilter()
-			v.BrowseCursor = 0
-			return true
-		case tea.KeySpace:
-			v.BrowseQuery += " "
-			v.refilter()
-			v.BrowseCursor = 0
-			return true
-		case tea.KeyRunes:
-			v.BrowseQuery += string(msg.Runes)
+		case tea.KeyLeft, tea.KeyRight, tea.KeyHome, tea.KeyEnd, tea.KeyCtrlA, tea.KeyCtrlE,
+			tea.KeyBackspace, tea.KeyDelete, tea.KeyCtrlU, tea.KeySpace, tea.KeyRunes:
+			v.Edit.HandleKey(&v.BrowseQuery, msg, nil)
 			v.refilter()
 			v.BrowseCursor = 0
 			return true
@@ -1137,17 +1112,9 @@ func (v *IRView) HandleTextKey(msg tea.KeyMsg) (handled bool) {
 		case tea.KeyEnter:
 			v.ConfirmRemapLabel()
 			return true
-		case tea.KeyBackspace, tea.KeyDelete:
-			v.RemapLabelInput = dropLastRune(v.RemapLabelInput)
-			return true
-		case tea.KeyCtrlU:
-			v.RemapLabelInput = ""
-			return true
-		case tea.KeySpace:
-			v.RemapLabelInput += " "
-			return true
-		case tea.KeyRunes:
-			v.RemapLabelInput += string(msg.Runes)
+		case tea.KeyLeft, tea.KeyRight, tea.KeyHome, tea.KeyEnd, tea.KeyCtrlA, tea.KeyCtrlE,
+			tea.KeyBackspace, tea.KeyDelete, tea.KeyCtrlU, tea.KeySpace, tea.KeyRunes:
+			v.Edit.HandleKey(&v.RemapLabelInput, msg, nil)
 			return true
 		}
 		return true
@@ -1157,20 +1124,9 @@ func (v *IRView) HandleTextKey(msg tea.KeyMsg) (handled bool) {
 		case tea.KeyEnter:
 			v.ConfirmBindLabel()
 			return true
-		case tea.KeyBackspace, tea.KeyDelete:
-			v.PendingBindName = dropLastRune(v.PendingBindName)
-			v.LearnErr = ""
-			return true
-		case tea.KeyCtrlU:
-			v.PendingBindName = ""
-			v.LearnErr = ""
-			return true
-		case tea.KeySpace:
-			v.PendingBindName += " "
-			v.LearnErr = ""
-			return true
-		case tea.KeyRunes:
-			v.PendingBindName += string(msg.Runes)
+		case tea.KeyLeft, tea.KeyRight, tea.KeyHome, tea.KeyEnd, tea.KeyCtrlA, tea.KeyCtrlE,
+			tea.KeyBackspace, tea.KeyDelete, tea.KeyCtrlU, tea.KeySpace, tea.KeyRunes:
+			v.Edit.HandleKey(&v.PendingBindName, msg, nil)
 			v.LearnErr = ""
 			return true
 		}
@@ -1196,20 +1152,9 @@ func (v *IRView) HandleTextKey(msg tea.KeyMsg) (handled bool) {
 				v.NoteIsErr = false
 			}
 			return true
-		case tea.KeyBackspace, tea.KeyDelete:
-			v.NewRemoteName = dropLastRune(v.NewRemoteName)
-			v.NewRemoteErr = ""
-			return true
-		case tea.KeyCtrlU:
-			v.NewRemoteName = ""
-			v.NewRemoteErr = ""
-			return true
-		case tea.KeySpace:
-			v.NewRemoteName += " "
-			v.NewRemoteErr = ""
-			return true
-		case tea.KeyRunes:
-			v.NewRemoteName += string(msg.Runes)
+		case tea.KeyLeft, tea.KeyRight, tea.KeyHome, tea.KeyEnd, tea.KeyCtrlA, tea.KeyCtrlE,
+			tea.KeyBackspace, tea.KeyDelete, tea.KeyCtrlU, tea.KeySpace, tea.KeyRunes:
+			v.Edit.HandleKey(&v.NewRemoteName, msg, nil)
 			v.NewRemoteErr = ""
 			return true
 		}
@@ -1253,6 +1198,7 @@ func (v *IRView) StartBindLabel(key string) bool {
 	v.PendingBindName = ""
 	v.AwaitKeyPress = false
 	v.AwaitBindLabel = true
+	v.Edit.End(v.PendingBindName)
 	v.LearnErr = ""
 	return true
 }
@@ -1579,11 +1525,13 @@ func irHardwareLine(v IRView) string {
 
 func (v IRView) renderNewRemote(w, h int, pal theme.Palette) []string {
 	return RenderPrompt(PromptOpts{
-		Title:    DrillTitle("New Remote", v.ASCII),
-		Subtitle: "Enter remote name:",
-		Value:    v.NewRemoteName,
-		Err:      v.NewRemoteErr,
-		Focused:  true,
+		Title:     DrillTitle("New Remote", v.ASCII),
+		Subtitle:  "Enter remote name:",
+		Value:     v.NewRemoteName,
+		Cursor:    v.Edit.Cursor,
+		CursorSet: true,
+		Err:       v.NewRemoteErr,
+		Focused:   true,
 	}, w, h, pal, v.Marquee)
 }
 
@@ -1613,10 +1561,12 @@ func (v IRView) renderRemap(w, h int, pal theme.Palette, focused bool) []string 
 			keyLbl = ir.KeyLabel(b.Key)
 		}
 		return RenderPrompt(PromptOpts{
-			Title:    DrillTitle("Rename ["+keyLbl+"] · "+p.Name, v.ASCII),
-			Subtitle: "Name (Enter=" + curName + "):",
-			Value:    v.RemapLabelInput,
-			Focused:  focused,
+			Title:     DrillTitle("Rename ["+keyLbl+"] · "+p.Name, v.ASCII),
+			Subtitle:  "Name (Enter=" + curName + "):",
+			Value:     v.RemapLabelInput,
+			Cursor:    v.Edit.Cursor,
+			CursorSet: true,
+			Focused:   focused,
 		}, w, h, pal, v.Marquee)
 	}
 
@@ -1895,11 +1845,13 @@ func (v IRView) renderLearn(w, h int, pal theme.Palette, focused bool) []string 
 	case v.AwaitBindLabel && v.Learned != nil:
 		defLbl := "Key " + ir.KeyLabel(v.PendingBindKey)
 		return RenderPrompt(PromptOpts{
-			Title:    DrillTitle("Bind ["+ir.KeyLabel(v.PendingBindKey)+"] → "+profName, v.ASCII),
-			Subtitle: "Label (Enter=" + defLbl + "):",
-			Value:    v.PendingBindName,
-			Err:      v.LearnErr,
-			Focused:  focused,
+			Title:     DrillTitle("Bind ["+ir.KeyLabel(v.PendingBindKey)+"] → "+profName, v.ASCII),
+			Subtitle:  "Label (Enter=" + defLbl + "):",
+			Value:     v.PendingBindName,
+			Cursor:    v.Edit.Cursor,
+			CursorSet: true,
+			Err:       v.LearnErr,
+			Focused:   focused,
 		}, w, h, pal, v.Marquee)
 
 	case v.AwaitKeyPress && v.Learned != nil:
@@ -2080,7 +2032,7 @@ func (v IRView) renderBrowse(w, h int, pal theme.Palette, focused bool) []string
 
 	switch {
 	case v.BrowseSearching:
-		lines = append(lines, RenderInputBox(v.BrowseQuery, w, pal, focused))
+		lines = append(lines, RenderInputBoxAt(v.BrowseQuery, v.Edit.Cursor, w, pal, focused))
 	case v.BrowseQuery != "":
 		lines = append(lines, " "+sec.Render("Src ")+txt.Render(FitLine(v.ProviderLabel(), 8))+sec.Render("Find ")+warn.Render(v.Marquee.Truncate(v.BrowseQuery, max(4, w-19))))
 	default:
@@ -2145,7 +2097,7 @@ func (v IRView) renderMatchBrand(w, h int, pal theme.Palette, focused bool) []st
 	}
 	switch {
 	case v.MatchBrandSearching:
-		lines = append(lines, RenderInputBox(v.MatchBrandQuery, w, pal, focused))
+		lines = append(lines, RenderInputBoxAt(v.MatchBrandQuery, v.Edit.Cursor, w, pal, focused))
 	case v.MatchBrandQuery != "":
 		lines = append(lines, " "+sec.Render("Find: ")+warn.Render(v.Marquee.Truncate(v.MatchBrandQuery, max(6, w-7))))
 	}

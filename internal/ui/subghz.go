@@ -49,6 +49,7 @@ type SubGHzView struct {
 	EditingFreq  bool
 	EditFreqFor  SubGHzTab
 	FreqInput    string
+	FreqEdit     TextEdit
 	FreqInputErr string
 
 	Probing  bool
@@ -84,26 +85,24 @@ type SubGHzView struct {
 	LastSaved string
 
 	// Play tab (saved playback & rolling-code decode inspector)
-	Files          []subghz.SubFile
-	SavedIdx       int
-	SavedDetail    bool
-	SavedDecode    bool
-	SavedTXConfirm bool
-	TXPowerIdx     int // 0 = -30 dBm (default), up to +10 dBm
-	SavedEmulate   bool
-	SavedFrame     rolling.Frame
-	SavedHasFrame  bool
-	EmulateRaw     []int32
-	EmulateMode    string
-	Playing        bool
-	PlayErr        string
-	PlayMsg        string
+	Files         []subghz.SubFile
+	SavedIdx      int
+	SavedDetail   bool
+	SavedDecode   bool
+	TXPowerIdx    int // 0 = -30 dBm (default), up to +10 dBm
+	SavedEmulate  bool
+	SavedFrame    rolling.Frame
+	SavedHasFrame bool
+	EmulateRaw    []int32
+	EmulateMode   string
+	Playing       bool
+	PlayErr       string
+	PlayMsg       string
 
-	TXConfirm bool
-	TXRaw     []int32
-	TXBusy    bool
-	TXErr     string
-	TXDone    string
+	TXRaw  []int32
+	TXBusy bool
+	TXErr  string
+	TXDone string
 
 	// Spec tab (spectrum / waterfall entry tab)
 	SpecActive          bool
@@ -131,7 +130,6 @@ type SubGHzView struct {
 	JamFreqMHz  float64 // manual jam spot frequency (defaults to SKU default / cursor)
 	JamHopIdx   int     // index into subghz.SubJamHopOptions (default 1 = 25ms)
 	JamPowerIdx int     // 0 = -30 dBm (lowest possible)
-	JamConfirm  bool
 	JamActive   bool
 	JamSeq      int
 	JamCxl      context.CancelFunc
@@ -193,6 +191,7 @@ func (v *SubGHzView) BeginFreqEdit(forTab SubGHzTab, curMHz float64) {
 	v.EditingFreq = true
 	v.EditFreqFor = forTab
 	v.FreqInput = fmt.Sprintf("%.2f", curMHz)
+	v.FreqEdit.End(v.FreqInput)
 	v.FreqInputErr = ""
 }
 
@@ -587,18 +586,6 @@ func (v *SubGHzView) HandleEsc() bool {
 		v.FreqInputErr = ""
 		return true
 	}
-	if v.TXConfirm {
-		v.TXConfirm = false
-		return true
-	}
-	if v.SavedTXConfirm {
-		v.SavedTXConfirm = false
-		return true
-	}
-	if v.JamConfirm {
-		v.JamConfirm = false
-		return true
-	}
 	if v.Listening {
 		v.StopAll()
 		v.Status = "Stopped"
@@ -666,11 +653,13 @@ func (v SubGHzView) RenderLines(w, h int, pal theme.Palette, tab SubGHzTab, focu
 
 func (v SubGHzView) renderFreqPrompt(w, h int, pal theme.Palette, focused bool) []string {
 	return RenderPrompt(PromptOpts{
-		Title:    DrillTitle("Manual Freq (MHz)", v.ASCII),
-		Subtitle: fmt.Sprintf("Range %.2f-%.2f MHz (%s)", v.Frontend.MinMHz, v.Frontend.MaxMHz, v.Frontend.SKU),
-		Value:    v.FreqInput,
-		Err:      v.FreqInputErr,
-		Focused:  focused,
+		Title:     DrillTitle("Manual Freq (MHz)", v.ASCII),
+		Subtitle:  fmt.Sprintf("Range %.2f-%.2f MHz (%s)", v.Frontend.MinMHz, v.Frontend.MaxMHz, v.Frontend.SKU),
+		Value:     v.FreqInput,
+		Cursor:    v.FreqEdit.Cursor,
+		CursorSet: true,
+		Err:       v.FreqInputErr,
+		Focused:   focused,
 	}, w, h, pal, v.Marquee)
 }
 
@@ -692,7 +681,7 @@ func subHeader(title, badge string, w int, pal theme.Palette) string {
 }
 
 func (v SubGHzView) renderRead(w, h int, pal theme.Palette, focused bool) []string {
-	if v.ReadRawMode && (v.Recording || v.LastSaved != "") && !v.HasSignal && !v.TXConfirm {
+	if v.ReadRawMode && (v.Recording || v.LastSaved != "") && !v.HasSignal {
 		return v.renderRawCapture(w, h, pal, focused)
 	}
 	mut := styleMuted(pal)
@@ -701,18 +690,6 @@ func (v SubGHzView) renderRead(w, h int, pal theme.Palette, focused bool) []stri
 	errSt := styleDanger(pal)
 
 	freq := v.FreqMHz()
-	if v.TXConfirm {
-		return RenderConfirm(ConfirmOpts{
-			Title:   fmt.Sprintf("Replay %.2f MHz", freq),
-			Warning: "Transmit Sub-GHz burst",
-			Detail:  fmt.Sprintf("%.2f MHz %s %s", freq, v.Mod, v.txPowerLabel()),
-			Safety:  "Antenna attached · ←→/p change power",
-			Verb:    "Play",
-			Focused: focused,
-			ASCII:   v.ASCII,
-		}, w, h, pal, v.Marquee)
-	}
-
 	modeTag := "Classic"
 	if v.ReadRawMode {
 		modeTag = "Raw"
@@ -861,27 +838,6 @@ func (v SubGHzView) renderSaved(w, h int, pal theme.Palette, focused bool) []str
 	if v.SavedDetail && v.SavedIdx < len(v.Files) {
 		f := v.Files[v.SavedIdx]
 		analysis := subghz.AnalyzeSubFile(f)
-		if v.SavedTXConfirm {
-			title := "Replay " + filepath.Base(f.Path)
-			warning := "Transmit saved Sub-GHz file"
-			detail := fmt.Sprintf("%.2f MHz · %d pulses · %s", f.FrequencyMHz(), len(f.Raw), v.txPowerLabel())
-			safety := "Antenna attached · ←→/p change power"
-			if v.SavedEmulate {
-				title = "Emulate " + filepath.Base(f.Path)
-				warning = "Transmit rolling-code frame"
-				detail = fmt.Sprintf("%.2f MHz · %d pulses · %s · %s", f.FrequencyMHz(), len(v.EmulateRaw), v.EmulateMode, v.txPowerLabel())
-				safety = "Counter advanced where supported · ←→/p change power"
-			}
-			return RenderConfirm(ConfirmOpts{
-				Title:   DrillTitle(title, v.ASCII),
-				Warning: warning,
-				Detail:  detail,
-				Safety:  safety,
-				Verb:    "Play",
-				Focused: focused,
-				ASCII:   v.ASCII,
-			}, w, h, pal, v.Marquee)
-		}
 		if v.SavedDecode {
 			badge := ok.Render("FIX")
 			algoSty := ok
@@ -1132,23 +1088,6 @@ func (v SubGHzView) renderJam(w, h int, pal theme.Palette, focused bool) []strin
 	if hopMS == 0 {
 		hopStr = "0 ms (max)"
 	}
-	rangeDesc := fmt.Sprintf("%.2f-%.2fM", rng.StartMHz, rng.EndMHz)
-	if rng.StartMHz == rng.EndMHz {
-		rangeDesc = fmt.Sprintf("%.2f MHz", rng.StartMHz)
-	}
-
-	if v.JamConfirm {
-		return RenderConfirm(ConfirmOpts{
-			Title:   "Start Sub-GHz Jam",
-			Warning: "Transmit RF interference on " + rangeDesc,
-			Detail:  fmt.Sprintf("%s · %s · hop %dms", modeName, pwr.Label, hopMS),
-			Safety:  "Antenna attached · Authorized testing only",
-			Verb:    "Jam",
-			Focused: focused,
-			ASCII:   v.ASCII,
-		}, w, h, pal, v.Marquee)
-	}
-
 	lines := []string{PaneHeaderMarquee("Sub-GHz Jam", v.badge(v.JamActive, pal), w, pal, v.Marquee)}
 	const labelW = 7
 	if v.JamActive {

@@ -243,27 +243,61 @@ func FormRow(label, value string, labelW int, selected, focused, ascii bool, val
 	return pfxView + lblStyle.Render(lblFitted) + " " + valStyle.Render(valTrunc)
 }
 
-// RenderInputBox renders the canonical single-line text input field.
+// RenderInputBox renders the canonical single-line text input field. The
+// caret is placed at the end of the value.
 func RenderInputBox(buf string, w int, pal theme.Palette, focused bool) string {
+	return RenderInputBoxAt(buf, -1, w, pal, focused)
+}
+
+// RenderInputBoxAt renders a single-line field with the caret at cursor
+// (rune index; -1 means the end). The visible window follows the caret.
+func RenderInputBoxAt(buf string, cursor, w int, pal theme.Palette, focused bool) string {
 	txt := styleTextBold(pal)
 	mut := styleMuted(pal)
 	if focused {
 		txt = styleSelected(pal)
 	}
 	fieldW := max(6, w-4)
-	content := tailWindow(buf, fieldW-1) + "_"
-	return mut.Render("> ") + txt.Render(FitLine(content, fieldW))
+	runes := []rune(buf)
+	if cursor < 0 || cursor > len(runes) {
+		cursor = len(runes)
+	}
+	disp := make([]rune, 0, len(runes)+1)
+	disp = append(disp, runes[:cursor]...)
+	disp = append(disp, '▏')
+	disp = append(disp, runes[cursor:]...)
+	start := 0
+	if len(disp) > fieldW {
+		switch cursor {
+		case 0:
+			start = 0
+		case len(runes):
+			start = len(disp) - fieldW
+		default:
+			start = cursor - fieldW/2
+		}
+		if start < 0 {
+			start = 0
+		}
+		if start+fieldW > len(disp) {
+			start = len(disp) - fieldW
+		}
+	}
+	end := min(len(disp), start+fieldW)
+	return mut.Render("> ") + txt.Render(FitLine(string(disp[start:end]), fieldW))
 }
 
 // PromptOpts configures RenderPrompt for single-line text input modals.
 type PromptOpts struct {
-	Title    string
-	Badge    string
-	Subtitle string
-	Value    string
-	Extra    string
-	Err      string
-	Focused  bool
+	Title     string
+	Badge     string
+	Subtitle  string
+	Value     string
+	Cursor    int
+	CursorSet bool
+	Extra     string
+	Err       string
+	Focused   bool
 }
 
 // RenderPrompt renders the canonical text-input prompt screen inside w x h.
@@ -278,7 +312,11 @@ func RenderPrompt(opts PromptOpts, w, h int, pal theme.Palette, mq Marquee) []st
 	if opts.Subtitle != "" {
 		lines = append(lines, styleSecondary(pal).Render(" "+mq.Truncate(opts.Subtitle, max(4, w-1))))
 	}
-	lines = append(lines, RenderInputBox(opts.Value, w, pal, opts.Focused))
+	cursor := -1
+	if opts.CursorSet {
+		cursor = opts.Cursor
+	}
+	lines = append(lines, RenderInputBoxAt(opts.Value, cursor, w, pal, opts.Focused))
 	if opts.Extra != "" {
 		lines = append(lines, styleMuted(pal).Render(" "+mq.Truncate(opts.Extra, max(4, w-1))))
 	}

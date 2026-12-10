@@ -30,6 +30,7 @@ type SaveDialog struct {
 	Dir    string
 	Ext    string
 	Value  string
+	Edit   TextEdit
 	Err    string
 	ASCII  bool
 
@@ -58,6 +59,7 @@ func (s *SaveDialog) BeginSubGHz(dir string, freqHz uint32, preset string, raw [
 		Preset: preset,
 		Raw:    append([]int32(nil), raw...),
 	}
+	s.Edit.End(s.Value)
 }
 
 func (s *SaveDialog) BeginMic(dir string) {
@@ -69,6 +71,7 @@ func (s *SaveDialog) BeginMic(dir string) {
 		Ext:    ".wav",
 		Value:  defaultSaveName("mic", ".wav"),
 	}
+	s.Edit.End(s.Value)
 }
 
 func (s *SaveDialog) BeginSDR(dir string) {
@@ -80,6 +83,7 @@ func (s *SaveDialog) BeginSDR(dir string) {
 		Ext:    ".wav",
 		Value:  defaultSaveName("sdr", ".wav"),
 	}
+	s.Edit.End(s.Value)
 }
 
 // BeginReport opens the save prompt for a plain-text scan or audit report.
@@ -96,17 +100,20 @@ func (s *SaveDialog) BeginReport(dir, title, prefix, body string) {
 		Value:  defaultSaveName(prefix, ".txt"),
 		Body:   body,
 	}
+	s.Edit.End(s.Value)
 }
 
 func (s SaveDialog) Render(w, h int, pal theme.Palette, mq Marquee) []string {
 	subtitle := "Directory: " + s.Dir
 	return RenderPrompt(PromptOpts{
-		Title:    DrillTitle(s.Title, s.ASCII),
-		Subtitle: subtitle,
-		Value:    s.Value,
-		Extra:    "Enter save · Esc cancel",
-		Err:      s.Err,
-		Focused:  true,
+		Title:     DrillTitle(s.Title, s.ASCII),
+		Subtitle:  subtitle,
+		Value:     s.Value,
+		Cursor:    s.Edit.Cursor,
+		CursorSet: true,
+		Extra:     "Enter save · Esc cancel",
+		Err:       s.Err,
+		Focused:   true,
 	}, w, h, pal, mq)
 }
 
@@ -123,16 +130,7 @@ func withExtension(name, ext string) string {
 }
 
 func (s *SaveDialog) inputKey(msg tea.KeyMsg) {
-	switch msg.Type {
-	case tea.KeyBackspace, tea.KeyDelete:
-		s.Value = dropLastRune(s.Value)
-	case tea.KeyCtrlU:
-		s.Value = ""
-	case tea.KeySpace:
-		s.Value += " "
-	case tea.KeyRunes:
-		s.Value += string(msg.Runes)
-	}
+	s.Edit.HandleKey(&s.Value, msg, nil)
 }
 
 // saveSubGHzCmd writes a capture to an explicit path chosen by the user.

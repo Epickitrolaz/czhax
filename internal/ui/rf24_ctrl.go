@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/czhax/czhax/internal/subghz"
@@ -631,7 +630,6 @@ func (m AppModel) handleG24Msg(msg tea.Msg) (AppModel, tea.Cmd, bool) {
 		return m, nil, true
 
 	case g24PlayDoneMsg:
-		v.MouseConfirm = false
 		if msg.err != nil {
 			v.MouseErr = msg.err.Error()
 			return m, m.setStatus("HID replay failed"), true
@@ -871,13 +869,6 @@ func (m AppModel) handleG24TextKey(k string, msg tea.KeyMsg) (AppModel, tea.Cmd)
 		v.EditKind = g24EditNone
 		v.PromptErr = ""
 		return m, nil
-	case "backspace", "ctrl+h":
-		if len(v.PromptInput) > 0 {
-			_, sz := utf8.DecodeLastRuneInString(v.PromptInput)
-			v.PromptInput = v.PromptInput[:len(v.PromptInput)-sz]
-			v.PromptErr = ""
-		}
-		return m, nil
 	case "enter":
 		switch v.EditKind {
 		case g24EditMouseCh, g24EditJamCh, g24EditJamStart, g24EditJamEnd, g24EditJamListItem:
@@ -1035,42 +1026,44 @@ func (m AppModel) handleG24TextKey(k string, msg tea.KeyMsg) (AppModel, tea.Cmd)
 			return m, m.setStatus(fmt.Sprintf("Prefix %04X", v.SniffPrefix))
 		}
 	}
-	if len(msg.Runes) > 0 {
-		for _, r := range msg.Runes {
-			switch v.EditKind {
-			case g24EditMousePrefix:
-				isHex := (r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F')
-				if isHex && len(v.PromptInput) < 4 {
-					v.PromptInput += strings.ToUpper(string(r))
-				}
-			case g24EditJamList, g24EditJamListAdd:
-				ok := (r >= '0' && r <= '9') || r == ',' || r == '-' || r == '/' || r == ' '
-				if ok && len(v.PromptInput) < 64 {
-					v.PromptInput += string(r)
-				}
-			case g24EditJamPresetSave, g24EditJamPresetSaveAs, g24EditJamPresetRename:
-				if r >= ' ' && r != 0x7f && len([]rune(v.PromptInput)) < 24 {
-					v.PromptInput += string(r)
-				}
-			case g24EditJamHop:
-				ok := (r >= '0' && r <= '9') || r == '.' || r == 'm' || r == 'u' || r == 's' || r == 'M' || r == 'U' || r == 'S'
-				if ok && len(v.PromptInput) < 12 {
-					v.PromptInput += string(r)
-				}
-			case g24EditJamCal:
-				ok := (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '-'
-				if ok && len(v.PromptInput) < 8 {
-					v.PromptInput += string(r)
-				}
-			case g24EditJamStep:
-				if r >= '0' && r <= '9' && len(v.PromptInput) < 2 {
-					v.PromptInput += string(r)
-				}
-			default:
-				if r >= '0' && r <= '9' && len(v.PromptInput) < 6 {
-					v.PromptInput += string(r)
-				}
-			}
+	accept := func(r rune) bool {
+		switch v.EditKind {
+		case g24EditMousePrefix:
+			return (r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F')
+		case g24EditJamList, g24EditJamListAdd:
+			return (r >= '0' && r <= '9') || r == ',' || r == '-' || r == '/' || r == ' '
+		case g24EditJamPresetSave, g24EditJamPresetSaveAs, g24EditJamPresetRename:
+			return r >= ' '
+		case g24EditJamHop:
+			return (r >= '0' && r <= '9') || r == '.' || r == 'm' || r == 'u' || r == 's' || r == 'M' || r == 'U' || r == 'S'
+		case g24EditJamCal:
+			return (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '-'
+		default:
+			return r >= '0' && r <= '9'
+		}
+	}
+	if v.PromptEdit.HandleKey(&v.PromptInput, msg, accept) {
+		limit := 6
+		switch v.EditKind {
+		case g24EditMousePrefix:
+			limit = 4
+		case g24EditJamList, g24EditJamListAdd:
+			limit = 64
+		case g24EditJamPresetSave, g24EditJamPresetSaveAs, g24EditJamPresetRename:
+			limit = 24
+		case g24EditJamHop:
+			limit = 12
+		case g24EditJamCal:
+			limit = 8
+		case g24EditJamStep:
+			limit = 2
+		}
+		if rs := []rune(v.PromptInput); len(rs) > limit {
+			v.PromptInput = string(rs[:limit])
+			v.PromptEdit.Clamp(v.PromptInput)
+		}
+		if v.EditKind == g24EditMousePrefix {
+			v.PromptInput = strings.ToUpper(v.PromptInput)
 		}
 		v.PromptErr = ""
 	}
@@ -1169,16 +1162,6 @@ func (m AppModel) handleG24Key(k string) (tea.Model, tea.Cmd) {
 		}
 
 	case G24TabMouse:
-		if v.MouseConfirm {
-			switch k {
-			case "y", "enter", " ":
-				v.MouseConfirm = false
-				return m.replayG24HID()
-			case "n", "esc":
-				v.MouseConfirm = false
-			}
-			return m, nil
-		}
 		if v.MouseAuto {
 			switch {
 			case k == "esc":
@@ -1188,7 +1171,7 @@ func (m AppModel) handleG24Key(k string) (tea.Model, tea.Cmd) {
 				if v.MouseSel < 0 {
 					v.MouseSel = len(v.MousePkts) - 1
 				}
-				v.MouseConfirm = true
+				return m.replayG24HID()
 			case m.isUp(k) && v.MouseSel > 0:
 				v.MouseSel--
 			case m.isDown(k) && v.MouseSel < len(v.MousePkts)-1:
@@ -1229,7 +1212,7 @@ func (m AppModel) handleG24Key(k string) (tea.Model, tea.Cmd) {
 				if v.MouseSel < 0 {
 					v.MouseSel = len(v.MousePkts) - 1
 				}
-				v.MouseConfirm = true
+				return m.replayG24HID()
 			case k == "x" && !v.MouseCapturing:
 				v.MousePkts = nil
 				v.MouseSel = -1
@@ -1292,16 +1275,6 @@ func (m AppModel) handleG24Key(k string) (tea.Model, tea.Cmd) {
 		}
 
 	case G24TabJam:
-		if v.JamConfirm {
-			switch k {
-			case "y", "enter", " ":
-				v.JamConfirm = false
-				return m.startG24Jam()
-			case "n", "esc":
-				v.JamConfirm = false
-			}
-			return m, nil
-		}
 		if v.JamPresetDeleteIdx >= 0 {
 			switch k {
 			case "y", "enter", " ":
@@ -1493,11 +1466,11 @@ func (m AppModel) handleG24Key(k string) (tea.Model, tea.Cmd) {
 		case k == "r":
 			return m.startG24Probe()
 		case k == " ":
-			v.JamConfirm = true
+			return m.startG24Jam()
 		case k == "enter":
 			switch kinds[v.JamCursor] {
 			case g24JamRowAction:
-				v.JamConfirm = true
+				return m.startG24Jam()
 			case g24JamRowFreq:
 				v.BeginEdit(g24EditJamCh)
 			case g24JamRowStart:
@@ -1652,14 +1625,8 @@ func (m AppModel) g24Hints() []Hint {
 	if v.EditKind != g24EditNone {
 		return []Hint{{Key: "Ent", Desc: "set"}, {Key: "Esc", Desc: "cancel"}}
 	}
-	if v.JamConfirm {
-		return []Hint{{Key: "y/Ent", Desc: "jam"}, {Key: "n/Esc", Desc: "cancel"}}
-	}
 	if v.JamPresetDeleteIdx >= 0 {
 		return []Hint{{Key: "y/Ent", Desc: "del"}, {Key: "n/Esc", Desc: "cancel"}}
-	}
-	if v.MouseConfirm {
-		return []Hint{{Key: "y/Ent", Desc: "send"}, {Key: "n/Esc", Desc: "cancel"}}
 	}
 	tab := G24Tab(m.ActiveTabs[View24GHz])
 	switch tab {

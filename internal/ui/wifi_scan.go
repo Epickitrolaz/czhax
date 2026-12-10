@@ -129,6 +129,7 @@ type WifiScanView struct {
 	WPSMenuCursor int
 	WPSMenuReturn WifiScanMode
 	WPSPinInput   string
+	Edit          TextEdit
 	WPSMethod     string
 	WPSActive     bool
 	WPSCancel     context.CancelFunc
@@ -549,12 +550,14 @@ func (v *WifiScanView) advanceConnect() (startConnect bool) {
 	}
 	if v.UseWPSCreds && strings.TrimSpace(v.WPSFoundPSK) != "" {
 		v.Password = v.WPSFoundPSK
+		v.Edit.End(v.Password)
 		v.Connecting = true
 		return true
 	}
 	if strings.TrimSpace(net.SSID) == "" {
 		v.Mode = scanModeSSID
 		v.SSIDInput = ""
+		v.Edit.End(v.SSIDInput)
 		return false
 	}
 	if strings.EqualFold(net.ShortSecurity(), "Open") {
@@ -563,6 +566,7 @@ func (v *WifiScanView) advanceConnect() (startConnect bool) {
 	}
 	v.Mode = scanModePassword
 	v.Password = ""
+	v.Edit.End(v.Password)
 	return false
 }
 
@@ -624,48 +628,18 @@ func (v *WifiScanView) HandleTextKey(msg tea.KeyMsg) (submit bool, handled bool)
 		}
 		return false, true
 
-	case tea.KeyBackspace, tea.KeyDelete:
-		if v.Mode == scanModeWPSPin {
-			v.WPSPinInput = dropLastRune(v.WPSPinInput)
-		} else if v.Mode == scanModeSSID {
-			v.SSIDInput = dropLastRune(v.SSIDInput)
-		} else {
-			v.Password = dropLastRune(v.Password)
+	case tea.KeyLeft, tea.KeyRight, tea.KeyHome, tea.KeyEnd, tea.KeyCtrlA, tea.KeyCtrlE,
+		tea.KeyBackspace, tea.KeyDelete, tea.KeyCtrlU, tea.KeySpace, tea.KeyRunes:
+		var target *string
+		switch v.Mode {
+		case scanModeWPSPin:
+			target = &v.WPSPinInput
+		case scanModeSSID:
+			target = &v.SSIDInput
+		default:
+			target = &v.Password
 		}
-		v.ConnectErr = ""
-		return false, true
-
-	case tea.KeyCtrlU:
-		if v.Mode == scanModeWPSPin {
-			v.WPSPinInput = ""
-		} else if v.Mode == scanModeSSID {
-			v.SSIDInput = ""
-		} else {
-			v.Password = ""
-		}
-		v.ConnectErr = ""
-		return false, true
-
-	case tea.KeySpace:
-		if v.Mode == scanModeWPSPin {
-			v.WPSPinInput += " "
-		} else if v.Mode == scanModeSSID {
-			v.SSIDInput += " "
-		} else {
-			v.Password += " "
-		}
-		v.ConnectErr = ""
-		return false, true
-
-	case tea.KeyRunes:
-		s := string(msg.Runes)
-		if v.Mode == scanModeWPSPin {
-			v.WPSPinInput += s
-		} else if v.Mode == scanModeSSID {
-			v.SSIDInput += s
-		} else {
-			v.Password += s
-		}
+		v.Edit.HandleKey(target, msg, nil)
 		v.ConnectErr = ""
 		return false, true
 	}
@@ -1230,12 +1204,14 @@ func (v WifiScanView) renderSSIDInput(w, h int, pal theme.Palette) []string {
 		extra = "BSSID: " + net.BSSID
 	}
 	return RenderPrompt(PromptOpts{
-		Title:    DrillTitle("Hidden AP ("+v.ConnectIface+")", v.ASCII),
-		Subtitle: "Enter SSID:",
-		Value:    v.SSIDInput,
-		Extra:    extra,
-		Err:      v.ConnectErr,
-		Focused:  true,
+		Title:     DrillTitle("Hidden AP ("+v.ConnectIface+")", v.ASCII),
+		Subtitle:  "Enter SSID:",
+		Value:     v.SSIDInput,
+		Cursor:    v.Edit.Cursor,
+		CursorSet: true,
+		Extra:     extra,
+		Err:       v.ConnectErr,
+		Focused:   true,
 	}, w, h, pal, v.Marquee)
 }
 
@@ -1261,12 +1237,14 @@ func (v WifiScanView) renderPasswordInput(w, h int, pal theme.Palette) []string 
 		disp = strings.Repeat("•", utf8.RuneCountInString(v.Password))
 	}
 	return RenderPrompt(PromptOpts{
-		Title:    title,
-		Subtitle: "Password (blank=saved):",
-		Value:    disp,
-		Extra:    "Sec: " + net.ShortSecurity(),
-		Err:      v.ConnectErr,
-		Focused:  true,
+		Title:     title,
+		Subtitle:  "Password (blank=saved):",
+		Value:     disp,
+		Cursor:    v.Edit.Cursor,
+		CursorSet: true,
+		Extra:     "Sec: " + net.ShortSecurity(),
+		Err:       v.ConnectErr,
+		Focused:   true,
 	}, w, h, pal, v.Marquee)
 }
 

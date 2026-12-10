@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/czhax/czhax/internal/config"
@@ -315,7 +314,6 @@ func (m AppModel) handleSubMsg(msg tea.Msg) (AppModel, tea.Cmd, bool) {
 
 	case subPlayDoneMsg:
 		m.SubGHz.TXBusy = false
-		m.SubGHz.TXConfirm = false
 		m.SubGHz.Playing = false
 		if msg.err != nil {
 			m.SubGHz.TXErr = msg.err.Error()
@@ -409,13 +407,6 @@ func (m AppModel) handleSubGHzTextKey(k string, msg tea.KeyMsg) (AppModel, tea.C
 		v.EditingFreq = false
 		v.FreqInputErr = ""
 		return m, nil
-	case "backspace", "ctrl+h":
-		if len(v.FreqInput) > 0 {
-			_, sz := utf8.DecodeLastRuneInString(v.FreqInput)
-			v.FreqInput = v.FreqInput[:len(v.FreqInput)-sz]
-			v.FreqInputErr = ""
-		}
-		return m, nil
 	case "enter":
 		val, err := strconv.ParseFloat(strings.TrimSpace(v.FreqInput), 64)
 		if err != nil {
@@ -437,13 +428,12 @@ func (m AppModel) handleSubGHzTextKey(k string, msg tea.KeyMsg) (AppModel, tea.C
 		v.FreqInputErr = ""
 		return m, m.setStatus(fmt.Sprintf("Freq %.2f MHz", val))
 	}
-	if len(msg.Runes) > 0 {
-		for _, r := range msg.Runes {
-			if (r >= '0' && r <= '9') || r == '.' {
-				if len(v.FreqInput) < 12 {
-					v.FreqInput += string(r)
-				}
-			}
+	if v.FreqEdit.HandleKey(&v.FreqInput, msg, func(r rune) bool {
+		return (r >= '0' && r <= '9') || r == '.'
+	}) {
+		if len([]rune(v.FreqInput)) > 12 {
+			v.FreqInput = string([]rune(v.FreqInput)[:12])
+			v.FreqEdit.Clamp(v.FreqInput)
 		}
 		v.FreqInputErr = ""
 	}
@@ -611,7 +601,7 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 		}
 
 	case SubTabRead:
-		if k == "esc" && !m.SubGHz.TXConfirm && !m.SubGHz.Listening && !m.SubGHz.Recording {
+		if k == "esc" && !m.SubGHz.Listening && !m.SubGHz.Recording {
 			if m.SubGHz.HasSignal || m.SubGHz.LastSaved != "" || m.SubGHz.TXDone != "" || m.SubGHz.TXErr != "" {
 				m.SubGHz.HasSignal = false
 				m.SubGHz.LastRaw = nil
@@ -623,29 +613,6 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 				m.SubGHz.StatusErr = false
 				return m, m.setStatus("Capture cleared")
 			}
-		}
-		if m.SubGHz.TXConfirm {
-			if m.isLeft(k) || m.isRight(k) || k == "p" || k == "+" || k == "-" {
-				delta := 1
-				if m.isLeft(k) || k == "-" {
-					delta = -1
-				}
-				m.SubGHz.cycleTXPower(delta)
-				return m, nil
-			}
-			switch k {
-			case "y", "enter", " ":
-				m.SubGHz.TXBusy = true
-				m.SubGHz.TXErr = ""
-				m.SubGHz.TXDone = ""
-				p := m.SubGHz.currentPreset()
-				raw := append([]int32(nil), m.SubGHz.TXRaw...)
-				m.SubGHz.TXConfirm = false
-				return m, playSubRawCmd(m.SubGHz.newBus(), p, raw, m.SubGHz.TXPowerIdx)
-			case "n", "esc":
-				m.SubGHz.TXConfirm = false
-			}
-			return m, nil
 		}
 		if m.SubGHz.Listening {
 			if k == "enter" || k == " " {
@@ -679,8 +646,13 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 				}
 				m.SubGHz.cycleTXPower(delta)
 			case k == "enter" || k == " ":
+				m.SubGHz.TXBusy = true
+				m.SubGHz.TXErr = ""
+				m.SubGHz.TXDone = ""
 				m.SubGHz.TXRaw = append([]int32(nil), m.SubGHz.LastRaw...)
-				m.SubGHz.TXConfirm = true
+				p := m.SubGHz.currentPreset()
+				raw := append([]int32(nil), m.SubGHz.TXRaw...)
+				return m, playSubRawCmd(m.SubGHz.newBus(), p, raw, m.SubGHz.TXPowerIdx)
 			case k == "s":
 				freqs := m.SubGHz.FreqPresets()
 				p := freqs[subghz.NearestFreqPresetIndex(freqs, m.SubGHz.LastFreq)]
@@ -745,41 +717,6 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 		if m.SubGHz.SavedDetail {
 			if m.SubGHz.SavedIdx < len(m.SubGHz.Files) {
 				f := m.SubGHz.Files[m.SubGHz.SavedIdx]
-				if m.SubGHz.SavedTXConfirm {
-					if m.isLeft(k) || m.isRight(k) || k == "p" || k == "+" || k == "-" {
-						delta := 1
-						if m.isLeft(k) || k == "-" {
-							delta = -1
-						}
-						m.SubGHz.cycleTXPower(delta)
-						return m, nil
-					}
-					switch k {
-					case "y", "enter", " ":
-						m.SubGHz.SavedTXConfirm = false
-						mod := subghz.CCModOOK
-						raw := f.Raw
-						if info, ok := rolling.Lookup(f.Protocol); ok && info.Modulation == "2-FSK" {
-							mod = subghz.CCMod2FSK
-						}
-						if m.SubGHz.SavedEmulate {
-							raw = m.SubGHz.EmulateRaw
-							if info, ok := rolling.Lookup(m.SubGHz.SavedFrame.Protocol); ok && info.Modulation == "2-FSK" {
-								mod = subghz.CCMod2FSK
-							}
-						}
-						m.SubGHz.SavedEmulate = false
-						p := subghz.SubFreqPreset{MHz: f.FrequencyMHz(), Preset: f.Preset, Mod: mod}
-						m.SubGHz.Playing = true
-						m.SubGHz.PlayErr = ""
-						m.SubGHz.PlayMsg = ""
-						return m, playSubRawCmd(m.SubGHz.newBus(), p, raw, m.SubGHz.TXPowerIdx)
-					case "n", "esc":
-						m.SubGHz.SavedTXConfirm = false
-						m.SubGHz.SavedEmulate = false
-					}
-					return m, nil
-				}
 				if m.SubGHz.SavedDecode {
 					switch k {
 					case "d", "esc":
@@ -801,9 +738,16 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 						}
 						m.SubGHz.EmulateRaw = raw
 						m.SubGHz.EmulateMode = mode.String()
-						m.SubGHz.SavedEmulate = true
-						m.SubGHz.SavedTXConfirm = true
+						m.SubGHz.SavedEmulate = false
+						mod := subghz.CCModOOK
+						if info, ok := rolling.Lookup(fr.Protocol); ok && info.Modulation == "2-FSK" {
+							mod = subghz.CCMod2FSK
+						}
+						p := subghz.SubFreqPreset{MHz: f.FrequencyMHz(), Preset: f.Preset, Mod: mod}
+						m.SubGHz.Playing = true
 						m.SubGHz.PlayErr = ""
+						m.SubGHz.PlayMsg = ""
+						return m, playSubRawCmd(m.SubGHz.newBus(), p, raw, m.SubGHz.TXPowerIdx)
 					}
 					return m, nil
 				}
@@ -832,10 +776,15 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 						m.SubGHz.PlayErr = fmt.Sprintf("outside the %s (%s) band", m.SubGHz.Frontend.SKU, m.SubGHz.Frontend.Name)
 						return m, nil
 					}
-					m.SubGHz.SavedTXConfirm = true
+					mod := subghz.CCModOOK
+					if info, ok := rolling.Lookup(f.Protocol); ok && info.Modulation == "2-FSK" {
+						mod = subghz.CCMod2FSK
+					}
+					p := subghz.SubFreqPreset{MHz: f.FrequencyMHz(), Preset: f.Preset, Mod: mod}
+					m.SubGHz.Playing = true
 					m.SubGHz.PlayErr = ""
 					m.SubGHz.PlayMsg = ""
-					return m, nil
+					return m, playSubRawCmd(m.SubGHz.newBus(), p, f.Raw, m.SubGHz.TXPowerIdx)
 				case "x":
 					if err := subghz.DeleteSubFile(f.Path); err != nil {
 						m.SubGHz.PlayErr = err.Error()
@@ -872,16 +821,6 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 		}
 
 	case SubTabJam:
-		if m.SubGHz.JamConfirm {
-			switch k {
-			case "y", "enter", " ":
-				m.SubGHz.JamConfirm = false
-				return m.startSubJam()
-			case "n", "esc":
-				m.SubGHz.JamConfirm = false
-			}
-			return m, nil
-		}
 		if m.SubGHz.JamActive {
 			if k == "esc" {
 				m.SubGHz.StopJam()
@@ -907,11 +846,11 @@ func (m AppModel) handleSubGHzKey(k string) (tea.Model, tea.Cmd) {
 		case k == "b":
 			return m, m.cycleSubBand(1)
 		case k == " ":
-			m.SubGHz.JamConfirm = true
+			return m.startSubJam()
 		case k == "enter":
 			switch m.SubGHz.JamCursor {
 			case 7:
-				m.SubGHz.JamConfirm = true
+				return m.startSubJam()
 			case 2: // Freq row: Enter opens manual MHz input
 				m.SubGHz.BeginFreqEdit(SubTabJam, m.SubGHz.EffectiveJamFreqMHz())
 			default:
@@ -1047,12 +986,6 @@ func (m AppModel) subHints() []Hint {
 		return []Hint{{Key: "Ent", Desc: "set"}, {Key: "Esc", Desc: "cancel"}}
 	}
 	tab := SubGHzTab(m.ActiveTabs[ViewSubGHz])
-	if m.SubGHz.TXConfirm || m.SubGHz.SavedTXConfirm {
-		return []Hint{{Key: "y/Ent", Desc: "replay"}, {Key: "←→", Desc: "power"}, {Key: "n/Esc", Desc: "cancel"}}
-	}
-	if m.SubGHz.JamConfirm {
-		return []Hint{{Key: "y/Ent", Desc: "jam"}, {Key: "n/Esc", Desc: "cancel"}}
-	}
 	switch tab {
 	case SubTabSpec:
 		if m.SubGHz.SpecFull && m.SubGHz.SpecView == subSpecViewWaterfall {
