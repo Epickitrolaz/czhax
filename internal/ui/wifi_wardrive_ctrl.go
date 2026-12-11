@@ -61,6 +61,26 @@ func (m AppModel) handleWifiWardriveKey(k string) (tea.Model, tea.Cmd) {
 		case k == "enter":
 			v.Mode = wardriveModeSetup
 		}
+	case wardriveModePickBand:
+		switch {
+		case m.isUp(k):
+			v.MoveBandPick(-1)
+		case m.isDown(k):
+			v.MoveBandPick(1)
+		case k == "enter", k == " ":
+			v.SelectBand()
+		}
+	case wardriveModePickFormats:
+		switch {
+		case m.isUp(k):
+			v.MoveFmtPick(-1)
+		case m.isDown(k):
+			v.MoveFmtPick(1)
+		case k == " ":
+			v.ToggleFmt()
+		case k == "enter":
+			v.Mode = wardriveModeSetup
+		}
 	case wardriveModeRunning:
 		if k == "g" {
 			if err := v.OpenGPS(); err != nil {
@@ -120,12 +140,20 @@ func (m AppModel) wifiWardriveHints() []Hint {
 		return []Hint{{Key: "Esc", Desc: "close"}}
 	case wardriveModePickIface:
 		return []Hint{{Key: "Space", Desc: "toggle"}, {Key: "Ent", Desc: "done"}, {Key: "Esc", Desc: "back"}}
+	case wardriveModePickBand:
+		return []Hint{{Key: "↑↓", Desc: "plan"}, {Key: "Ent", Desc: "pick"}, {Key: "Esc", Desc: "back"}}
+	case wardriveModePickFormats:
+		return []Hint{{Key: "↑↓", Desc: "format"}, {Key: "Space", Desc: "toggle"}, {Key: "Ent", Desc: "done"}, {Key: "Esc", Desc: "back"}}
 	default:
+		enter := "pick"
+		if v.Cursor == int(wdFieldStart) {
+			enter = "start"
+		}
 		return []Hint{
 			{Key: "↑↓", Desc: "field"},
 			{Key: "←→", Desc: "value"},
 			{Key: "Space", Desc: "toggle"},
-			{Key: "Ent", Desc: "start"},
+			{Key: "Ent", Desc: enter},
 			{Key: "g", Desc: "gps"},
 			{Key: "Esc", Desc: "tabs"},
 		}

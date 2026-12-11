@@ -21,6 +21,8 @@ const (
 	wardriveModeDone
 	wardriveModeGPS
 	wardriveModePickIface
+	wardriveModePickBand
+	wardriveModePickFormats
 )
 
 type wardriveField int
@@ -33,6 +35,9 @@ const (
 	wdFieldGPS
 	wdFieldStart
 )
+
+// wardriveFormatItems are the individual export formats in the picker.
+var wardriveFormatItems = []string{"CSV (WiGLE)", "GPX", "KML", "JSONL"}
 
 // wardriveFormatPresets are the export combinations offered on the setup pane.
 var wardriveFormatPresets = []wardrive.Formats{
@@ -53,10 +58,12 @@ type WifiWardriveView struct {
 	Selected map[string]bool
 	Cursor   int
 	PickCur  int
+	BandPick int
+	FmtPick  int
 
 	BandIdx    int
 	DwellIdx   int
-	FormatIdx  int
+	Formats    wardrive.Formats
 	GPSEnabled bool
 	GPSDevice  string
 	GPSBaud    int
@@ -86,6 +93,7 @@ func NewWifiWardriveView(captureDir string) WifiWardriveView {
 	return WifiWardriveView{
 		CaptureDir: captureDir,
 		Selected:   map[string]bool{},
+		Formats:    wardrive.DefaultFormats(),
 		GPSEnabled: true,
 		GPSDevice:  gps.DefaultDevice,
 		GPSBaud:    gps.DefaultBaud,
@@ -126,8 +134,23 @@ func (v WifiWardriveView) ifaceSummary() string {
 	return fmt.Sprintf("%d: %s", len(names), strings.Join(names, "+"))
 }
 
-func (v WifiWardriveView) formats() wardrive.Formats {
-	idx := clampIndex(v.FormatIdx, len(wardriveFormatPresets))
+func (v WifiWardriveView) formats() wardrive.Formats { return v.Formats }
+
+// cycleFormatPresets steps through the preset combinations with ←→.
+func cycleFormatPresets(cur wardrive.Formats, delta int) wardrive.Formats {
+	n := len(wardriveFormatPresets)
+	idx := -1
+	for i, preset := range wardriveFormatPresets {
+		if preset == cur {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		idx = 0
+	} else {
+		idx = (idx + delta + n) % n
+	}
 	return wardriveFormatPresets[idx]
 }
 
@@ -160,8 +183,7 @@ func (v *WifiWardriveView) Adjust(delta int) {
 		n := len(wardrive.DwellPresets)
 		v.DwellIdx = (clampIndex(v.DwellIdx, n) + delta + n) % n
 	case wdFieldFormats:
-		n := len(wardriveFormatPresets)
-		v.FormatIdx = (clampIndex(v.FormatIdx, n) + delta + n) % n
+		v.Formats = cycleFormatPresets(v.Formats, delta)
 	case wdFieldGPS:
 		v.GPSEnabled = !v.GPSEnabled
 	}
@@ -174,6 +196,14 @@ func (v *WifiWardriveView) Toggle() {
 		v.PrevMode = v.Mode
 		v.Mode = wardriveModePickIface
 		v.PickCur = 0
+	case wdFieldBand:
+		v.PrevMode = v.Mode
+		v.Mode = wardriveModePickBand
+		v.BandPick = clampIndex(v.BandIdx, len(wardrive.BandPlans))
+	case wdFieldFormats:
+		v.PrevMode = v.Mode
+		v.Mode = wardriveModePickFormats
+		v.FmtPick = 0
 	case wdFieldGPS:
 		v.GPSEnabled = !v.GPSEnabled
 	}
@@ -199,6 +229,44 @@ func (v *WifiWardriveView) TogglePick() {
 		v.Selected = map[string]bool{}
 	}
 	v.Selected[name] = !v.Selected[name]
+}
+
+// MoveBandPick moves the channel-plan picker cursor.
+func (v *WifiWardriveView) MoveBandPick(delta int) {
+	n := len(wardrive.BandPlans)
+	if n == 0 {
+		return
+	}
+	v.BandPick = (clampIndex(v.BandPick, n) + delta + n) % n
+}
+
+// SelectBand applies the highlighted channel plan and closes the picker.
+func (v *WifiWardriveView) SelectBand() {
+	v.BandIdx = clampIndex(v.BandPick, len(wardrive.BandPlans))
+	v.Mode = wardriveModeSetup
+}
+
+// MoveFmtPick moves the export-format picker cursor.
+func (v *WifiWardriveView) MoveFmtPick(delta int) {
+	n := len(wardriveFormatItems)
+	if n == 0 {
+		return
+	}
+	v.FmtPick = (clampIndex(v.FmtPick, n) + delta + n) % n
+}
+
+// ToggleFmt flips the highlighted export format.
+func (v *WifiWardriveView) ToggleFmt() {
+	switch clampIndex(v.FmtPick, len(wardriveFormatItems)) {
+	case 0:
+		v.Formats.CSV = !v.Formats.CSV
+	case 1:
+		v.Formats.GPX = !v.Formats.GPX
+	case 2:
+		v.Formats.KML = !v.Formats.KML
+	case 3:
+		v.Formats.JSONL = !v.Formats.JSONL
+	}
 }
 
 // OpenGPS opens the standalone GPS tester (only when no session owns the UART).
@@ -360,7 +428,7 @@ func (v *WifiWardriveView) HandleEsc() bool {
 		v.closeGPS()
 		v.Mode = v.PrevMode
 		return true
-	case wardriveModePickIface:
+	case wardriveModePickIface, wardriveModePickBand, wardriveModePickFormats:
 		v.Mode = wardriveModeSetup
 		return true
 	default:
@@ -383,6 +451,10 @@ func (v WifiWardriveView) RenderLines(w, h int, pal theme.Palette, focused bool)
 		return v.renderGPS(w, h, pal)
 	case wardriveModePickIface:
 		return v.renderPickIface(w, h, pal, focused)
+	case wardriveModePickBand:
+		return v.renderPickBand(w, h, pal, focused)
+	case wardriveModePickFormats:
+		return v.renderPickFormats(w, h, pal, focused)
 	default:
 		return v.renderSetup(w, h, pal, focused)
 	}
@@ -616,6 +688,57 @@ func (v WifiWardriveView) renderPickIface(w, h int, pal theme.Palette, focused b
 			label += " · " + iface.Mode
 		}
 		rows = append(rows, MenuRow(label, tag, i == cursor, focused, v.ASCII, tagStyle, w, pal))
+	}
+	return v.Marquee.SplitLinesPadded(rows, w, h)
+}
+
+func (v WifiWardriveView) renderPickBand(w, h int, pal theme.Palette, focused bool) []string {
+	muted := styleMuted(pal)
+	ok := styleSuccessBold(pal)
+	rows := []string{PaneHeaderMarquee(DrillTitle("Channels", v.ASCII), RenderInfoBadge(fmt.Sprintf("%d ch", len(v.bandChannels())), pal), w, pal, v.Marquee)}
+	if h <= 1 {
+		return v.Marquee.SplitLinesPadded(rows, w, h)
+	}
+	avail := max(0, h-1)
+	cursor := clampIndex(v.BandPick, len(wardrive.BandPlans))
+	start, end := ScrollWindow(len(wardrive.BandPlans), cursor, avail)
+	for i := start; i < end; i++ {
+		plan := wardrive.BandPlans[i]
+		tag := fmt.Sprintf("%d ch", len(plan.Channels))
+		tagStyle := muted
+		if i == v.BandIdx {
+			tagStyle = ok
+		}
+		rows = append(rows, MenuRow(plan.Label, tag, i == cursor, focused, v.ASCII, tagStyle, w, pal))
+	}
+	return v.Marquee.SplitLinesPadded(rows, w, h)
+}
+
+func (v WifiWardriveView) renderPickFormats(w, h int, pal theme.Palette, focused bool) []string {
+	muted := styleMuted(pal)
+	ok := styleSuccessBold(pal)
+	enabled := 0
+	for _, on := range []bool{v.Formats.CSV, v.Formats.GPX, v.Formats.KML, v.Formats.JSONL} {
+		if on {
+			enabled++
+		}
+	}
+	rows := []string{PaneHeaderMarquee(DrillTitle("Formats", v.ASCII), RenderInfoBadge(fmt.Sprintf("%d", enabled), pal), w, pal, v.Marquee)}
+	if h <= 1 {
+		return v.Marquee.SplitLinesPadded(rows, w, h)
+	}
+	cursor := clampIndex(v.FmtPick, len(wardriveFormatItems))
+	avail := max(0, h-1)
+	start, end := ScrollWindow(len(wardriveFormatItems), cursor, avail)
+	states := []bool{v.Formats.CSV, v.Formats.GPX, v.Formats.KML, v.Formats.JSONL}
+	for i := start; i < end; i++ {
+		tag := "off"
+		tagStyle := muted
+		if states[i] {
+			tag = "ON"
+			tagStyle = ok
+		}
+		rows = append(rows, MenuRow(wardriveFormatItems[i], tag, i == cursor, focused, v.ASCII, tagStyle, w, pal))
 	}
 	return v.Marquee.SplitLinesPadded(rows, w, h)
 }

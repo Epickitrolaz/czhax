@@ -40,6 +40,12 @@ func TestWifiWardriveRendersAllModes(t *testing.T) {
 		m.WifiWardrive.Mode = wardriveModePickIface
 		assertFitsBounds(t, m.View(), sz.w, sz.h, "ward/pick")
 
+		// Channel-plan and export-format pickers.
+		m.WifiWardrive.Mode = wardriveModePickBand
+		assertFitsBounds(t, m.View(), sz.w, sz.h, "ward/pickband")
+		m.WifiWardrive.Mode = wardriveModePickFormats
+		assertFitsBounds(t, m.View(), sz.w, sz.h, "ward/pickformats")
+
 		// Live survey with GPS and file output.
 		m.WifiWardrive.Mode = wardriveModeRunning
 		m.WifiWardrive.Active = true
@@ -221,3 +227,88 @@ func TestWifiWardriveEscReturnsToTabs(t *testing.T) {
 }
 
 var _ = theme.HighContrast
+
+func TestWifiWardriveEnterOpensFinePickers(t *testing.T) {
+	m := wardriveTestModel(t)
+	v := &m.WifiWardrive
+
+	// Enter on Band opens the channel-plan picker.
+	v.Cursor = int(wdFieldBand)
+	next, _ := m.handleWifiWardriveKey("enter")
+	m = next.(AppModel)
+	if m.WifiWardrive.Mode != wardriveModePickBand {
+		t.Fatalf("enter on Band should open the channel picker, mode=%v", m.WifiWardrive.Mode)
+	}
+	if m.WifiWardrive.BandPick != m.WifiWardrive.BandIdx {
+		t.Fatalf("picker should start on the current plan")
+	}
+	next, _ = m.handleWifiWardriveKey("down")
+	m = next.(AppModel)
+	next, _ = m.handleWifiWardriveKey("enter")
+	m = next.(AppModel)
+	if m.WifiWardrive.Mode != wardriveModeSetup {
+		t.Fatalf("enter should confirm the plan and close the picker")
+	}
+	if m.WifiWardrive.BandIdx != 1 {
+		t.Fatalf("band should now be the 5 GHz plan, got %d", m.WifiWardrive.BandIdx)
+	}
+
+	// Enter on Out opens the per-format picker; Space toggles one format.
+	v = &m.WifiWardrive
+	v.Cursor = int(wdFieldFormats)
+	next, _ = m.handleWifiWardriveKey("enter")
+	m = next.(AppModel)
+	if m.WifiWardrive.Mode != wardriveModePickFormats {
+		t.Fatalf("enter on Out should open the format picker")
+	}
+	start := m.WifiWardrive.Formats
+	next, _ = m.handleWifiWardriveKey(" ")
+	m = next.(AppModel)
+	if m.WifiWardrive.Formats.CSV == start.CSV {
+		t.Fatalf("space should toggle the highlighted format")
+	}
+	if m.WifiWardrive.Mode != wardriveModePickFormats {
+		t.Fatalf("toggling a format must keep the picker open")
+	}
+	next, _ = m.handleWifiWardriveKey("enter")
+	m = next.(AppModel)
+	if m.WifiWardrive.Mode != wardriveModeSetup {
+		t.Fatalf("enter should close the format picker")
+	}
+
+	// Esc from either picker returns to setup, then to the tab bar.
+	m.WifiWardrive.Mode = wardriveModePickBand
+	next, _ = m.handleContentKey("esc")
+	m = next.(AppModel)
+	if m.WifiWardrive.Mode != wardriveModeSetup {
+		t.Fatalf("esc should close the band picker")
+	}
+	next, _ = m.handleContentKey("esc")
+	m = next.(AppModel)
+	if m.Focus != FocusTabs {
+		t.Fatalf("second esc should return to the tab bar")
+	}
+}
+
+func TestWifiWardriveFormatPickerCanDisableEverything(t *testing.T) {
+	m := wardriveTestModel(t)
+	v := &m.WifiWardrive
+	v.Formats = wardrive.DefaultFormats()
+	v.Cursor = int(wdFieldFormats)
+	next, _ := m.handleWifiWardriveKey("enter")
+	m = next.(AppModel)
+	for i := 0; i < len(wardriveFormatItems); i++ {
+		next, _ = m.handleWifiWardriveKey(" ")
+		m = next.(AppModel)
+		next, _ = m.handleWifiWardriveKey("down")
+		m = next.(AppModel)
+	}
+	next, _ = m.handleWifiWardriveKey("enter")
+	m = next.(AppModel)
+	if m.WifiWardrive.Formats.Any() {
+		t.Fatalf("all formats should be off")
+	}
+	if _, _, _, err := m.WifiWardrive.Start(); err == nil {
+		t.Fatalf("start must refuse an empty format set")
+	}
+}

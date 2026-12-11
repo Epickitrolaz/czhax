@@ -88,9 +88,18 @@ The tab is 4 cells wide (`Ward`) so the five-tab bar still fits a 34-cell pane
 at `40×10`.
 
 Setup fields: **Ifaces** (multi-select picker, every adapter selected by
-default), **Band** (2.4 GHz 1–13, 5 GHz UNII, both), **Dwell** (500 ms–3 s),
-**Out** (CSV+GPX+KML+JSONL, or any subset preset), **GPS** (on/off with device
+default), **Band**, **Dwell** (500 ms–3 s), **Out**, **GPS** (on/off with device
 and baud), **Start survey**.
+
+`Enter` on a selector opens its detailed picker, the same way it does for
+**Ifaces**:
+
+- **Ifaces** — `Space` toggles each adapter, `Enter` confirms.
+- **Band** — the three channel plans (2.4 GHz 1–13, 5 GHz UNII, both) with their
+  channel count; `↑↓` chooses, `Enter` applies.
+- **Out** — one row per format (CSV/WiGLE, GPX, KML, JSONL); `Space` toggles
+  the highlighted format, `Enter` closes. `←→` on the field still steps through
+  the quick presets (all / all-but-JSONL / CSV+JSONL / single).
 
 Keys: `↑↓` field, `←→` value, `Space` toggle, `Enter` start, `g` GPS tester,
 `Esc` back. While running: `Esc`/`q` stop, `g` opens the tester on the live
