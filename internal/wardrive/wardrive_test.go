@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,9 +24,9 @@ func TestRunAggregatesAcrossInterfaces(t *testing.T) {
 	runner := New(cfg)
 	runner.SetIfaceHooks(func(string) error { return nil }, func(string) error { return nil })
 
-	var calls int
+	var calls atomic.Int64
 	runner.SetScanFunc(func(iface string, freq int) ([]wifi.Network, error) {
-		calls++
+		calls.Add(1)
 		rssi := -70
 		if iface == "wlan1" {
 			rssi = -40
@@ -46,8 +47,8 @@ func TestRunAggregatesAcrossInterfaces(t *testing.T) {
 	defer cancel()
 	res := runner.Run(ctx)
 
-	if calls < 2 {
-		t.Fatalf("expected scans on both adapters, got %d", calls)
+	if calls.Load() < 2 {
+		t.Fatalf("expected scans on both adapters, got %d", calls.Load())
 	}
 	if res.APs != 1 {
 		t.Fatalf("APs = %d, want 1 (same BSSID aggregated)", res.APs)
