@@ -19,12 +19,14 @@ import (
 	"github.com/czhax/czhax/internal/config"
 	"github.com/czhax/czhax/internal/console"
 	"github.com/czhax/czhax/internal/ethtap"
+	"github.com/czhax/czhax/internal/gps"
 	"github.com/czhax/czhax/internal/ir"
 	"github.com/czhax/czhax/internal/oneshot"
 	"github.com/czhax/czhax/internal/power"
 	"github.com/czhax/czhax/internal/sdr"
 	"github.com/czhax/czhax/internal/ui"
 	"github.com/czhax/czhax/internal/updater"
+	"github.com/czhax/czhax/internal/wardrive"
 	"github.com/czhax/czhax/internal/wifi"
 	"github.com/czhax/czhax/internal/workdir"
 )
@@ -151,6 +153,25 @@ func main() {
 		}
 		fmt.Fprintln(os.Stderr, "usage: czhax oneshot run --iface wlan0 --bssid AA:BB:.. [--attack \"-P -k\"]")
 		os.Exit(1)
+	}
+
+	if len(os.Args) > 1 && os.Args[1] == "gps" {
+		fs := flag.NewFlagSet("gps", flag.ExitOnError)
+		device := fs.String("device", gps.DefaultDevice, "GNSS serial device")
+		baud := fs.Int("baud", gps.DefaultBaud, "Baud rate")
+		seconds := fs.Int("seconds", 5, "Sampling time")
+		_ = fs.Parse(os.Args[2:])
+
+		reader, err := gps.Open(*device, *baud)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "gps: %v\n", err)
+			os.Exit(1)
+		}
+		defer reader.Close()
+		time.Sleep(time.Duration(*seconds) * time.Second)
+		out, _ := json.MarshalIndent(reader.Snapshot(), "", "  ")
+		fmt.Println(string(out))
+		return
 	}
 
 	if len(os.Args) > 1 && os.Args[1] == "wifi" {
@@ -298,7 +319,63 @@ func main() {
 			}
 			return
 		}
-		fmt.Fprintln(os.Stderr, "usage: czhax wifi pentest|spam|evil [flags]")
+		if len(os.Args) > 2 && os.Args[2] == "wardrive" {
+			fs := flag.NewFlagSet("wifi wardrive", flag.ExitOnError)
+			ifaces := fs.String("iface", "", "Comma-separated interfaces (default: all wireless)")
+			band := fs.String("band", "2.4", "Channel plan: 2.4|5|both")
+			dwell := fs.Duration("dwell", time.Second, "Dwell per channel")
+			formats := fs.String("formats", "csv,gpx,kml,jsonl", "Output formats: csv,gpx,kml,jsonl")
+			duration := fs.Duration("duration", 0, "Run duration (0 = until Ctrl+C)")
+			outDir := fs.String("out-dir", "", "Output directory (default: ~/czhax/captures)")
+			gpsDevice := fs.String("gps", gps.DefaultDevice, "GNSS serial device (empty disables)")
+			gpsBaud := fs.Int("gps-baud", gps.DefaultBaud, "GNSS baud rate")
+			_ = fs.Parse(os.Args[3:])
+
+			cfg := wardrive.Config{
+				Dwell:     *dwell,
+				Formats:   parseWardriveFormats(*formats),
+				GPSDevice: *gpsDevice,
+				GPSBaud:   *gpsBaud,
+			}
+			for _, name := range strings.Split(*ifaces, ",") {
+				if name = strings.TrimSpace(name); name != "" {
+					cfg.Ifaces = append(cfg.Ifaces, name)
+				}
+			}
+			cfg.Channels = wardrive.PlanByIndex(wardrive.BandIndex(*band))
+			dir := *outDir
+			if strings.TrimSpace(dir) == "" {
+				dir = workdir.Captures(workdir.Resolve(""))
+			}
+			cfg.OutBase = wardrive.OutBaseFor(dir, time.Now())
+
+			ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+			defer cancel()
+			if *duration > 0 {
+				var stop context.CancelFunc
+				ctx, stop = context.WithTimeout(ctx, *duration)
+				defer stop()
+			}
+			runner := wardrive.New(cfg)
+			done := make(chan wardrive.Result, 1)
+			go func() { done <- runner.Run(ctx) }()
+			tick := time.NewTicker(2 * time.Second)
+			defer tick.Stop()
+			for {
+				select {
+				case <-tick.C:
+					st := runner.Status()
+					fmt.Printf("ifaces=%s aps=%d hits=%d scans=%d errors=%d gps=%s sats=%d fix=%v\n",
+						strings.Join(cfg.Ifaces, "+"), st.APs, st.Sightings, st.Scans, st.Errors,
+						st.Fix.QualityLabel(), st.Fix.Sats, st.Fix.Valid)
+				case res := <-done:
+					out, _ := json.MarshalIndent(res, "", "  ")
+					fmt.Println(string(out))
+					return
+				}
+			}
+		}
+		fmt.Fprintln(os.Stderr, "usage: czhax wifi pentest|spam|evil|wardrive [flags]")
 		os.Exit(1)
 	}
 
@@ -681,4 +758,23 @@ func main() {
 			os.Exit(1)
 		}
 	}
+}
+
+func parseWardriveFormats(spec string) wardrive.Formats {
+	f := wardrive.Formats{}
+	for _, part := range strings.Split(spec, ",") {
+		switch strings.ToLower(strings.TrimSpace(part)) {
+		case "csv", "wigle":
+			f.CSV = true
+		case "gpx":
+			f.GPX = true
+		case "kml":
+			f.KML = true
+		case "jsonl", "json":
+			f.JSONL = true
+		case "all":
+			f = wardrive.DefaultFormats()
+		}
+	}
+	return f
 }

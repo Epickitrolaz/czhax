@@ -325,6 +325,7 @@ type AppModel struct {
 	WifiSpam      WifiSpamView
 	WifiEvil      WifiEvilView
 	WifiCrack     WifiCrackView
+	WifiWardrive  WifiWardriveView
 	Local         LocalView
 	LocalDHCP     LocalDHCPView
 	LocalTap      LocalTapView
@@ -374,6 +375,7 @@ func NewAppModel(cfg config.Config, cfgPath, version string) AppModel {
 		WifiSpam:      NewWifiSpamView(),
 		WifiEvil:      NewWifiEvilView(),
 		WifiCrack:     NewWifiCrackView(root, workdir.Captures(root), workdir.Wordlists(root)),
+		WifiWardrive:  NewWifiWardriveView(workdir.Captures(root)),
 		Local:         NewLocalView(),
 		LocalDHCP:     NewLocalDHCPView(),
 		LocalTap:      NewLocalTapView(),
@@ -1018,6 +1020,7 @@ func (m AppModel) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.WifiScan.SyncInterfaces(msg.ifaces)
 		m.WifiSpam.SyncInterfaces(msg.ifaces)
 		m.WifiEvil.SyncInterfaces(msg.ifaces)
+		m.WifiWardrive.SyncInterfaces(msg.ifaces)
 		return m, nil
 
 	case wifiNetworksScannedMsg:
@@ -1427,6 +1430,23 @@ func (m AppModel) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 		default:
 			return m, tea.Batch(m.setStatus("No key in wordlist"), m.resetMarquee())
 		}
+
+	case wifiWardriveTickMsg:
+		if !m.WifiWardrive.Active || msg.seq != m.WifiWardrive.Seq {
+			return m, nil
+		}
+		m.WifiWardrive.Refresh()
+		return m, wifiWardriveTickCmd(msg.seq)
+
+	case wifiWardriveDoneMsg:
+		m.WifiWardrive.Finish(msg.seq, msg.res, msg.err)
+		if msg.err != nil && !strings.Contains(strings.ToLower(msg.err.Error()), "canceled") {
+			return m, m.setStatus("Wardrive failed")
+		}
+		if len(msg.res.Files) > 0 {
+			return m, tea.Batch(m.setStatus(fmt.Sprintf("Wardrive saved %d APs", msg.res.APs)), m.resetMarquee())
+		}
+		return m, tea.Batch(m.setStatus(fmt.Sprintf("Wardrive stopped · %d APs", msg.res.APs)), m.resetMarquee())
 
 	case wifiHelperTickMsg:
 		if m.WifiSpam.Active {
@@ -1896,6 +1916,10 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.WifiCrack.Stop()
 		return m, m.setStatus("Stopping crack...")
 	}
+	if m.WifiWardrive.Active && (k == "ctrl+c" || k == "q") {
+		m.WifiWardrive.Stop()
+		return m, m.setStatus("Stopping wardrive...")
+	}
 	if m.Local.Scanning && (k == "ctrl+c" || k == "q") {
 		m.Local.StopScan()
 		return m, m.setStatus("Stopping nmap...")
@@ -2207,6 +2231,7 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			} else if m.ActiveView == ViewWiFi {
 				m.WifiScan.SyncInterfaces(m.Wifi.Interfaces)
 				m.WifiCrack.Reload()
+				m.WifiWardrive.SyncInterfaces(m.Wifi.Interfaces)
 				if !m.WifiScan.HasScanned && !m.WifiScan.Scanning {
 					iface := m.WifiScan.EffectiveScanIface()
 					m.WifiScan.StartScan()
@@ -2625,6 +2650,7 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 			m.WifiCrack.CaptureDir = workdir.Captures(m.WorkDir)
 			m.WifiCrack.WordlistDir = workdir.Wordlists(m.WorkDir)
 			m.WifiCrack.Reload()
+			m.WifiWardrive.CaptureDir = workdir.Captures(m.WorkDir)
 			m.WifiScan.ColorMode = m.Cfg.WiFiColor
 			m.SubGHz.StopSpec()
 			m.SubGHz.SetFrontend(subghz.SubGHzFrontendBySKU(m.Cfg.SubGHzBand))
@@ -2669,6 +2695,9 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.ActiveView == ViewWiFi && m.ActiveTabs[ViewWiFi] == WiFiTabCrack && m.WifiCrack.HandleEsc() {
+			return m, nil
+		}
+		if m.ActiveView == ViewWiFi && m.ActiveTabs[ViewWiFi] == WiFiTabWardrive && m.WifiWardrive.HandleEsc() {
 			return m, nil
 		}
 		if m.ActiveView == ViewWiFi && m.WifiScan.HandleEsc() {
@@ -2729,6 +2758,8 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 			return m.handleWifiEvilKey(k)
 		case WiFiTabCrack:
 			return m.handleWifiCrackKey(k)
+		case WiFiTabWardrive:
+			return m.handleWifiWardriveKey(k)
 		}
 		_, mainW, bodyH := m.dimensions()
 		pal := theme.Resolve(m.Cfg.Theme, false)
@@ -3807,6 +3838,9 @@ func (m *AppModel) cycleTab(delta int) {
 	if m.ActiveView == ViewNFC && NFCTab(m.ActiveTabs[ViewNFC]) == NFCTabSaved {
 		m.NFC.ReloadSaved()
 	}
+	if m.ActiveView == ViewWiFi && m.ActiveTabs[ViewWiFi] != WiFiTabWardrive {
+		m.WifiWardrive.Close()
+	}
 	if m.ActiveView == ViewLocal && m.ActiveTabs[ViewLocal] == LocalTabAudit {
 		m.syncAuditTarget()
 	}
@@ -4067,6 +4101,11 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 			crackView.ASCII = ascii
 			crackView.Marquee = mq
 			mainLines = crackView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
+		case WiFiTabWardrive:
+			wardView := m.WifiWardrive
+			wardView.ASCII = ascii
+			wardView.Marquee = mq
+			mainLines = wardView.RenderLines(mainW, bodyH, pal, m.Focus == FocusContent)
 		default:
 			scanView := m.WifiScan
 			scanView.ASCII = ascii

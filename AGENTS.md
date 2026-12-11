@@ -40,6 +40,10 @@ internal/
   wifi/pentest.go          # Monitor-mode handshake capture + raw deauth injection (AF_PACKET)
   wifi/oneshot.go          # OneShot-Extended discovery + WPS scan/vulnwsc DB + streaming runner
   wifi/beacon.go           # Beacon-flood frame builder + injector (SSID file / numbered / single)
+  wifi/wardrive.go         # Per-frequency iw scan + iface prepare/release for wardriving
+  gps/gps.go               # NMEA 0183 parser (GGA/RMC/GSA/GSV/VTG/GLL/ZDA/TXT) + Grove UART reader
+  wardrive/wardrive.go     # Multi-adapter wardrive engine: channel workers, BSSID store, status
+  wardrive/formats.go      # WiGLE CSV, GPX, KML and JSONL export writers
   wifi/evil.go             # Evil-twin orchestrator (hostapd, dnsmasq, NAT, captive portal, PMKID, deauth)
   oneshot/                 # Embedded OneShot-Extended snapshot (GPL-2.0, extracted to cache)
   localscan/ifaces.go      # WiFi, Ethernet, and USB tethering interface discovery
@@ -83,6 +87,8 @@ internal/
     wifi_evil.go           # WiFi -> Evil: twin setup (AP/uplink/NAT/portal/PMKID/deauth) + log
     wifi_crack.go          # WiFi -> Crack: capture/wordlist/engine setup, live output, key result
     wifi_crack_ctrl.go     # Crack runner messages, key handling and hints
+    wifi_wardrive.go       # WiFi -> Ward: multi-iface setup, live status, GPS tester
+    wifi_wardrive_ctrl.go  # Ward commands, key handling and hints
     wifi_extra.go          # Spam/Evil key handling, privileged helper streaming
     local.go               # Local -> Scan interface picker, nmap options, live run, host details
     local_tap.go           # Local -> Tap: bridge two eth ports, record, DNS spoof portal
