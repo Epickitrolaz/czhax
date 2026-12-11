@@ -41,6 +41,7 @@ func (v HelpView) RenderLines(w, h int, pal theme.Palette) []string {
 		{"SubGHz", "Spec(Ent:cap) Read(m:raw) Play(d) Jam"},
 		{"2.4GHz", "Spec(Ent:sel) Mouse(f,c) Jam(m,p)"},
 		{"SDR", "Radio:p  Spec:m,f,z/x,c  433/Srv"},
+		{"NFC", "Read(e:save) Saved(v:cmp,c:clone) Tools"},
 		{"Files", "Ent:open n:file m:dir a:rec x:del"},
 		{"Sys Config", "Viewport, borders, WASD/hjkl, band"},
 	}

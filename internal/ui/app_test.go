@@ -479,6 +479,21 @@ func TestAllViewsAndSizes(t *testing.T) {
 		}
 
 		m = sendKey(m, "down")
+		if m.ActiveView != ViewNFC {
+			t.Fatalf("expected ViewNFC on down, got %v", m.ActiveView)
+		}
+		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/NFC/Tabs")
+		m = sendKey(m, "enter")
+		if m.Focus != FocusContent {
+			t.Fatalf("expected FocusContent on NFC enter")
+		}
+		assertFitsBounds(t, m.View(), sz.w, sz.h, sz.name+"/NFC/Read")
+		m = sendKey(m, "esc")
+		if m.Focus != FocusTabs {
+			t.Fatalf("expected FocusTabs on esc from NFC")
+		}
+
+		m = sendKey(m, "down")
 		if m.ActiveView != ViewFiles {
 			t.Fatalf("expected ViewFiles on down, got %v", m.ActiveView)
 		}
@@ -763,7 +778,7 @@ func TestWifiStatusBareState(t *testing.T) {
 // TestTopViewsOrder pins the sidebar order and the ViewID/index invariant that
 // shell.go relies on (TopViews[activeView] must be the active view).
 func TestTopViewsOrder(t *testing.T) {
-	want := []string{"Status", "WiFi", "Local", "BT", "IR", "SubGHz", "2.4GHz", "SDR", "Files", "System"}
+	want := []string{"Status", "WiFi", "Local", "BT", "IR", "SubGHz", "2.4GHz", "SDR", "NFC", "Files", "System"}
 	if len(TopViews) != len(want) {
 		t.Fatalf("TopViews has %d entries, want %d", len(TopViews), len(want))
 	}

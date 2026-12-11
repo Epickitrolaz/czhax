@@ -333,6 +333,7 @@ type AppModel struct {
 	SDR           SDRView
 	SubGHz        SubGHzView
 	G24GHz        G24View
+	NFC           NFCView
 	Bluetooth     BluetoothView
 	BluetoothScan BluetoothScanView
 	BluetoothEmu  BluetoothEmuView
@@ -381,6 +382,7 @@ func NewAppModel(cfg config.Config, cfgPath, version string) AppModel {
 		SDR:           NewSDRView(root, workdir.Captures(root), sdr.DefaultBookmarksPath()),
 		SubGHz:        NewSubGHzView(workdir.SubGHz(root)),
 		G24GHz:        NewG24View(workdir.Captures(root), cfgPath),
+		NFC:           NewNFCView(workdir.NFC(root), workdir.NFCDicts(root)),
 		Bluetooth:     NewBluetoothView(),
 		BluetoothScan: NewBluetoothScanView(),
 		BluetoothEmu:  NewBluetoothEmuView(),
@@ -1791,6 +1793,9 @@ func (m AppModel) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if nextM, cmd, handled := m.handleG24Msg(msg); handled {
 			return nextM, cmd
 		}
+		if nextM, cmd, handled := m.handleNFCAsyncMsg(msg); handled {
+			return nextM, cmd
+		}
 	}
 	return m, nil
 }
@@ -1951,6 +1956,10 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.G24GHz.StopAll()
 		return m, m.setStatus("Stopping 2.4G...")
 	}
+	if m.NFC.IsActive() && (k == "ctrl+c" || k == "q") {
+		m.NFC.StopAll()
+		return m, m.setStatus("Stopping NFC...")
+	}
 	if m.Focus == FocusContent && m.ActiveView == ViewSystem && m.ActiveTabs[ViewSystem] == SystemTabConfig && m.SystemConfig.IsTextInput() {
 		return m.handleSystemConfigTextKey(k, msg)
 	}
@@ -1993,6 +2002,9 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.Focus == FocusContent && m.ActiveView == View24GHz && m.G24GHz.IsTextInput() {
 		return m.handleG24TextKey(k, msg)
+	}
+	if m.Focus == FocusContent && m.ActiveView == ViewNFC && m.NFC.IsTextInput() {
+		return m.handleNFCTextPromptKey(msg)
 	}
 
 	if m.Focus == FocusContent && m.ActiveView == ViewIR {
@@ -2156,6 +2168,9 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.ActiveView == View24GHz && m.Focus == FocusContent {
 			return m.handleG24Key(k)
 		}
+		if m.ActiveView == ViewNFC && m.Focus == FocusContent {
+			return m.handleNFCKey(k)
+		}
 		m.Snap = sysinfo.Collect()
 		m.System.RefreshBootState()
 		if len(m.Wifi.Interfaces) == 0 {
@@ -2260,6 +2275,15 @@ func (m AppModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				}
 				if G24Tab(m.ActiveTabs[View24GHz]) == G24TabSpec && m.G24GHz.ProbeOK && !m.G24GHz.Scanning {
 					return m.startG24Scan()
+				}
+				return m, nil
+			} else if m.ActiveView == ViewNFC {
+				if NFCTab(m.ActiveTabs[ViewNFC]) == NFCTabSaved {
+					m.NFC.ReloadSaved()
+				}
+				if !m.NFC.IsActive() && !m.NFC.ProbeOK && m.NFC.ProbeErr == "" {
+					m.NFC.Probing = true
+					return m, probeNFCCmd(m.NFC.BusFactory(), m.NFC.RxGainIdx)
 				}
 				return m, nil
 			} else if m.ActiveView == ViewStatus {
@@ -2606,6 +2630,9 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 			m.SubGHz.SetFrontend(subghz.SubGHzFrontendBySKU(m.Cfg.SubGHzBand))
 			m.SubGHz.Dir = workdir.SubGHz(m.WorkDir)
 			m.G24GHz.LogDir = workdir.Captures(m.WorkDir)
+			m.NFC.Dir = workdir.NFC(m.WorkDir)
+			m.NFC.DictDir = workdir.NFCDicts(m.WorkDir)
+			m.NFC.ReloadSaved()
 			m.SystemConfig.SavedFlash = true
 			_ = config.Save(m.ConfigPath, m.Cfg)
 			return m, tea.Batch(m.setStatus("Config reset to defaults"), m.scheduleTick())
@@ -2681,6 +2708,9 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.ActiveView == View24GHz && m.G24GHz.HandleEsc() {
+			return m, nil
+		}
+		if m.ActiveView == ViewNFC && m.NFC.HandleEsc() {
 			return m, nil
 		}
 		if m.ActiveView == ViewSystem && m.ActiveTabs[ViewSystem] == SystemTabConfig && m.SystemConfig.HandleEsc() {
@@ -3574,6 +3604,9 @@ func (m AppModel) handleContentKey(k string) (tea.Model, tea.Cmd) {
 	case View24GHz:
 		return m.handleG24Key(k)
 
+	case ViewNFC:
+		return m.handleNFCKey(k)
+
 	case ViewStatus:
 		_, mainW, bodyH := m.dimensions()
 		pal := theme.Resolve(m.Cfg.Theme, false)
@@ -3770,6 +3803,9 @@ func (m *AppModel) cycleTab(delta int) {
 	}
 	if m.ActiveView == View24GHz && G24Tab(m.ActiveTabs[View24GHz]) != G24TabSpec {
 		m.G24GHz.ScanFull = false
+	}
+	if m.ActiveView == ViewNFC && NFCTab(m.ActiveTabs[ViewNFC]) == NFCTabSaved {
+		m.NFC.ReloadSaved()
 	}
 	if m.ActiveView == ViewLocal && m.ActiveTabs[ViewLocal] == LocalTabAudit {
 		m.syncAuditTarget()
@@ -4114,6 +4150,11 @@ func (m AppModel) renderScreen(marqueeStep int) (string, bool) {
 		rf24.SixelRow1 = bodyRow1
 		rf24.SixelCol1 = bodyCol1
 		mainLines = rf24.RenderLines(mainW, bodyH, pal, G24Tab(m.ActiveTabs[View24GHz]), m.Focus == FocusContent)
+	case m.ActiveView == ViewNFC:
+		nfcView := m.NFC
+		nfcView.ASCII = m.Cfg.Border == config.BorderAscii
+		nfcView.Marquee = mq
+		mainLines = nfcView.RenderLines(mainW, bodyH, pal, NFCTab(m.ActiveTabs[ViewNFC]), m.Focus == FocusContent)
 	case m.ActiveView == ViewSystem:
 		if m.ActiveTabs[ViewSystem] == SystemTabConfig {
 			cfgView := m.SystemConfig
@@ -4436,6 +4477,9 @@ func (m AppModel) currentHints() []Hint {
 	}
 	if m.ActiveView == View24GHz {
 		return m.g24Hints()
+	}
+	if m.ActiveView == ViewNFC {
+		return m.nfcHints()
 	}
 	if m.ActiveView == ViewIR {
 		switch m.IR.Tab {
