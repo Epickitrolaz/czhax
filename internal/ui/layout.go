@@ -18,6 +18,7 @@ const (
 	ViewSubGHz
 	View24GHz
 	ViewSDR
+	ViewNFC
 	ViewFiles
 	ViewSystem
 	viewCount
@@ -78,6 +79,16 @@ const (
 // G24TabScan is kept as an alias for G24TabSpec.
 const G24TabScan = G24TabSpec
 
+// NFCTab selects the active horizontal sub-tab inside ViewNFC.
+type NFCTab int
+
+const (
+	NFCTabRead NFCTab = iota
+	NFCTabSaved
+	NFCTabWrite
+	NFCTabTools
+)
+
 // SidebarLabelMax is the widest label a left sidebar entry may render.
 // Full names are truncated to this width; compact widths use Short3.
 const SidebarLabelMax = 6
@@ -103,6 +114,7 @@ var TopViews = []ViewDef{
 	{ID: ViewSubGHz, Name: "SubGHz", Short3: "Sub", Tabs: []string{"Spec", "Read", "Play", "Jam"}},
 	{ID: View24GHz, Name: "2.4GHz", Short3: "2.4", Tabs: []string{"Spec", "Mouse", "Jam"}},
 	{ID: ViewSDR, Name: "SDR", Short3: "SDR", Tabs: []string{"Radio", "Spec", "433", "Srv", "Dec"}},
+	{ID: ViewNFC, Name: "NFC", Short3: "NFC", Tabs: []string{"Read", "Saved", "Write", "Tools"}},
 	{ID: ViewFiles, Name: "Files", Short3: "Fil", Tabs: []string{"Files"}},
 	{ID: ViewSystem, Name: "System", Short3: "Sys", Tabs: []string{"Tools", "Config"}},
 }

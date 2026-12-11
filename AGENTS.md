@@ -131,6 +131,9 @@ Maintain two explicit focus states in `AppModel`:
 - **`FocusContent` (inside a tab)**:
   - All arrow keys (`↑`, `↓`, `←`, `→`) belong to **navigating/interacting with that tab's content**. Do **not** let `←` exit back to `FocusTabs`—use `Esc` for exiting!
   - `Esc`: closes any inner modal/input/preview inside the tab first; otherwise returns focus to `FocusTabs`.
+- **No Navigation-Key Conflicts (Strict)**:
+  - Never bind single-letter `FocusContent` shortcuts to **`w`, `a`, `s`, `d`** (`NavWASD`), **`h`, `j`, `k`, `l`** (`NavArrowsVim`), or global **`q`, `r`, `?`** (unless using a `NavMode`-aware helper like `rescanKey()`).
+  - Always check every new view/tab across **all** `NavMode`s (`arrows_vim`, `wasd`, `arrows`, `fn_soft`) and add unit tests verifying that navigation keys navigate and action keys trigger their intended actions under both `NavWASD` and `NavArrowsVim`.
 
 ---
 
@@ -172,7 +175,7 @@ New tabs must follow the checklist in DESIGN.md.
    - Dispatch `RenderLines` in `View()` and return context hints in `currentHints()`.
 5. **Write tests & verify**:
    - Add bounds tests at `40×10`, `45×10`, `53×14`, and `100×30` in `internal/ui/app_test.go` using `assertFitsBounds`.
-   - Add navigation & backend unit tests.
+   - Add navigation & backend unit tests, including explicit checks under `NavWASD` and `NavArrowsVim` proving no action key conflicts with `w/a/s/d` or `h/j/k/l`.
    - Run before committing:
      ```sh
      go vet ./...

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/czhax/czhax/internal/nfc"
 	"github.com/czhax/czhax/internal/subghz"
 	"github.com/czhax/czhax/internal/theme"
 )
@@ -18,6 +19,8 @@ const (
 	saveTargetMic
 	saveTargetSDR
 	saveTargetReport
+	saveTargetNFC
+	saveTargetNFCJSON
 )
 
 // SaveDialog is the shared "save as" prompt used before any feature writes a
@@ -41,6 +44,9 @@ type SaveDialog struct {
 
 	// Plain-text report payload (scan / audit / web probe).
 	Body string
+
+	// NFC dump payload.
+	NFCDump nfc.CardDump
 }
 
 func defaultSaveName(prefix, ext string) string {
@@ -99,6 +105,35 @@ func (s *SaveDialog) BeginReport(dir, title, prefix, body string) {
 		Ext:    ".txt",
 		Value:  defaultSaveName(prefix, ".txt"),
 		Body:   body,
+	}
+	s.Edit.End(s.Value)
+}
+
+// BeginNFC opens the save prompt for a Flipper-compatible .nfc capture.
+func (s *SaveDialog) BeginNFC(dir string, dump nfc.CardDump) {
+	*s = SaveDialog{
+		Active:  true,
+		Target:  saveTargetNFC,
+		Title:   "Save NFC (.nfc)",
+		Dir:     dir,
+		Ext:     ".nfc",
+		Value:   nfc.NewNFCFilename(dump),
+		NFCDump: dump,
+	}
+	s.Edit.End(s.Value)
+}
+
+// BeginNFCJSON opens the save prompt for a Chameleon Ultra .json capture.
+func (s *SaveDialog) BeginNFCJSON(dir string, dump nfc.CardDump) {
+	name := strings.TrimSuffix(nfc.NewNFCFilename(dump), ".nfc") + ".json"
+	*s = SaveDialog{
+		Active:  true,
+		Target:  saveTargetNFCJSON,
+		Title:   "Export Chameleon JSON",
+		Dir:     dir,
+		Ext:     ".json",
+		Value:   name,
+		NFCDump: dump,
 	}
 	s.Edit.End(s.Value)
 }
@@ -186,6 +221,20 @@ func (m AppModel) handleSaveKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				}
 				err := os.WriteFile(path, []byte(body), 0o644)
 				return reportSavedMsg{path: path, err: err}
+			}
+		case saveTargetNFC:
+			dump := m.Save.NFCDump
+			m.Save.Active = false
+			return m, func() tea.Msg {
+				err := nfc.SaveNFCFile(path, dump)
+				return nfcSaveDoneMsg{path: path, err: err}
+			}
+		case saveTargetNFCJSON:
+			dump := m.Save.NFCDump
+			m.Save.Active = false
+			return m, func() tea.Msg {
+				err := nfc.ExportChameleonJSON(path, dump)
+				return nfcSaveDoneMsg{path: path, err: err}
 			}
 		}
 		m.Save.Active = false

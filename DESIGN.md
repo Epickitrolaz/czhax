@@ -162,7 +162,9 @@ Focus rules:
 | `q` / `Ctrl+C` | quit; if a run is active, the first press stops it |
 
 Use these letters consistently in new tabs and update `currentHints()` so the
-footer and the on-screen hints agree.
+footer and the on-screen hints agree. Never bind `FocusContent` action shortcuts
+to **`w`/`a`/`s`/`d`** (`NavWASD`), **`h`/`j`/`k`/`l`** (`NavArrowsVim`), or
+global **`q`/`r`/`?`**—always verify every shortcut against all `NavMode`s.
 
 ## 8. Presets
 
@@ -221,6 +223,7 @@ Before shipping a new view/tab:
 - [ ] Selected rows use `SelectableRow` / `MenuRow` / `FormRow` + `SelectionMarker`.
 - [ ] Modals use `RenderPrompt` or `RenderConfirm` and pass `v.ASCII` cleanly.
 - [ ] `Esc` returns to tabs; arrows stay in the content; `q` stops an active run first.
+- [ ] No action shortcut conflicts with `w/a/s/d` (`NavWASD`), `h/j/k/l` (`NavArrowsVim`), or `q`/`r`/`?`, verified by tests in both `NavWASD` and `NavArrowsVim`.
 - [ ] Footer hints come from `currentHints()` and match the keys.
 - [ ] Presets use `p`, modes use `m`, auto uses `a`, run/pause uses `Space`.
 - [ ] Transmit starts on `Enter`/`Space` and the safe power is visible.
