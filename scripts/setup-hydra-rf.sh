@@ -74,7 +74,7 @@ resolve_user() {
 # ----------------------------------------------------------------- setup ---
 UDEV_CONTENT='# Managed by CZHax (scripts/setup-hydra-rf.sh).
 # Allow members of gpio/spi to power the Cap-Bus HAT rail and access SPI/GPIO.
-SUBSYSTEM=="leds", KERNEL=="ext_5v_out|ext_usb_gpio_fun", ACTION=="add|change", RUN+="/bin/chgrp gpio /sys%p/brightness", RUN+="/bin/chmod 0664 /sys%p/brightness"
+SUBSYSTEM=="leds", KERNEL=="ext_5v_out|ext_usb_gpio_fun|grove_5v_out|grove_fun", ACTION=="add|change", RUN+="/bin/chgrp gpio /sys%p/brightness", RUN+="/bin/chmod 0664 /sys%p/brightness"
 SUBSYSTEM=="spidev", GROUP="spi", MODE="0660"
 SUBSYSTEM=="gpio", KERNEL=="gpiochip*", GROUP="gpio", MODE="0660"
 '
